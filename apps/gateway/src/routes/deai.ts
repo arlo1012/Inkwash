@@ -112,6 +112,7 @@ export function registerDeaiRoutes(
       return reply.code(400).send({ error: '操作编号无效', code: 'VALIDATION_ERROR' });
     }
     const actorId = getDeaiActor(config, req);
+    if (actorId) ensureDeaiActor(config, req, reply);
     if (actorId && operationId) {
       const existing = jobs.getByOperation(operationId, actorId);
       if (existing) return reply.code(202).send(existing);
@@ -152,6 +153,7 @@ export function registerDeaiRoutes(
     if (!requireDeaiSession(config, req, reply)) return;
     const { jobId } = req.params as { jobId: string };
     const actorId = getDeaiActor(config, req);
+    if (actorId) ensureDeaiActor(config, req, reply);
     const job = actorId ? jobs.get(jobId, actorId) : null;
     if (!job) {
       return reply.code(404).send({ error: '任务不存在或已过期', code: 'JOB_NOT_FOUND' });

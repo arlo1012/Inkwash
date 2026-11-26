@@ -32,8 +32,8 @@ export function ensureDeaiActor(
   reply: FastifyReply,
 ): string {
   const existing = getDeaiActor(config, request);
-  if (existing) return existing;
-  const id = randomUUID();
+  if (request.authUser && existing) return existing;
+  const id = existing ? existing.slice('anonymous:'.length) : randomUUID();
   const ttlSec = config.sessionTtlSec;
   const token = signToken(
     { kind: 'deai-anonymous-actor', id, exp: Math.floor(Date.now() / 1000) + ttlSec },
