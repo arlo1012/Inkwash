@@ -79,7 +79,8 @@ export function getAgentToolSpecs(deaiMode: DeaiMode): LlmToolSpec[] {
           kind: {
             type: 'string',
             enum: ['self-fix', 'verify-fix', 'trim'],
-            description: '修改性质：self-fix(按问题点自改) / verify-fix(保真硬伤修复) / trim(结构减法)',
+            description:
+              '修改性质：self-fix(按问题点自改) / verify-fix(保真硬伤修复) / trim(结构减法)',
           },
         },
         additionalProperties: false,

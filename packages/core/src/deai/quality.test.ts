@@ -27,8 +27,24 @@ describe('lmev2 De-AI routing, alignment, and fidelity parity', () => {
         windowPassRateLt05: 1.0,
       },
       windows: [
-        { index: 1, chars: 265, aiProb: 0.1, aligned: true, paragraphs: [1], range: { from: 1 }, preview: '' },
-        { index: 2, chars: 265, aiProb: 0.32, aligned: true, paragraphs: [2], range: { from: 2 }, preview: '' },
+        {
+          index: 1,
+          chars: 265,
+          aiProb: 0.1,
+          aligned: true,
+          paragraphs: [1],
+          range: { from: 1 },
+          preview: '',
+        },
+        {
+          index: 2,
+          chars: 265,
+          aiProb: 0.32,
+          aligned: true,
+          paragraphs: [2],
+          range: { from: 2 },
+          preview: '',
+        },
       ],
       policy: defaultDeaiPolicy('all-green', 'engine-auto'),
     });
@@ -50,7 +66,15 @@ describe('lmev2 De-AI routing, alignment, and fidelity parity', () => {
       windowPassRateLt05: 0.25,
     };
     const windows = [
-      { index: 1, chars: 265, aiProb: 0.95, aligned: true, paragraphs: [1, 2], range: { from: 1, to: 2 }, preview: '预览' },
+      {
+        index: 1,
+        chars: 265,
+        aiProb: 0.95,
+        aligned: true,
+        paragraphs: [1, 2],
+        range: { from: 1, to: 2 },
+        preview: '预览',
+      },
     ];
     const policy = { ...defaultDeaiPolicy('all-green', 'llm-first'), maxLlmAttempts: 2 };
 
@@ -78,7 +102,15 @@ describe('lmev2 De-AI routing, alignment, and fidelity parity', () => {
         windowPassRateLt05: 0,
       },
       windows: [
-        { index: 1, chars: 265, aiProb: 0.99, aligned: true, paragraphs: [1], range: { from: 1 }, preview: 'p1' },
+        {
+          index: 1,
+          chars: 265,
+          aiProb: 0.99,
+          aligned: true,
+          paragraphs: [1],
+          range: { from: 1 },
+          preview: 'p1',
+        },
       ],
       policy: defaultDeaiPolicy('all-green', 'llm-only'),
       attempt: 5,
@@ -102,8 +134,24 @@ describe('lmev2 De-AI routing, alignment, and fidelity parity', () => {
         windowPassRateLt05: 0.875,
       },
       windows: [
-        { index: 1, chars: 265, aiProb: 0.05, aligned: true, paragraphs: [1], range: { from: 1 }, preview: '' },
-        { index: 2, chars: 265, aiProb: 0.62, aligned: true, paragraphs: [4, 5], range: { from: 4, to: 5 }, preview: '红窗' },
+        {
+          index: 1,
+          chars: 265,
+          aiProb: 0.05,
+          aligned: true,
+          paragraphs: [1],
+          range: { from: 1 },
+          preview: '',
+        },
+        {
+          index: 2,
+          chars: 265,
+          aiProb: 0.62,
+          aligned: true,
+          paragraphs: [4, 5],
+          range: { from: 4, to: 5 },
+          preview: '红窗',
+        },
       ],
       policy: defaultDeaiPolicy('all-green', 'engine-auto'),
     });
@@ -157,10 +205,8 @@ describe('lmev2 De-AI routing, alignment, and fidelity parity', () => {
     expect(degen.severe).toBe(true);
     expect(degen.issues.some((i) => i.code === 'LENGTH_COLLAPSE')).toBe(true);
 
-    const orig =
-      '上午林晚舟走进茶馆，手里攥着三两银子。“你别过来。”周掌柜压低声音说道。';
-    const bad =
-      '傍晚他走进茶馆，手里空空的。我真是扯淡，你别过来。周掌柜说道。';
+    const orig = '上午林晚舟走进茶馆，手里攥着三两银子。“你别过来。”周掌柜压低声音说道。';
+    const bad = '傍晚他走进茶馆，手里空空的。我真是扯淡，你别过来。周掌柜说道。';
     const fid = computeFidelityDiff(orig, bad, ['林晚舟', '周掌柜']);
     expect(fid.pronounLeak?.count).toBe(1);
     expect(fid.injectedCoarse).toContain('扯淡');
@@ -182,7 +228,8 @@ describe('lmev2 De-AI routing, alignment, and fidelity parity', () => {
   });
 
   it('aligns character spans and splices paragraph patches without altering green paragraphs', () => {
-    const content = '第一段绿段原文不变。\n\n第二段有明显AI味需要改写。\n\n第三段绿段同样原封不动。';
+    const content =
+      '第一段绿段原文不变。\n\n第二段有明显AI味需要改写。\n\n第三段绿段同样原封不动。';
     const aligned = alignScanResponse(content, {
       chars: content.length,
       segment_ai_prob: 0.45,

@@ -46,7 +46,11 @@ export class GoogleOAuthProvider extends BaseOAuth2Provider {
       throw new OAuthFlowError('Google 账号信息格式异常', 'GOOGLE_USERINFO_INVALID', 502);
     }
     if (parsed.data.email && parsed.data.email_verified === false) {
-      throw new OAuthFlowError('请使用已验证邮箱的 Google 账号登录', 'GOOGLE_EMAIL_UNVERIFIED', 403);
+      throw new OAuthFlowError(
+        '请使用已验证邮箱的 Google 账号登录',
+        'GOOGLE_EMAIL_UNVERIFIED',
+        403,
+      );
     }
     return {
       id: `google:${parsed.data.sub}`,

@@ -52,7 +52,9 @@ describe('Git-style revision DAG and Chinese char-level diff', () => {
     // Revert only the first hunk back to rootRev while keeping second hunk modified
     const firstHunk = diff.hunks[0]!;
     const reverted = applyHunkRevert(diff, [firstHunk.id]);
-    expect(reverted).toBe('第一段雨下得很大。\n\n第二段林晚舟推开那扇旧木门。\n\n第三段周掌柜点了点头。');
+    expect(reverted).toBe(
+      '第一段雨下得很大。\n\n第二段林晚舟推开那扇旧木门。\n\n第三段周掌柜点了点头。',
+    );
   });
 
   it('isolates per-file document keys, hidden workspace slugs, extension filters, and disk diffing', () => {

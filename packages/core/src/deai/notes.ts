@@ -14,7 +14,9 @@ function pct(value: number | null | undefined): string {
 
 function formatRangeTag(range: ParagraphRange | null, fallback: string): string {
   if (!range) return fallback;
-  return range.to && range.to !== range.from ? `第${range.from}-${range.to}段` : `第${range.from}段`;
+  return range.to && range.to !== range.from
+    ? `第${range.from}-${range.to}段`
+    : `第${range.from}段`;
 }
 
 /**
@@ -36,7 +38,9 @@ export function formatScanFeedbackForAgent(report: ScanReport): string {
     );
   }
 
-  lines.push(`- 达标判定：${routing.targetMet ? '✅ 已达标' : '❌ 未达标'}｜路由建议：\`${routing.route}\`（${routing.label}）`);
+  lines.push(
+    `- 达标判定：${routing.targetMet ? '✅ 已达标' : '❌ 未达标'}｜路由建议：\`${routing.route}\`（${routing.label}）`,
+  );
   lines.push(`- 路由原因：${routing.reason}`);
   lines.push(`- 下一步指引：${routing.nextStep}`);
 
@@ -48,7 +52,9 @@ export function formatScanFeedbackForAgent(report: ScanReport): string {
         spot.kind === 'window' ? `窗#${spot.windowIndex}` : `段#${spot.paraIndex}`,
       );
       if (spot.kind === 'window') {
-        lines.push(`  · [${loc}] ${spot.label} (ai=${spot.aiProb.toFixed(3)})：「${spot.preview}」`);
+        lines.push(
+          `  · [${loc}] ${spot.label} (ai=${spot.aiProb.toFixed(3)})：「${spot.preview}」`,
+        );
       } else {
         lines.push(
           `  · [${loc}] 病灶「${spot.label}」(${spot.category}, ai=${spot.aiProb.toFixed(3)})：「${spot.preview}」`,
@@ -122,7 +128,10 @@ export function buildRewriteFeedbackNotes(params: {
   if (speakerHotspots.length) {
     const spSpots = speakerHotspots
       .slice(0, 5)
-      .map((item) => `${formatRangeTag(item.range, `区段#${item.index}`)}(sp=${item.speakerErrorProb})`)
+      .map(
+        (item) =>
+          `${formatRangeTag(item.range, `区段#${item.index}`)}(sp=${item.speakerErrorProb})`,
+      )
       .join('、');
     lines.push(`对白说话人重点核对段号：${spSpots}。`);
   }

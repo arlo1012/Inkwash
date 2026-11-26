@@ -1,9 +1,4 @@
-import type {
-  DeaiMode,
-  DeaiPolicyConfig,
-  DefectCategory,
-  TargetLevel,
-} from '../schemas/deai.js';
+import type { DeaiMode, DeaiPolicyConfig, DefectCategory, TargetLevel } from '../schemas/deai.js';
 
 export interface TargetLevelPreset {
   id: TargetLevel;
@@ -44,8 +39,7 @@ export const DEAI_TARGET_LEVELS: Readonly<Record<TargetLevel, TargetLevelPreset>
     id: 'balanced',
     label: '均衡（效率与原味兼顾）',
     shortLabel: '均衡',
-    description:
-      '整段 AI 概率 < 0.30、短窗过检率 >= 85% 且最高窗 < 0.50（兼顾处理速度与原有文风）',
+    description: '整段 AI 概率 < 0.30、短窗过检率 >= 85% 且最高窗 < 0.50（兼顾处理速度与原有文风）',
     thresholds: {
       skipThresholdSegment: 0.3,
       skipThresholdWindowMax: 0.5,

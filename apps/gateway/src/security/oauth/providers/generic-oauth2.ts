@@ -63,7 +63,11 @@ export class GenericOAuth2Provider extends BaseOAuth2Provider {
   protected mapUserProfile(raw: unknown): AuthUser {
     const rawId = asNonEmptyString(readPath(raw, this.claimMap.id));
     if (!rawId) {
-      throw new OAuthFlowError(`${this.meta.label} 返回的用户标识缺失`, 'OAUTH_USERINFO_INVALID', 502);
+      throw new OAuthFlowError(
+        `${this.meta.label} 返回的用户标识缺失`,
+        'OAUTH_USERINFO_INVALID',
+        502,
+      );
     }
     const username = asNonEmptyString(readPath(raw, this.claimMap.username));
     const email = asNonEmptyString(readPath(raw, this.claimMap.email));

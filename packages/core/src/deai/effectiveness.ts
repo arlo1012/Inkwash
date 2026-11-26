@@ -159,7 +159,9 @@ export function evaluateRewriteEffectiveness(params: {
     spAfter !== null &&
     spAfter >= 0.85 &&
     (spBefore === null || spAfter - spBefore >= 0.3);
-  const severePronounLeak = Boolean(fidelityDiff?.pronounLeak && fidelityDiff.pronounLeak.count >= 1);
+  const severePronounLeak = Boolean(
+    fidelityDiff?.pronounLeak && fidelityDiff.pronounLeak.count >= 1,
+  );
   const severeCoarseContam = Boolean(fidelityDiff?.injectedCoarse.length);
 
   const fidelityReasons: string[] = [];
