@@ -2,12 +2,14 @@ export * from './schemas/deai.js';
 export * from './schemas/provider.js';
 export * from './schemas/vcs.js';
 export * from './schemas/agent.js';
+export * from './schemas/annotations.js';
 
 export * from './deai/presets.js';
 export * from './deai/paragraphs.js';
 export * from './deai/alignment.js';
 export * from './deai/quality.js';
 export * from './deai/notes.js';
+export * from './deai/note-anchors.js';
 
 export * from './providers/types.js';
 export * from './providers/registry.js';

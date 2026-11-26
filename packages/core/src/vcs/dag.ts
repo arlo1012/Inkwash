@@ -84,6 +84,7 @@ export function createWorkspaceProject(params: {
     hasPolicyOverride: params.hasPolicyOverride ?? false,
     knownEntities: params.knownEntities ?? [],
     fileEntities: params.fileEntities ?? [],
+    notes: [],
     ...(params.lastSyncedContentHash !== undefined
       ? { lastSyncedContentHash: params.lastSyncedContentHash }
       : {}),

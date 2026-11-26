@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DocumentNoteSchema } from './annotations.js';
 import {
   DeaiModeSchema,
   DeaiPolicyConfigSchema,
@@ -73,6 +74,7 @@ export const WorkspaceProjectSchema = z.object({
   hasPolicyOverride: z.boolean().default(false),
   knownEntities: z.array(z.string()).default([]),
   fileEntities: z.array(z.string()).default([]),
+  notes: z.array(DocumentNoteSchema).default([]),
   lastSyncedContentHash: z.string().nullable().optional(),
   lastSyncedAt: z.string().nullable().optional(),
   createdAt: z.string(),
