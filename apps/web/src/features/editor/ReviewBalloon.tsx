@@ -42,7 +42,12 @@ export function ReviewBalloon({ item, review, isActive, variant }: ReviewBalloon
       data-severity={item.kind === 'ai' ? item.severity : 'note'}
       data-active={isActive ? 'true' : 'false'}
       data-resolved={isResolved ? 'true' : 'false'}
-      onClick={() => review.focusItem(item.id, { scrollDoc: variant === 'panel', scrollPanel: variant === 'margin' })}
+      onClick={() =>
+        review.focusItem(item.id, {
+          scrollDoc: variant === 'panel',
+          scrollPanel: variant === 'margin',
+        })
+      }
     >
       <header className="deai-balloon-head">
         <button
@@ -84,7 +89,9 @@ export function ReviewBalloon({ item, review, isActive, variant }: ReviewBalloon
         />
       ) : (
         <>
-          {item.note.quote && <blockquote className="deai-balloon-quote">{item.note.quote}</blockquote>}
+          {item.note.quote && (
+            <blockquote className="deai-balloon-quote">{item.note.quote}</blockquote>
+          )}
           <p className="deai-balloon-text deai-balloon-note">{item.note.body}</p>
           <span className="deai-balloon-time">
             <Timestamp value={item.note.updatedAt} format="relative" />

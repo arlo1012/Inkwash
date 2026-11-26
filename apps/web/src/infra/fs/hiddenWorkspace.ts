@@ -11,10 +11,7 @@ import { z } from 'zod';
 import { queryHandlePermission } from './localFs';
 import type { FsDirectoryHandle } from './types';
 
-async function readJsonFromDir(
-  dir: FsDirectoryHandle,
-  segments: string[],
-): Promise<unknown> {
+async function readJsonFromDir(dir: FsDirectoryHandle, segments: string[]): Promise<unknown> {
   let cursor = dir;
   for (let i = 0; i < segments.length - 1; i += 1) {
     cursor = await cursor.getDirectoryHandle(segments[i]!, { create: false });

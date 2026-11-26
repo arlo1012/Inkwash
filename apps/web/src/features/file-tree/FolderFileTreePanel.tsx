@@ -158,8 +158,7 @@ export function FolderFileTreePanel({
 
       const isActive = node.path === activeFilePath;
       const badge = fileBadges[node.path] ?? 'unscanned';
-      const dotVariant =
-        badge === 'clean' ? 'success' : badge === 'warn' ? 'warning' : 'neutral';
+      const dotVariant = badge === 'clean' ? 'success' : badge === 'warn' ? 'warning' : 'neutral';
 
       return (
         <button

@@ -11,13 +11,7 @@ import {
 import type { SettingsIconComponent } from './SettingsPrimitives';
 
 export type SettingsPanelId =
-  | 'providers'
-  | 'policy'
-  | 'thresholds'
-  | 'workspace'
-  | 'entities'
-  | 'appearance'
-  | 'account';
+  'providers' | 'policy' | 'thresholds' | 'workspace' | 'entities' | 'appearance' | 'account';
 
 export interface SettingsPanelConfig {
   id: SettingsPanelId;

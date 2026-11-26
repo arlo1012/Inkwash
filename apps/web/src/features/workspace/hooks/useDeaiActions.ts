@@ -71,11 +71,18 @@ function commitOnBase(
     ...latest,
     currentBranch: name,
     headRevisionId: baseRevisionId,
-    branches: [...latest.branches, { name, headRevisionId: baseRevisionId, createdAt: now, updatedAt: now }],
+    branches: [
+      ...latest.branches,
+      { name, headRevisionId: baseRevisionId, createdAt: now, updatedAt: now },
+    ],
   };
   const c = commitRevision(temp, params);
   return {
-    project: { ...c.project, currentBranch: latest.currentBranch, headRevisionId: latest.headRevisionId },
+    project: {
+      ...c.project,
+      currentBranch: latest.currentBranch,
+      headRevisionId: latest.headRevisionId,
+    },
     revisionId: c.revision.id,
     forkedBranch: name,
   };
@@ -83,7 +90,10 @@ function commitOnBase(
 
 export function useDeaiActions(params: {
   projectRef: { current: WorkspaceProject | null };
-  mutateDocument: (docId: string, updater: (latest: WorkspaceProject) => WorkspaceProject | null) => Promise<boolean>;
+  mutateDocument: (
+    docId: string,
+    updater: (latest: WorkspaceProject) => WorkspaceProject | null,
+  ) => Promise<boolean>;
   setCompareBaseId: (id: string) => void;
   setCompareTargetId: (id: string) => void;
 }) {
@@ -92,7 +102,7 @@ export function useDeaiActions(params: {
   const busyRef = useRef<BusyKind[]>([]);
 
   // A12: a counter of running operations instead of one shared boolean.
-  const track = useCallback(async <T,>(kind: BusyKind, fn: () => Promise<T>): Promise<T> => {
+  const track = useCallback(async <T>(kind: BusyKind, fn: () => Promise<T>): Promise<T> => {
     busyRef.current = [...busyRef.current, kind];
     setBusy(busyRef.current);
     try {
@@ -105,7 +115,11 @@ export function useDeaiActions(params: {
   }, []);
 
   const executeScan = useCallback(
-    (options?: { attempt?: number; includeParagraphs?: boolean; signal?: AbortSignal }): Promise<ScanReport> => {
+    (options?: {
+      attempt?: number;
+      includeParagraphs?: boolean;
+      signal?: AbortSignal;
+    }): Promise<ScanReport> => {
       const proj = projectRef.current;
       if (!proj) return Promise.reject(new Error('未加载当前项目'));
       const head = getHeadRevision(proj);
@@ -163,7 +177,13 @@ export function useDeaiActions(params: {
   const executeEnginePatch = useCallback(
     (
       ranges: ParagraphRange[],
-      options?: { aggressive?: boolean; bestOf?: number; linkedTurnId?: string; signal?: AbortSignal; actor?: RevisionActor },
+      options?: {
+        aggressive?: boolean;
+        bestOf?: number;
+        linkedTurnId?: string;
+        signal?: AbortSignal;
+        actor?: RevisionActor;
+      },
     ): Promise<DeaiActionResult> => {
       const proj = projectRef.current;
       if (!proj) return Promise.reject(new Error('未加载当前项目'));
@@ -187,7 +207,9 @@ export function useDeaiActions(params: {
           .join('\n\n');
         if (segText.length < 10 || segText.length > 4000) {
           return Promise.reject(
-            new Error(`第${range.from}-${range.to}段长度须在 10 到 4000 字之间（当前 ${segText.length} 字）`),
+            new Error(
+              `第${range.from}-${range.to}段长度须在 10 到 4000 字之间（当前 ${segText.length} 字）`,
+            ),
           );
         }
         const prevSlice =
@@ -218,7 +240,12 @@ export function useDeaiActions(params: {
         // A14: pair results by their declared index, never by array position.
         const byIndex = new Map<number, string>();
         for (const r of res.data.results) {
-          if (Number.isInteger(r.index) && r.index >= 0 && r.index < items.length && !byIndex.has(r.index)) {
+          if (
+            Number.isInteger(r.index) &&
+            r.index >= 0 &&
+            r.index < items.length &&
+            !byIndex.has(r.index)
+          ) {
             byIndex.set(r.index, r.rewritten_text);
           }
         }
@@ -271,7 +298,12 @@ export function useDeaiActions(params: {
         const committedId = out.id;
         const forkedBranch = out.fork;
         if (!ok || !committedId) {
-          return { ok: false, summary: '精修结果保存失败', notes: '精修结果未能写入本地版本库。', revisionId: null };
+          return {
+            ok: false,
+            summary: '精修结果保存失败',
+            notes: '精修结果未能写入本地版本库。',
+            revisionId: null,
+          };
         }
         if (projectRef.current?.id === docId && !forkedBranch) {
           setCompareBaseId(head.id);
@@ -280,7 +312,11 @@ export function useDeaiActions(params: {
 
         const notes = [
           `局部精修完成（${patches.length}/${normalizedRanges.length} 个选区：${rangeText}；其余段落逐字未动）。`,
-          ...(forkedBranch ? [`注意：精修期间正文已有新版本，结果已保存到分支「${forkedBranch}」，当前正文未改变。`] : []),
+          ...(forkedBranch
+            ? [
+                `注意：精修期间正文已有新版本，结果已保存到分支「${forkedBranch}」，当前正文未改变。`,
+              ]
+            : []),
           ...(skippedReasons.length ? [`跳过退化段：${skippedReasons.join('；')}`] : []),
           ...(fidelityDiff.summaryLines.length
             ? [`保真差分雷达：${fidelityDiff.summaryLines.join('；')}`]
@@ -290,7 +326,9 @@ export function useDeaiActions(params: {
 
         return {
           ok: true,
-          summary: forkedBranch ? `精修 ${rangeText} → 已存入分支「${forkedBranch}」` : `精修 ${rangeText} 完成`,
+          summary: forkedBranch
+            ? `精修 ${rangeText} → 已存入分支「${forkedBranch}」`
+            : `精修 ${rangeText} 完成`,
           notes,
           revisionId: committedId,
           ...(forkedBranch ? { forkedBranch } : {}),
@@ -301,7 +339,11 @@ export function useDeaiActions(params: {
   );
 
   const executeEngineRewrite = useCallback(
-    (options?: { force?: boolean; linkedTurnId?: string; signal?: AbortSignal }): Promise<DeaiActionResult> => {
+    (options?: {
+      force?: boolean;
+      linkedTurnId?: string;
+      signal?: AbortSignal;
+    }): Promise<DeaiActionResult> => {
       const proj = projectRef.current;
       if (!proj) return Promise.reject(new Error('未加载当前项目'));
       const head = getHeadRevision(proj);
@@ -310,10 +352,15 @@ export function useDeaiActions(params: {
       const docId = proj.id;
       const knownEntities = proj.knownEntities;
 
-      if (!options?.force && head.scanReport?.routing.targetMet && (head.scanReport.routing.problemSpots?.length ?? 0) === 0) {
+      if (
+        !options?.force &&
+        head.scanReport?.routing.targetMet &&
+        (head.scanReport.routing.problemSpots?.length ?? 0) === 0
+      ) {
         return Promise.resolve({
           ok: true,
-          summary: '当前整篇已达标且无残余问题点（如需强行整章改写可传 force=true，或直接调用局部精修）',
+          summary:
+            '当前整篇已达标且无残余问题点（如需强行整章改写可传 force=true，或直接调用局部精修）',
           notes:
             '整体指标已达标且无单段病灶；如用户仍要求整章重写，请传 force=true 再次调用，或使用 patch_paragraphs / run_deai_patch 定点精修用户指定的段落。',
           revisionId: null,
@@ -355,8 +402,14 @@ export function useDeaiActions(params: {
           return { ok: false, summary: msg, notes: msg, revisionId: null };
         }
 
-        const sim = typeof rw.char_similarity === 'number' ? rw.char_similarity : computeTextSimilarity(body, rewritten);
-        const spRegressed = hasSpeakerRegression(rw.jev_before?.speaker_error_prob, rw.jev_after?.speaker_error_prob);
+        const sim =
+          typeof rw.char_similarity === 'number'
+            ? rw.char_similarity
+            : computeTextSimilarity(body, rewritten);
+        const spRegressed = hasSpeakerRegression(
+          rw.jev_before?.speaker_error_prob,
+          rw.jev_after?.speaker_error_prob,
+        );
         const fidelityDiff = computeFidelityDiff(body, rewritten, knownEntities);
         const effectiveness = evaluateRewriteEffectiveness({
           jevBefore: rw.jev_before ?? null,
@@ -369,7 +422,9 @@ export function useDeaiActions(params: {
         const warnings: string[] = [];
         const drift = Math.abs(rewritten.length - body.length) / Math.max(1, body.length);
         if (drift > policy.maxLengthDriftRatio) {
-          warnings.push(`篇幅变化 ${(drift * 100).toFixed(1)}%（${body.length}→${rewritten.length}字）`);
+          warnings.push(
+            `篇幅变化 ${(drift * 100).toFixed(1)}%（${body.length}→${rewritten.length}字）`,
+          );
         }
         if (spRegressed) {
           warnings.push(
@@ -381,7 +436,9 @@ export function useDeaiActions(params: {
         const residualHotspots = alignedAfter
           ? alignedAfter.windows.filter((w) => w.aiProb >= policy.skipThresholdWindowMax)
           : [];
-        const suggestedPatchSegments = mergeParagraphNumbers(residualHotspots.flatMap((w) => w.paragraphs));
+        const suggestedPatchSegments = mergeParagraphNumbers(
+          residualHotspots.flatMap((w) => w.paragraphs),
+        );
         const speakerHotspots = spRegressed && alignedAfter ? alignedAfter.speakerHotspots : [];
 
         if (!effectiveness.effective && policy.rejectIneffectiveRewrite) {
@@ -441,7 +498,12 @@ export function useDeaiActions(params: {
         const committedId = out.id;
         const forkedBranch = out.fork;
         if (!ok || !committedId) {
-          return { ok: false, summary: '整章去味结果保存失败', notes: '结果未能写入本地版本库。', revisionId: null };
+          return {
+            ok: false,
+            summary: '整章去味结果保存失败',
+            notes: '结果未能写入本地版本库。',
+            revisionId: null,
+          };
         }
         if (projectRef.current?.id === docId && !forkedBranch) {
           setCompareBaseId(head.id);

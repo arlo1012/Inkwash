@@ -106,9 +106,7 @@ export default function LoginCardPage({
               </Text>
             </VStack>
 
-            {authError && (
-              <Banner status="error" title="登录未完成" description={authError} />
-            )}
+            {authError && <Banner status="error" title="登录未完成" description={authError} />}
 
             {!anyEnabled && (
               <Banner

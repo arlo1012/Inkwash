@@ -22,11 +22,7 @@ import {
   type WorkspaceProject,
 } from '@deai-studio/core';
 import { IdeaDiffGrid } from '../diff/IdeaDiffGrid';
-import {
-  buildVersionNumberMap,
-  formatVersionTag,
-  listLinearRevisions,
-} from './versionLabels';
+import { buildVersionNumberMap, formatVersionTag, listLinearRevisions } from './versionLabels';
 
 export interface CommitGraphPanelProps {
   project: WorkspaceProject;

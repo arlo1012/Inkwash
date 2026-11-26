@@ -18,7 +18,16 @@ interface WindowWithFsPicker extends Window {
   showDirectoryPicker?: (options?: { mode?: FsPermissionMode }) => Promise<FsDirectoryHandle>;
 }
 
-const IGNORED_DIRS = new Set(['node_modules', '.git', '.svn', '.hg', '.idea', '.vscode', 'dist', 'build']);
+const IGNORED_DIRS = new Set([
+  'node_modules',
+  '.git',
+  '.svn',
+  '.hg',
+  '.idea',
+  '.vscode',
+  'dist',
+  'build',
+]);
 const COLLATOR = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 
 export function getFsCapabilities(): FsCapabilities {
@@ -30,14 +39,19 @@ export function getFsCapabilities(): FsCapabilities {
     return {
       supported: false,
       isSecureContext: false,
-      reason: '当前为非 HTTPS 局域网地址，浏览器禁止直接读写本地目录（可通过 Nginx HTTPS 或 localhost 启用，当前支持导入/导出降级）',
+      reason:
+        '当前为非 HTTPS 局域网地址，浏览器禁止直接读写本地目录（可通过 Nginx HTTPS 或 localhost 启用，当前支持导入/导出降级）',
     };
   }
-  if (typeof win.showDirectoryPicker !== 'function' || typeof win.showOpenFilePicker !== 'function') {
+  if (
+    typeof win.showDirectoryPicker !== 'function' ||
+    typeof win.showOpenFilePicker !== 'function'
+  ) {
     return {
       supported: false,
       isSecureContext: true,
-      reason: '当前浏览器不支持直接读写本地文件系统（建议使用桌面端 Chrome / Edge，当前支持导入/导出降级）',
+      reason:
+        '当前浏览器不支持直接读写本地文件系统（建议使用桌面端 Chrome / Edge，当前支持导入/导出降级）',
     };
   }
   return { supported: true, isSecureContext: true };
@@ -285,7 +299,9 @@ export function buildTreeFromFileMap(
 
   const sortRecursive = (list: FsNode[]): FsNode[] =>
     sortNodes(
-      list.map((n) => (n.kind === 'dir' && n.children ? { ...n, children: sortRecursive(n.children) } : n)),
+      list.map((n) =>
+        n.kind === 'dir' && n.children ? { ...n, children: sortRecursive(n.children) } : n,
+      ),
     );
 
   return sortRecursive(topLevel);

@@ -38,7 +38,10 @@ async function requestGateway<T>(
   },
   retried = false,
 ): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json', ...(options?.headers ?? {}) };
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...(options?.headers ?? {}),
+  };
   if (options?.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
@@ -136,10 +139,7 @@ export function startDeaiRewriteJob(
   });
 }
 
-export function getDeaiRewriteJob(
-  jobId: string,
-  signal?: AbortSignal,
-): Promise<RewriteJobState> {
+export function getDeaiRewriteJob(jobId: string, signal?: AbortSignal): Promise<RewriteJobState> {
   return requestGateway(`/api/deai/jobs/${encodeURIComponent(jobId)}`, RewriteJobStateSchema, {
     signal,
   });
@@ -154,9 +154,13 @@ export function cancelDeaiRewriteJobByOp(clientOpId: string): Promise<{ ok: bool
 }
 
 export function cancelDeaiRewriteJob(jobId: string): Promise<{ ok: boolean }> {
-  return requestGateway(`/api/deai/jobs/${encodeURIComponent(jobId)}`, z.object({ ok: z.boolean() }), {
-    method: 'DELETE',
-  });
+  return requestGateway(
+    `/api/deai/jobs/${encodeURIComponent(jobId)}`,
+    z.object({ ok: z.boolean() }),
+    {
+      method: 'DELETE',
+    },
+  );
 }
 
 const SurgicalBatchEnvelopeSchema = z.object({
@@ -243,7 +247,11 @@ export async function runAndPollDeaiRewriteJob(
         failures += 1;
         if (failures > 6) {
           void cancelDeaiRewriteJob(jobId).catch(() => undefined);
-          throw new GatewayApiError('多次无法获取任务进度，已取消该任务，请稍后重试', 503, 'POLL_FAILED');
+          throw new GatewayApiError(
+            '多次无法获取任务进度，已取消该任务，请稍后重试',
+            503,
+            'POLL_FAILED',
+          );
         }
       }
     }

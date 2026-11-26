@@ -20,7 +20,10 @@ interface PreviewBlock {
   note?: string;
 }
 
-function buildPreview(call: ToolCallRecord, getOriginalText: ApprovalCardProps['getOriginalText']): PreviewBlock[] {
+function buildPreview(
+  call: ToolCallRecord,
+  getOriginalText: ApprovalCardProps['getOriginalText'],
+): PreviewBlock[] {
   let args: Record<string, unknown> = {};
   try {
     args = JSON.parse(call.argsJson || '{}') as Record<string, unknown>;
@@ -39,25 +42,48 @@ function buildPreview(call: ToolCallRecord, getOriginalText: ApprovalCardProps['
     });
   }
   if (call.name === 'replace_article') {
-    return [{ label: '全篇替换', after: typeof args.content === 'string' ? args.content : '', note: typeof args.summary === 'string' ? args.summary : undefined }];
+    return [
+      {
+        label: '全篇替换',
+        after: typeof args.content === 'string' ? args.content : '',
+        note: typeof args.summary === 'string' ? args.summary : undefined,
+      },
+    ];
   }
   if (call.name === 'run_deai_patch' && Array.isArray(args.segments)) {
     return (args.segments as Array<{ from?: number; to?: number }>).map((s) => {
       const from = Number(s.from ?? 0);
       const to = Number(s.to ?? s.from ?? 0);
-      return { label: from === to ? `第 ${from} 段` : `第 ${from}–${to} 段`, before: getOriginalText(from, to) };
+      return {
+        label: from === to ? `第 ${from} 段` : `第 ${from}–${to} 段`,
+        before: getOriginalText(from, to),
+      };
     });
   }
   if (call.name === 'run_deai_rewrite') {
-    return [{ label: '整章去味', note: `${args.force ? '强制改写；' : ''}${typeof args.reason === 'string' ? args.reason : ''}` || '对全文调用去味引擎' }];
+    return [
+      {
+        label: '整章去味',
+        note:
+          `${args.force ? '强制改写；' : ''}${typeof args.reason === 'string' ? args.reason : ''}` ||
+          '对全文调用去味引擎',
+      },
+    ];
   }
   return [{ label: '参数', note: JSON.stringify(args, null, 2) }];
 }
 
 /** Step-mode approval with a full, readable preview of what will change (A09). */
-export function ApprovalCard({ pendingApproval, getOriginalText, onResolveApproval }: ApprovalCardProps) {
+export function ApprovalCard({
+  pendingApproval,
+  getOriginalText,
+  onResolveApproval,
+}: ApprovalCardProps) {
   const [rejectNote, setRejectNote] = useState('');
-  const blocks = useMemo(() => buildPreview(pendingApproval, getOriginalText), [getOriginalText, pendingApproval]);
+  const blocks = useMemo(
+    () => buildPreview(pendingApproval, getOriginalText),
+    [getOriginalText, pendingApproval],
+  );
 
   return (
     <div className="deai-approval">

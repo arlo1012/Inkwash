@@ -115,7 +115,10 @@ export function IdeaDiffGrid({
         <div className="deai-diff-pane-title">
           <Badge variant="neutral" label={leftTag} />
           <span className="deai-diff-title-text">{baseRev.message}</span>
-          <span className="deai-mono" style={{ color: 'var(--color-text-secondary)', flexShrink: 0 }}>
+          <span
+            className="deai-mono"
+            style={{ color: 'var(--color-text-secondary)', flexShrink: 0 }}
+          >
             {baseRev.charCount} 字
           </span>
         </div>
@@ -123,7 +126,10 @@ export function IdeaDiffGrid({
         <div className="deai-diff-pane-title">
           <Badge variant="info" label={rightTag} />
           <span className="deai-diff-title-text">{targetRev.message}</span>
-          <span className="deai-mono" style={{ color: 'var(--color-text-secondary)', flexShrink: 0 }}>
+          <span
+            className="deai-mono"
+            style={{ color: 'var(--color-text-secondary)', flexShrink: 0 }}
+          >
             {targetRev.charCount} 字
           </span>
         </div>

@@ -60,7 +60,9 @@ function mapRangesToHead(
       if (span.every((t, k) => headParas[i + k] === t)) hits.push(i);
     }
     if (hits.length === 0) return null;
-    const best = hits.reduce((a, b) => (Math.abs(a - (r.from - 1)) <= Math.abs(b - (r.from - 1)) ? a : b));
+    const best = hits.reduce((a, b) =>
+      Math.abs(a - (r.from - 1)) <= Math.abs(b - (r.from - 1)) ? a : b,
+    );
     out.push({ from: best + 1, to: best + span.length });
   }
   return out;
@@ -79,8 +81,16 @@ export function useAgentLoop(params: {
   setCompareBaseId: (id: string) => void;
   setCompareTargetId: (id: string) => void;
   changeExecutionMode: (mode: AgentExecutionMode) => void;
-  executeScan: (opts?: { attempt?: number; includeParagraphs?: boolean; signal?: AbortSignal }) => Promise<ScanReport>;
-  executeEngineRewrite: (opts?: { force?: boolean; linkedTurnId?: string; signal?: AbortSignal }) => Promise<DeaiActionResult>;
+  executeScan: (opts?: {
+    attempt?: number;
+    includeParagraphs?: boolean;
+    signal?: AbortSignal;
+  }) => Promise<ScanReport>;
+  executeEngineRewrite: (opts?: {
+    force?: boolean;
+    linkedTurnId?: string;
+    signal?: AbortSignal;
+  }) => Promise<DeaiActionResult>;
   executeEnginePatch: (
     ranges: ParagraphRange[],
     opts?: { aggressive?: boolean; bestOf?: number; linkedTurnId?: string; signal?: AbortSignal },
@@ -131,7 +141,9 @@ export function useAgentLoop(params: {
       const headAtSend = getHeadRevision(proj);
       const contextNums = [...new Set(opts?.contextNums ?? [])].sort((a, b) => a - b);
       const scope =
-        contextNums.length > 0 ? { allowedParagraphs: contextNums, baseRevisionId: headAtSend.id } : null;
+        contextNums.length > 0
+          ? { allowedParagraphs: contextNums, baseRevisionId: headAtSend.id }
+          : null;
 
       let modelMessage = text;
       if (contextNums.length > 0) {
@@ -140,7 +152,9 @@ export function useAgentLoop(params: {
           text,
           '',
           `【本轮限定范围】用户选中了 ${label}（基于当前版本的段号）。只允许修改这些段落；如需改动其他段落，请先说明理由并征得同意。`,
-          ...(opts?.contextNotes?.length ? ['【作者对这些段落的批注】', ...opts.contextNotes.map((n) => `- ${n}`)] : []),
+          ...(opts?.contextNotes?.length
+            ? ['【作者对这些段落的批注】', ...opts.contextNotes.map((n) => `- ${n}`)]
+            : []),
         ].join('\n');
       }
 
@@ -184,7 +198,9 @@ export function useAgentLoop(params: {
             args.fromParagraph,
             args.toParagraph,
           );
-          const rangeDesc = shownRange ? `第 ${shownRange.from}-${shownRange.to} 段 / 共 ${totalParagraphs} 段` : '空正文';
+          const rangeDesc = shownRange
+            ? `第 ${shownRange.from}-${shownRange.to} 段 / 共 ${totalParagraphs} 段`
+            : '空正文';
           return Promise.resolve({
             ok: true,
             summary: `读取 ${rangeDesc}`,
@@ -222,7 +238,8 @@ export function useAgentLoop(params: {
             return {
               ok: false,
               summary: '正文已变化，段号无法对应',
-              contentForModel: '正文在你读取之后发生了变化，原段号已无法对应。请重新调用 get_article_state 读取最新段号后再修改。',
+              contentForModel:
+                '正文在你读取之后发生了变化，原段号已无法对应。请重新调用 get_article_state 读取最新段号后再修改。',
               error: '段号已失效',
             };
           }
@@ -234,10 +251,19 @@ export function useAgentLoop(params: {
               error: '超出范围',
             };
           }
-          const patches = args.patches.map((p, i) => ({ from: mapped[i]!.from, to: mapped[i]!.to, newText: p.newText }));
+          const patches = args.patches.map((p, i) => ({
+            from: mapped[i]!.from,
+            to: mapped[i]!.to,
+            newText: p.newText,
+          }));
           const { content, patchedRanges } = spliceParagraphPatches(head.content, patches);
           const fidelityDiff = computeFidelityDiff(head.content, content, cur.knownEntities);
-          const actor = args.kind === 'trim' ? 'agent-trim' : args.kind === 'verify-fix' ? 'agent-verify' : 'agent-self-fix';
+          const actor =
+            args.kind === 'trim'
+              ? 'agent-trim'
+              : args.kind === 'verify-fix'
+                ? 'agent-verify'
+                : 'agent-self-fix';
           const committed = commitRevision(cur, {
             content,
             actor,
@@ -267,14 +293,20 @@ export function useAgentLoop(params: {
             return {
               ok: false,
               summary: '本轮限定了段落范围，禁止全篇替换',
-              contentForModel: '用户本轮限定了段落范围，禁止全篇替换。请改用 patch_paragraphs 只修改所选段落。',
+              contentForModel:
+                '用户本轮限定了段落范围，禁止全篇替换。请改用 patch_paragraphs 只修改所选段落。',
               error: '超出范围',
             };
           }
           const cur = projectRef.current!;
           const head = getHeadRevision(cur);
           const fidelityDiff = computeFidelityDiff(head.content, args.content, cur.knownEntities);
-          const actor = args.kind === 'trim' ? 'agent-trim' : args.kind === 'verify-fix' ? 'agent-verify' : 'agent-self-fix';
+          const actor =
+            args.kind === 'trim'
+              ? 'agent-trim'
+              : args.kind === 'verify-fix'
+                ? 'agent-verify'
+                : 'agent-self-fix';
           const committed = commitRevision(cur, {
             content: args.content,
             actor,
@@ -298,7 +330,8 @@ export function useAgentLoop(params: {
             return {
               ok: false,
               summary: '本轮限定了段落范围，禁止整章改写',
-              contentForModel: '用户本轮限定了段落范围，禁止整章改写。请改用 run_deai_patch 或 patch_paragraphs 处理所选段落。',
+              contentForModel:
+                '用户本轮限定了段落范围，禁止整章改写。请改用 run_deai_patch 或 patch_paragraphs 处理所选段落。',
               error: '超出范围',
             };
           }
@@ -390,14 +423,20 @@ export function useAgentLoop(params: {
           controller.signal.aborted ||
           (err instanceof DOMException && err.name === 'AbortError') ||
           (err instanceof Error && /abort/i.test(err.name));
-        const msg = aborted ? '已手动中止本轮执行' : err instanceof Error ? err.message : String(err);
+        const msg = aborted
+          ? '已手动中止本轮执行'
+          : err instanceof Error
+            ? err.message
+            : String(err);
         const live = lastLiveTurn as ChatTurn | null;
         const failedTurn: ChatTurn = live
           ? {
               ...live,
               error: msg,
               toolCalls: live.toolCalls.map((tc) =>
-                tc.status === 'running' || tc.status === 'pending' || tc.status === 'awaiting_approval'
+                tc.status === 'running' ||
+                tc.status === 'pending' ||
+                tc.status === 'awaiting_approval'
                   ? { ...tc, status: 'failed' as const, error: tc.error ?? msg }
                   : tc,
               ),

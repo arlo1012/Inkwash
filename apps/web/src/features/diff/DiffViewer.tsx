@@ -112,8 +112,7 @@ export function DiffViewer({
   const baseTag = formatVersionTag(baseRev, versionMap);
   const targetTag = formatVersionTag(targetRev, versionMap);
   const changedHunks = diff.hunks.filter((h) => h.status !== 'unchanged');
-  const safeCursor =
-    changedHunks.length > 0 ? Math.min(changeCursor, changedHunks.length - 1) : 0;
+  const safeCursor = changedHunks.length > 0 ? Math.min(changeCursor, changedHunks.length - 1) : 0;
   const activeChangeHunkId = changedHunks[safeCursor]?.id ?? null;
 
   const jumpToChange = (delta: number) => {

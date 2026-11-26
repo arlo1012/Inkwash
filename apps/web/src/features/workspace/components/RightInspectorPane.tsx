@@ -58,9 +58,7 @@ export function RightInspectorPane({
               <Text type="body" weight="semibold">
                 审阅与 AI 助手
               </Text>
-              {annotationCount > 0 && (
-                <span className="deai-tab-count">{annotationCount}</span>
-              )}
+              {annotationCount > 0 && <span className="deai-tab-count">{annotationCount}</span>}
             </HStack>
           ) : (
             <div className="deai-segmented-tabs" role="tablist" aria-label="右侧工作栏切换">

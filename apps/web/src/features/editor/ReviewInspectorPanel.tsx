@@ -1,5 +1,10 @@
 import { useMemo, useState } from 'react';
-import { SparklesIcon, TrashIcon, WrenchScrewdriverIcon, XMarkIcon } from '@heroicons/react/24/outline';
+import {
+  SparklesIcon,
+  TrashIcon,
+  WrenchScrewdriverIcon,
+  XMarkIcon,
+} from '@heroicons/react/24/outline';
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
@@ -72,7 +77,10 @@ export function ReviewInspectorPanel({
               <strong>{built.problemNums.length}</strong>
             </div>
             <div className="deai-review-summary-route">
-              <span className="deai-review-dot" data-met={scan.routing.targetMet ? 'true' : 'false'} />
+              <span
+                className="deai-review-dot"
+                data-met={scan.routing.targetMet ? 'true' : 'false'}
+              />
               <span>{scan.routing.label}</span>
             </div>
           </div>
@@ -118,7 +126,11 @@ export function ReviewInspectorPanel({
               ))}
           </div>
           {built.problemNums.length > 0 && (
-            <button type="button" className="deai-inspector-select-all" onClick={review.selectAllProblems}>
+            <button
+              type="button"
+              className="deai-inspector-select-all"
+              onClick={review.selectAllProblems}
+            >
               选中全部问题段
             </button>
           )}
@@ -167,12 +179,16 @@ export function ReviewInspectorPanel({
         <div className="deai-inspector-pinned-slot">
           <div className="deai-balloon" data-kind="compose" data-active="true" data-variant="panel">
             <header className="deai-balloon-head">
-              <span className="deai-balloon-range">{formatShortRange(review.compose.from, review.compose.to)}</span>
+              <span className="deai-balloon-range">
+                {formatShortRange(review.compose.from, review.compose.to)}
+              </span>
               <span className="deai-balloon-tag" data-severity="note">
                 新批注
               </span>
             </header>
-            {review.compose.quote && <blockquote className="deai-balloon-quote">{review.compose.quote}</blockquote>}
+            {review.compose.quote && (
+              <blockquote className="deai-balloon-quote">{review.compose.quote}</blockquote>
+            )}
             <NoteEditorBox onCancel={review.cancelCompose} onSubmit={review.commitCompose} />
           </div>
         </div>
@@ -206,7 +222,9 @@ export function ReviewInspectorPanel({
 
         {built.orphanedNotes.length > 0 && (filter === 'all' || filter === 'note') && (
           <div className="deai-orphan-section">
-            <div className="deai-section-kicker">原段落已删除的批注（{built.orphanedNotes.length}）</div>
+            <div className="deai-section-kicker">
+              原段落已删除的批注（{built.orphanedNotes.length}）
+            </div>
             {built.orphanedNotes.map((n) => (
               <div key={n.id} className="deai-orphan-note">
                 <div className="deai-orphan-note-body">

@@ -111,9 +111,12 @@ export function DocumentCanvas({
 }: DocumentCanvasProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
-  const dragRef = useRef<{ start: number; mode: 'add' | 'remove'; base: number[]; moved: boolean } | null>(
-    null,
-  );
+  const dragRef = useRef<{
+    start: number;
+    mode: 'add' | 'remove';
+    base: number[];
+    moved: boolean;
+  } | null>(null);
   const [tip, setTip] = useState<TextSelectionTip | null>(null);
 
   const { paragraphs, review: built, editing, compose } = review;
@@ -122,7 +125,9 @@ export function DocumentCanvas({
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el || !onWidthChange || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver((entries) => onWidthChange(entries[0]?.contentRect.width ?? el.clientWidth));
+    const ro = new ResizeObserver((entries) =>
+      onWidthChange(entries[0]?.contentRect.width ?? el.clientWidth),
+    );
     ro.observe(el);
     return () => ro.disconnect();
   }, [onWidthChange]);
@@ -166,7 +171,11 @@ export function DocumentCanvas({
       const span: number[] = [];
       for (let i = lo; i <= hi; i += 1) span.push(i);
       if (d.mode === 'add') review.setSelection([...d.base, ...span], current);
-      else review.setSelection(d.base.filter((n) => n < lo || n > hi), current);
+      else
+        review.setSelection(
+          d.base.filter((n) => n < lo || n > hi),
+          current,
+        );
     },
     [review],
   );
@@ -275,7 +284,14 @@ export function DocumentCanvas({
     const list: MarginEntry[] = built.items.map((it) => ({
       id: it.id,
       anchorPara: it.from,
-      node: <ReviewBalloon item={it} review={review} isActive={it.id === review.activeItemId} variant="margin" />,
+      node: (
+        <ReviewBalloon
+          item={it}
+          review={review}
+          isActive={it.id === review.activeItemId}
+          variant="margin"
+        />
+      ),
     }));
     if (compose) {
       list.push({
@@ -285,13 +301,17 @@ export function DocumentCanvas({
           <div className="deai-balloon" data-kind="compose" data-active="true">
             <header className="deai-balloon-head">
               <span className="deai-balloon-range">
-                {compose.from === compose.to ? `P${compose.from}` : `P${compose.from}–${compose.to}`}
+                {compose.from === compose.to
+                  ? `P${compose.from}`
+                  : `P${compose.from}–${compose.to}`}
               </span>
               <span className="deai-balloon-tag" data-severity="note">
                 新批注
               </span>
             </header>
-            {compose.quote && <blockquote className="deai-balloon-quote">{compose.quote}</blockquote>}
+            {compose.quote && (
+              <blockquote className="deai-balloon-quote">{compose.quote}</blockquote>
+            )}
             <NoteEditorBox onCancel={review.cancelCompose} onSubmit={review.commitCompose} />
           </div>
         ),
@@ -310,8 +330,7 @@ export function DocumentCanvas({
     const isEditingHere = editing?.from === n;
     const info = itemByPara.get(n);
     const meta = built.paraMeta[n - 1];
-    const showHeat =
-      settings.heat === 'all' || (settings.heat === 'active' && activeNums.has(n));
+    const showHeat = settings.heat === 'all' || (settings.heat === 'active' && activeNums.has(n));
     const slices = isEditingHere
       ? []
       : paintParagraph(
@@ -389,7 +408,9 @@ export function DocumentCanvas({
                     className="deai-rp-mark"
                     data-heat={sl.heat}
                     data-note={sl.note ? 'true' : 'false'}
-                    title={sl.aiProb !== undefined ? `局部 AI 概率 ${sl.aiProb.toFixed(2)}` : '批注引用'}
+                    title={
+                      sl.aiProb !== undefined ? `局部 AI 概率 ${sl.aiProb.toFixed(2)}` : '批注引用'
+                    }
                   >
                     {sl.text}
                   </mark>
@@ -413,7 +434,11 @@ export function DocumentCanvas({
       onMouseUp={handleMouseUp}
     >
       <div className="deai-reader-stage" data-margin={showMargin ? 'true' : 'false'}>
-        <div ref={pageRef} className="deai-reader-page" data-numbers={settings.showNumbers ? 'true' : 'false'}>
+        <div
+          ref={pageRef}
+          className="deai-reader-page"
+          data-numbers={settings.showNumbers ? 'true' : 'false'}
+        >
           {paragraphs.map(renderRow)}
         </div>
         {showMargin && (

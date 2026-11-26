@@ -9,7 +9,10 @@ const allowedHosts: true | string[] =
   allowedHostsEnv === '*'
     ? true
     : allowedHostsEnv
-      ? allowedHostsEnv.split(',').map((h) => h.trim()).filter(Boolean)
+      ? allowedHostsEnv
+          .split(',')
+          .map((h) => h.trim())
+          .filter(Boolean)
       : [];
 
 export default defineConfig({

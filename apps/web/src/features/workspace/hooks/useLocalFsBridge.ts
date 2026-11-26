@@ -41,15 +41,17 @@ export function useLocalFsBridge() {
   const writeChainsRef = useRef(new Map<string, Promise<unknown>>());
 
   /** Serialises writes per target so a slower older write can never land after a newer one. */
-  const serialized = useCallback(<T,>(key: string, task: () => Promise<T>): Promise<T> => {
+  const serialized = useCallback(<T>(key: string, task: () => Promise<T>): Promise<T> => {
     const chains = writeChainsRef.current;
     const prev = chains.get(key) ?? Promise.resolve();
     const next = prev.catch(() => undefined).then(task);
     chains.set(
       key,
-      next.catch(() => undefined).finally(() => {
-        if (chains.get(key) === next) chains.delete(key);
-      }),
+      next
+        .catch(() => undefined)
+        .finally(() => {
+          if (chains.get(key) === next) chains.delete(key);
+        }),
     );
     return next;
   }, []);
@@ -72,7 +74,11 @@ export function useLocalFsBridge() {
       setPermission('none');
       setFileTree([]);
       setDiskContent(null);
-      return { bundle: null as StoredHandleBundle | null, tree: [] as FsNode[], permission: 'none' as LocalFsPermissionStatus };
+      return {
+        bundle: null as StoredHandleBundle | null,
+        tree: [] as FsNode[],
+        permission: 'none' as LocalFsPermissionStatus,
+      };
     }
 
     const loaded = await loadHandleBundle(meta.id);
@@ -117,7 +123,12 @@ export function useLocalFsBridge() {
         meta.hiddenWorkspaceDirName,
       );
       if (seq !== loadSeqRef.current) {
-        return { bundle: null, tree: [], permission: 'none' as LocalFsPermissionStatus, stale: true };
+        return {
+          bundle: null,
+          tree: [],
+          permission: 'none' as LocalFsPermissionStatus,
+          stale: true,
+        };
       }
       setFileTree(tree);
       return { bundle: loaded, tree, permission: state as LocalFsPermissionStatus };
@@ -152,21 +163,24 @@ export function useLocalFsBridge() {
     return [];
   }, []);
 
-  const grantPermission = useCallback(async (meta: ProjectMeta): Promise<boolean> => {
-    const cur = bundleRef.current;
-    if (!cur) return false;
-    const target = meta.sourceType === 'folder' ? cur.dirHandle : cur.fileHandle;
-    if (!target) return false;
-    const ok = await requestHandlePermission(target, 'readwrite');
-    setPermission(ok ? 'granted' : 'denied');
-    if (ok && cur.workspaceDirHandle) {
-      await requestHandlePermission(cur.workspaceDirHandle, 'readwrite');
-    }
-    if (ok && meta.sourceType === 'folder') {
-      await refreshTree(meta);
-    }
-    return ok;
-  }, [refreshTree]);
+  const grantPermission = useCallback(
+    async (meta: ProjectMeta): Promise<boolean> => {
+      const cur = bundleRef.current;
+      if (!cur) return false;
+      const target = meta.sourceType === 'folder' ? cur.dirHandle : cur.fileHandle;
+      if (!target) return false;
+      const ok = await requestHandlePermission(target, 'readwrite');
+      setPermission(ok ? 'granted' : 'denied');
+      if (ok && cur.workspaceDirHandle) {
+        await requestHandlePermission(cur.workspaceDirHandle, 'readwrite');
+      }
+      if (ok && meta.sourceType === 'folder') {
+        await refreshTree(meta);
+      }
+      return ok;
+    },
+    [refreshTree],
+  );
 
   const readDiskFile = useCallback(
     async (meta: ProjectMeta, relativePath: string | null): Promise<string | null> => {
@@ -268,7 +282,9 @@ export function useLocalFsBridge() {
       relativePath: string | null,
       content: string,
     ): Promise<{ contentHash: string; syncedAt: string }> =>
-      serialized(`disk:${meta.id}:${relativePath ?? ''}`, () => writeDiskFileNow(meta, relativePath, content)),
+      serialized(`disk:${meta.id}:${relativePath ?? ''}`, () =>
+        writeDiskFileNow(meta, relativePath, content),
+      ),
     [serialized, writeDiskFileNow],
   );
 

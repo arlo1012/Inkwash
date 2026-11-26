@@ -1,9 +1,5 @@
 import { useState } from 'react';
-import {
-  DocumentArrowUpIcon,
-  DocumentTextIcon,
-  FolderOpenIcon,
-} from '@heroicons/react/24/outline';
+import { DocumentArrowUpIcon, DocumentTextIcon, FolderOpenIcon } from '@heroicons/react/24/outline';
 import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { SideNavItem } from '@astryxdesign/core/SideNav';
@@ -18,7 +14,10 @@ const SOURCE_ICON = {
   folder: FolderOpenIcon,
 } as const;
 
-const SOURCE_STATUS: Record<ProjectMeta['sourceType'], { variant: StatusDotVariant; label: string }> = {
+const SOURCE_STATUS: Record<
+  ProjectMeta['sourceType'],
+  { variant: StatusDotVariant; label: string }
+> = {
   manual: { variant: 'neutral', label: '手动文稿' },
   file: { variant: 'accent', label: '关联文件' },
   folder: { variant: 'success', label: '关联目录' },

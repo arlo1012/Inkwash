@@ -65,13 +65,10 @@ export function App() {
 
   const handleChangeThemeMode = (nextMode: 'light' | 'dark' | 'system') => {
     setThemeMode(nextMode);
-    void patchAppPreferences({ themeMode: nextMode }
-    );
+    void patchAppPreferences({ themeMode: nextMode });
   };
 
-  const mustAuthenticate = Boolean(
-    capabilities && capabilities.authRequired && !capabilities.user,
-  );
+  const mustAuthenticate = Boolean(capabilities && capabilities.authRequired && !capabilities.user);
   const shouldShowLogin = Boolean(capabilities && (mustAuthenticate || showLoginPage || authError));
 
   return (

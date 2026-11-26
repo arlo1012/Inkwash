@@ -131,7 +131,9 @@ export function clearAllLocalCredentials(): void {
     const stripped = profiles.map((p) => ({
       ...p,
       apiKey: '',
-      customHeaders: p.customHeaders.map((h) => (isSensitiveHeaderName(h.name) ? { ...h, value: '' } : h)),
+      customHeaders: p.customHeaders.map((h) =>
+        isSensitiveHeaderName(h.name) ? { ...h, value: '' } : h,
+      ),
     }));
     saveProviderProfiles(stripped, activeProfileId);
   } catch {

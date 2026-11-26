@@ -58,7 +58,13 @@ export function NoteEditorBox({
       />
       <HStack gap={1} hAlign="end">
         <Button label="取消" size="sm" variant="ghost" onClick={onCancel} />
-        <Button label={submitLabel} size="sm" variant="primary" isDisabled={!value.trim()} onClick={submit} />
+        <Button
+          label={submitLabel}
+          size="sm"
+          variant="primary"
+          isDisabled={!value.trim()}
+          onClick={submit}
+        />
       </HStack>
     </div>
   );

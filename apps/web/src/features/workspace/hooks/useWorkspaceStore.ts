@@ -78,7 +78,9 @@ function hiddenKeyFor(meta: ProjectMeta, relativePath: string | null | undefined
  * were computed after trimming / newline normalisation.
  */
 function fingerprintLike(stored: string | null | undefined, text: string): string {
-  return stored && !stored.startsWith('raw1_') ? computeContentFingerprint(text) : computeLosslessFingerprint(text);
+  return stored && !stored.startsWith('raw1_')
+    ? computeContentFingerprint(text)
+    : computeLosslessFingerprint(text);
 }
 
 export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
@@ -136,7 +138,11 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       if (!d.relativePath) continue;
       const head = d.revisions[d.headRevisionId];
       if (!head) continue;
-      map[d.relativePath] = !head.scanReport ? 'unscanned' : head.scanReport.routing.targetMet ? 'clean' : 'warn';
+      map[d.relativePath] = !head.scanReport
+        ? 'unscanned'
+        : head.scanReport.routing.targetMet
+          ? 'clean'
+          : 'warn';
     }
     setFileBadges(map);
   }, []);
@@ -167,7 +173,10 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
             const meta = activeMetaRef.current;
             setActiveDoc(meta ? applyEffectiveProjectDefaults(res.doc, meta) : res.doc);
           }
-          pushNotice('检测到其他标签页也修改了此文稿，已合并两边的版本（冲突的分支以「另一标签页」命名）。', 'warning');
+          pushNotice(
+            '检测到其他标签页也修改了此文稿，已合并两边的版本（冲突的分支以「另一标签页」命名）。',
+            'warning',
+          );
         }
         channelRef.current?.postMessage({ docId: doc.id, updatedAt: res.doc.updatedAt });
         return true;
@@ -197,7 +206,11 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
           : false;
         if (externallyChanged && !opts.force) throw new DiskConflictError();
       }
-      const { contentHash, syncedAt } = await fs.writeDiskFile(meta, doc.relativePath ?? null, head.content);
+      const { contentHash, syncedAt } = await fs.writeDiskFile(
+        meta,
+        doc.relativePath ?? null,
+        head.content,
+      );
       // Merge only the sync metadata into whatever is the latest state now (W02).
       const latest = projectRef.current;
       if (latest && latest.id === docId) {
@@ -230,12 +243,25 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       }
 
       if (meta?.useHiddenWorkspace) {
-        void fs.writeHiddenDoc(meta, binding?.hiddenKey ?? hiddenKeyFor(meta, nextDoc.relativePath), nextDoc);
+        void fs.writeHiddenDoc(
+          meta,
+          binding?.hiddenKey ?? hiddenKeyFor(meta, nextDoc.relativePath),
+          nextDoc,
+        );
       }
 
-      if (!opts?.skipWriteBack && meta && meta.sourceType !== 'manual' && meta.syncWriteMode === 'auto') {
+      if (
+        !opts?.skipWriteBack &&
+        meta &&
+        meta.sourceType !== 'manual' &&
+        meta.syncWriteMode === 'auto'
+      ) {
         const head = nextDoc.revisions[nextDoc.headRevisionId];
-        if (head && fingerprintLike(nextDoc.lastSyncedContentHash, head.content) !== nextDoc.lastSyncedContentHash) {
+        if (
+          head &&
+          fingerprintLike(nextDoc.lastSyncedContentHash, head.content) !==
+            nextDoc.lastSyncedContentHash
+        ) {
           void writeBackToDisk(nextDoc.id, { force: false }).catch((err: unknown) => {
             if (err instanceof DiskConflictError) pushNotice(err.message, 'warning');
           });
@@ -251,7 +277,10 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
    * document and for background documents (loaded from IndexedDB).
    */
   const mutateDocument = useCallback(
-    async (docId: string, updater: (latest: WorkspaceProject) => WorkspaceProject | null): Promise<boolean> => {
+    async (
+      docId: string,
+      updater: (latest: WorkspaceProject) => WorkspaceProject | null,
+    ): Promise<boolean> => {
       const active = projectRef.current;
       if (active && active.id === docId) {
         const next = updater(active);
@@ -265,7 +294,8 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       knownVersionRef.current.set(docId, loaded.doc.updatedAt);
       const ok = await storeDocument(next);
       const binding = docBindingRef.current.get(docId);
-      if (ok && binding?.meta.useHiddenWorkspace) void fs.writeHiddenDoc(binding.meta, binding.hiddenKey, next);
+      if (ok && binding?.meta.useHiddenWorkspace)
+        void fs.writeHiddenDoc(binding.meta, binding.hiddenKey, next);
       return ok;
     },
     [fs, persistProject, storeDocument],
@@ -377,7 +407,8 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
         const preferHidden =
           !idbDoc ||
           hiddenRevs > idbRevs ||
-          (hiddenRevs === idbRevs && Date.parse(hiddenDoc.updatedAt) > Date.parse(idbDoc.updatedAt));
+          (hiddenRevs === idbRevs &&
+            Date.parse(hiddenDoc.updatedAt) > Date.parse(idbDoc.updatedAt));
         if (preferHidden) {
           resolved = { ...hiddenDoc, id: docKey, projectId: meta.id, relativePath };
           needsSave = true;
@@ -403,13 +434,20 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
         });
         needsSave = !ephemeral;
         if (ephemeral) {
-          pushNotice('暂时无法读取关联的本地文件，请点击「恢复授权」。在此之前不会创建或覆盖历史记录。', 'warning');
+          pushNotice(
+            '暂时无法读取关联的本地文件，请点击「恢复授权」。在此之前不会创建或覆盖历史记录。',
+            'warning',
+          );
         }
       }
 
       const legacy = migrateLegacyNotes(resolved);
       if (legacy && legacy.length) {
-        resolved = { ...resolved, notes: [...resolved.notes, ...legacy], updatedAt: new Date().toISOString() };
+        resolved = {
+          ...resolved,
+          notes: [...resolved.notes, ...legacy],
+          updatedAt: new Date().toISOString(),
+        };
         needsSave = !ephemeral;
       }
 
@@ -445,7 +483,11 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
         const idbAt = idbTurns ? Date.parse(idbTurns.updatedAt) : -1;
         if (!idbTurns || (hiddenTurns.updatedAt && hiddenAt > idbAt)) {
           chosen = hiddenTurns.turns;
-          void saveProjectSession(docKey, chosen, hiddenTurns.updatedAt ?? new Date().toISOString());
+          void saveProjectSession(
+            docKey,
+            chosen,
+            hiddenTurns.updatedAt ?? new Date().toISOString(),
+          );
         }
       }
       turnsDocRef.current = docKey;
@@ -481,7 +523,9 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
           if (isStale()) return;
           activeMetaRef.current = effectiveMeta;
           setActiveMeta(effectiveMeta);
-          setProjectMetas((prev) => prev.map((p) => (p.id === effectiveMeta.id ? effectiveMeta : p)));
+          setProjectMetas((prev) =>
+            prev.map((p) => (p.id === effectiveMeta.id ? effectiveMeta : p)),
+          );
         }
       }
 
@@ -559,7 +603,13 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
   }, [applyEffectiveProjectDefaults, pushNotice, setActiveDoc]);
 
   const persistPreferences = useCallback(
-    (patch: Partial<{ activeProjectId: string | null; executionMode: AgentExecutionMode; maxLoopSteps: number }>) => {
+    (
+      patch: Partial<{
+        activeProjectId: string | null;
+        executionMode: AgentExecutionMode;
+        maxLoopSteps: number;
+      }>,
+    ) => {
       void patchAppPreferences(patch);
     },
     [],
@@ -581,7 +631,11 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       const meta = activeMetaRef.current;
       if (!meta || meta.sourceType !== 'folder') return;
       const seq = ++activationSeqRef.current;
-      const updatedMeta: ProjectMeta = { ...meta, activeFilePath: relativePath, updatedAt: new Date().toISOString() };
+      const updatedMeta: ProjectMeta = {
+        ...meta,
+        activeFilePath: relativePath,
+        updatedAt: new Date().toISOString(),
+      };
       activeMetaRef.current = updatedMeta;
       setActiveMeta(updatedMeta);
       setProjectMetas((prev) => prev.map((p) => (p.id === updatedMeta.id ? updatedMeta : p)));
@@ -592,8 +646,13 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
   );
 
   const createManualProject = useCallback(
-    async (title: string, initialContent: string, imported?: WorkspaceProject): Promise<ProjectMeta> => {
-      const policy = activeMetaRef.current?.defaultPolicy ?? defaultDeaiPolicy('all-green', 'llm-first');
+    async (
+      title: string,
+      initialContent: string,
+      imported?: WorkspaceProject,
+    ): Promise<ProjectMeta> => {
+      const policy =
+        activeMetaRef.current?.defaultPolicy ?? defaultDeaiPolicy('all-green', 'llm-first');
       const meta = createProjectMeta({
         title: title.trim() || `新文稿 ${projectMetas.length + 1}`,
         sourceType: 'manual',
@@ -629,10 +688,14 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       useHiddenWorkspace: boolean;
       syncWriteMode: 'manual' | 'auto';
     }): Promise<ProjectMeta> => {
-      const policy = activeMetaRef.current?.defaultPolicy ?? defaultDeaiPolicy('all-green', 'llm-first');
+      const policy =
+        activeMetaRef.current?.defaultPolicy ?? defaultDeaiPolicy('all-green', 'llm-first');
       const useHidden = Boolean(params.useHiddenWorkspace && params.workspaceDirHandle);
       // W05: adopt an existing companion history/config instead of overwriting it.
-      const existingCfg = useHidden && params.workspaceDirHandle ? await loadHiddenProjectConfig(params.workspaceDirHandle) : null;
+      const existingCfg =
+        useHidden && params.workspaceDirHandle
+          ? await loadHiddenProjectConfig(params.workspaceDirHandle)
+          : null;
       const existingDoc =
         useHidden && params.workspaceDirHandle
           ? await loadHiddenDocumentVcs(params.workspaceDirHandle, params.fileName)
@@ -710,14 +773,18 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       useHiddenWorkspace: boolean;
       syncWriteMode: 'manual' | 'auto';
     }): Promise<ProjectMeta> => {
-      const policy = activeMetaRef.current?.defaultPolicy ?? defaultDeaiPolicy('all-green', 'llm-first');
+      const policy =
+        activeMetaRef.current?.defaultPolicy ?? defaultDeaiPolicy('all-green', 'llm-first');
       const useHidden = Boolean(params.useHiddenWorkspace && params.dirHandle);
-      const existingCfg = useHidden && params.dirHandle ? await loadHiddenProjectConfig(params.dirHandle) : null;
+      const existingCfg =
+        useHidden && params.dirHandle ? await loadHiddenProjectConfig(params.dirHandle) : null;
       const meta = createProjectMeta({
         title: params.title.trim() || params.dirName,
         sourceType: 'folder',
         sourceLabel: params.dirName,
-        allowedExtensions: normalizeExtensions(existingCfg?.allowedExtensions ?? params.allowedExtensions),
+        allowedExtensions: normalizeExtensions(
+          existingCfg?.allowedExtensions ?? params.allowedExtensions,
+        ),
         useHiddenWorkspace: useHidden,
         syncWriteMode: existingCfg?.syncWriteMode ?? params.syncWriteMode,
         defaultPolicy: existingCfg?.defaultPolicy ?? policy,
@@ -750,7 +817,9 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       const next: ProjectMeta = {
         ...cur,
         ...patch,
-        ...(patch.allowedExtensions ? { allowedExtensions: normalizeExtensions(patch.allowedExtensions) } : {}),
+        ...(patch.allowedExtensions
+          ? { allowedExtensions: normalizeExtensions(patch.allowedExtensions) }
+          : {}),
         updatedAt: new Date().toISOString(),
       };
       activeMetaRef.current = next;
@@ -822,7 +891,11 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
         return;
       }
       const policy = defaultDeaiPolicy('all-green', 'llm-first');
-      const blankMeta = createProjectMeta({ title: '未命名文稿', sourceType: 'manual', defaultPolicy: policy });
+      const blankMeta = createProjectMeta({
+        title: '未命名文稿',
+        sourceType: 'manual',
+        defaultPolicy: policy,
+      });
       const blankDoc = createWorkspaceProject({
         id: blankMeta.id,
         projectId: blankMeta.id,
@@ -849,12 +922,22 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
         // E06: changing the project default must not silently drop a file-level override.
         void updateProjectMeta({ defaultPolicy: nextPolicy });
         if (doc && doc.hasPolicyOverride && meta.sourceType !== 'folder') {
-          void persistProject({ ...doc, policy: nextPolicy, hasPolicyOverride: false, updatedAt: new Date().toISOString() });
+          void persistProject({
+            ...doc,
+            policy: nextPolicy,
+            hasPolicyOverride: false,
+            updatedAt: new Date().toISOString(),
+          });
         }
         return;
       }
       if (doc) {
-        void persistProject({ ...doc, policy: nextPolicy, hasPolicyOverride: true, updatedAt: new Date().toISOString() });
+        void persistProject({
+          ...doc,
+          policy: nextPolicy,
+          hasPolicyOverride: true,
+          updatedAt: new Date().toISOString(),
+        });
       }
     },
     [persistProject, updateProjectMeta],
@@ -864,7 +947,12 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     const meta = activeMetaRef.current;
     const doc = projectRef.current;
     if (!meta || !doc) return;
-    void persistProject({ ...doc, policy: meta.defaultPolicy, hasPolicyOverride: false, updatedAt: new Date().toISOString() });
+    void persistProject({
+      ...doc,
+      policy: meta.defaultPolicy,
+      hasPolicyOverride: false,
+      updatedAt: new Date().toISOString(),
+    });
   }, [persistProject]);
 
   const updateKnownEntities = useCallback(
@@ -925,10 +1013,17 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     const diskHash = computeLosslessFingerprint(diskText);
     const head = getHeadRevision(latest);
     if (diskText === head.content) {
-      void persistProject({ ...latest, lastSyncedContentHash: diskHash, lastSyncedAt: new Date().toISOString() }, { skipWriteBack: true });
+      void persistProject(
+        { ...latest, lastSyncedContentHash: diskHash, lastSyncedAt: new Date().toISOString() },
+        { skipWriteBack: true },
+      );
       return { changed: false, message: '本地磁盘文件与当前版本一致，无需同步' };
     }
-    const committed = commitRevision(latest, { content: diskText, actor: 'disk-sync', message: '从本地磁盘拉取外部更新' });
+    const committed = commitRevision(latest, {
+      content: diskText,
+      actor: 'disk-sync',
+      message: '从本地磁盘拉取外部更新',
+    });
     const synced: WorkspaceProject = {
       ...committed.project,
       lastSyncedContentHash: diskHash,
@@ -980,7 +1075,8 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
   const importBundle = useCallback(
     async (imported: WorkspaceProject): Promise<{ ok: boolean; message: string }> => {
       const { errors } = validateProjectDag(imported);
-      if (errors.length) return { ok: false, message: `历史包校验失败：${errors.slice(0, 3).join('；')}` };
+      if (errors.length)
+        return { ok: false, message: `历史包校验失败：${errors.slice(0, 3).join('；')}` };
       const meta = await createManualProject(`导入：${imported.title}`, '', imported);
       return { ok: true, message: `已导入为新文稿「${meta.title}」，原文稿保持不变` };
     },
@@ -1014,9 +1110,13 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     [persistPreferences],
   );
 
-  const headContent = activeDocument ? (activeDocument.revisions[activeDocument.headRevisionId]?.content ?? '') : '';
+  const headContent = activeDocument
+    ? (activeDocument.revisions[activeDocument.headRevisionId]?.content ?? '')
+    : '';
   const isDirtyAgainstDisk =
-    activeMeta?.sourceType !== 'manual' && fs.diskContent !== null && headContent !== fs.diskContent;
+    activeMeta?.sourceType !== 'manual' &&
+    fs.diskContent !== null &&
+    headContent !== fs.diskContent;
 
   return {
     fs,

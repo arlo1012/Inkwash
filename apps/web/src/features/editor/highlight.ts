@@ -32,7 +32,8 @@ export function paintParagraph(
   let perChar: number[] | null = null;
   if (windows && windows.length) {
     for (const win of windows) {
-      if (win.startChar === undefined || win.endChar === undefined || win.aiProb < threshold) continue;
+      if (win.startChar === undefined || win.endChar === undefined || win.aiProb < threshold)
+        continue;
       const relStart = Math.max(0, bodyLeadingWs + win.startChar - paraStart);
       const relEnd = Math.min(len, bodyLeadingWs + win.endChar - paraStart);
       if (relEnd <= relStart) continue;
@@ -55,7 +56,8 @@ export function paintParagraph(
 
   if (!perChar && !noteMask) return [{ text: paraText, heat: 'none', note: false }];
 
-  const sevOf = (p: number): PaintSlice['heat'] => (p < threshold ? 'none' : p >= 0.65 ? 'hot' : 'warn');
+  const sevOf = (p: number): PaintSlice['heat'] =>
+    p < threshold ? 'none' : p >= 0.65 ? 'hot' : 'warn';
   const slices: PaintSlice[] = [];
   let start = 0;
   let curHeat = sevOf(perChar ? perChar[0]! : -1);
@@ -105,7 +107,8 @@ export function computeParagraphMeta(
   let speakerRisk: number | null = null;
   for (const sp of scan.speakerHotspots) {
     if (sp.paragraphs.includes(pNum)) {
-      speakerRisk = speakerRisk === null ? sp.speakerErrorProb : Math.max(speakerRisk, sp.speakerErrorProb);
+      speakerRisk =
+        speakerRisk === null ? sp.speakerErrorProb : Math.max(speakerRisk, sp.speakerErrorProb);
     }
   }
   const heat: ParagraphHeatMeta['heat'] =

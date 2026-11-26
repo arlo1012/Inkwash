@@ -347,7 +347,9 @@
 }
 
 .deai-margin-slot[data-placed='false'] {
-  visibility: hidden;
+  /* opacity (not visibility) so freshly mounted editors can still take focus */
+  opacity: 0;
+  transition: none;
 }
 
 .deai-balloon {
@@ -868,4 +870,15 @@
   .deai-float-bar {
     bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   }
+}
+
+.deai-fidelity-chip {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #b45309;
+  background: rgba(217, 119, 6, 0.12);
+  cursor: help;
 }

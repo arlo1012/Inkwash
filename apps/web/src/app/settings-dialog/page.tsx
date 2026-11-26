@@ -20,23 +20,14 @@ import type {
   WorkspaceProject,
 } from '@deai-studio/core';
 import type { LocalFsPermissionStatus } from '../../features/workspace/hooks/useLocalFsBridge';
-import {
-  ALL_PANELS,
-  findPanelConfig,
-  PANEL_GROUPS,
-  type SettingsPanelId,
-} from './registry';
+import { ALL_PANELS, findPanelConfig, PANEL_GROUPS, type SettingsPanelId } from './registry';
 import {
   NARROW_VIEWPORT,
   settingsLayoutStyles,
   SettingsPanelHeading,
   settingsRowStyles,
 } from './SettingsPrimitives';
-import {
-  SettingsSearchInput,
-  SettingsSearchResults,
-  useSettingsSearch,
-} from './SettingsSearch';
+import { SettingsSearchInput, SettingsSearchResults, useSettingsSearch } from './SettingsSearch';
 import { ProvidersPanel } from './panels/ProvidersPanel';
 import { DeaiPolicyPanel } from './panels/DeaiPolicyPanel';
 import { ThresholdsPanel } from './panels/ThresholdsPanel';

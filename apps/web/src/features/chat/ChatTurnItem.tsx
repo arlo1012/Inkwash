@@ -113,7 +113,9 @@ export function ChatTurnItem({ turn, modelName, onInspectRevisionDiff }: ChatTur
 
       {turn.role === 'assistant' && turn.linkedRevisionIds.length > 0 && (
         <div className="deai-turn-revisions">
-          <span className="deai-meta-text">本轮产生 {turn.linkedRevisionIds.length} 个新版本：</span>
+          <span className="deai-meta-text">
+            本轮产生 {turn.linkedRevisionIds.length} 个新版本：
+          </span>
           {turn.linkedRevisionIds.map((id, i) => (
             <Button
               key={id}

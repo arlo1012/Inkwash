@@ -1,4 +1,9 @@
-import { createId, parseParagraphs, type DocumentNote, type WorkspaceProject } from '@deai-studio/core';
+import {
+  createId,
+  parseParagraphs,
+  type DocumentNote,
+  type WorkspaceProject,
+} from '@deai-studio/core';
 
 const LEGACY_PREFIX = 'deai-studio:user-notes:v1:';
 
@@ -45,7 +50,11 @@ export function migrateLegacyNotes(doc: WorkspaceProject): DocumentNote[] | null
     while (i < entries.length) {
       const [from, body] = entries[i]!;
       let to = from;
-      while (i + 1 < entries.length && entries[i + 1]![0] === to + 1 && entries[i + 1]![1] === body) {
+      while (
+        i + 1 < entries.length &&
+        entries[i + 1]![0] === to + 1 &&
+        entries[i + 1]![1] === body
+      ) {
         i += 1;
         to += 1;
       }

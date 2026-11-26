@@ -46,19 +46,15 @@ const PRESET_CATEGORY_LABEL: Record<string, string> = {
   custom: '自定义',
 };
 
-export function ProvidersPanel({
-  profiles,
-  activeProfileId,
-  onSaveProfiles,
-}: ProvidersPanelProps) {
+export function ProvidersPanel({ profiles, activeProfileId, onSaveProfiles }: ProvidersPanelProps) {
   const showToast = useToast();
   const [selectedId, setSelectedId] = useState<string>(activeProfileId);
   const [isAddPickerOpen, setIsAddPickerOpen] = useState(false);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
-  const [testStatuses, setTestStatuses] = useState<
-    Record<string, { ok: boolean; label: string }>
-  >({});
+  const [testStatuses, setTestStatuses] = useState<Record<string, { ok: boolean; label: string }>>(
+    {},
+  );
 
   const current = profiles.find((p) => p.id === selectedId) ?? profiles[0];
   // E07: async callbacks must merge into the latest settings, not a stale closure.
@@ -263,10 +259,7 @@ export function ProvidersPanel({
                     {isActive && <Badge variant="success" label="默认" />}
                     <Badge variant="neutral" label={SHORT_WIRE_LABEL[p.wireFormat]} />
                     {status && (
-                      <Badge
-                        variant={status.ok ? 'info' : 'error'}
-                        label={status.label}
-                      />
+                      <Badge variant={status.ok ? 'info' : 'error'} label={status.label} />
                     )}
                   </div>
                   <div className="deai-provider-item-sub">

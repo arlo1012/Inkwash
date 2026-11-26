@@ -137,7 +137,10 @@ export function useArticleReviewState({
 
   const normalized = revision ? revision.content.replace(/\r\n/g, '\n') : '';
   const leadingWs = normalized.length - normalized.trimStart().length;
-  const paragraphs = useMemo(() => (revision ? parseParagraphs(normalized) : []), [revision, normalized]);
+  const paragraphs = useMemo(
+    () => (revision ? parseParagraphs(normalized) : []),
+    [revision, normalized],
+  );
   const total = paragraphs.length;
 
   // Drop selections that fall outside the paragraph count after a revision change.
@@ -190,7 +193,9 @@ export function useArticleReviewState({
 
   const toggleParagraph = useCallback((n: number) => {
     anchorRef.current = n;
-    setSelectedNums((prev) => (prev.includes(n) ? prev.filter((x) => x !== n) : uniqSorted([...prev, n])));
+    setSelectedNums((prev) =>
+      prev.includes(n) ? prev.filter((x) => x !== n) : uniqSorted([...prev, n]),
+    );
   }, []);
 
   const extendSelectionTo = useCallback((n: number) => {
@@ -223,8 +228,14 @@ export function useArticleReviewState({
     setSelectedNums((prev) => prev.filter((n) => !drop.has(n)));
   }, []);
 
-  const selectAllProblems = useCallback(() => setSelection(review.problemNums), [review.problemNums, setSelection]);
-  const selectAll = useCallback(() => setSelection(paragraphs.map((p) => p.number)), [paragraphs, setSelection]);
+  const selectAllProblems = useCallback(
+    () => setSelection(review.problemNums),
+    [review.problemNums, setSelection],
+  );
+  const selectAll = useCallback(
+    () => setSelection(paragraphs.map((p) => p.number)),
+    [paragraphs, setSelection],
+  );
   const invertSelection = useCallback(() => {
     setSelectedNums((prev) => {
       const s = new Set(prev);
@@ -239,7 +250,8 @@ export function useArticleReviewState({
   const focusItem = useCallback(
     (id: string, opts?: { scrollDoc?: boolean; scrollPanel?: boolean }) => {
       setActiveItemId(id);
-      const item = review.items.find((it) => it.id === id) ?? review.resolvedNotes.find((it) => it.id === id);
+      const item =
+        review.items.find((it) => it.id === id) ?? review.resolvedNotes.find((it) => it.id === id);
       if (item) setActiveParagraph(item.from);
       if (opts?.scrollDoc && item) scrollIntoViewById(`doc-para-${item.from}`, 'center');
       if (opts?.scrollPanel) scrollIntoViewById(`panel-item-${id}`, 'nearest');
@@ -263,7 +275,11 @@ export function useArticleReviewState({
       if (!items.length) return;
       const curIdx = items.findIndex((it) => it.id === activeItemId);
       const nextIdx =
-        curIdx === -1 ? (delta > 0 ? 0 : items.length - 1) : (curIdx + delta + items.length) % items.length;
+        curIdx === -1
+          ? delta > 0
+            ? 0
+            : items.length - 1
+          : (curIdx + delta + items.length) % items.length;
       const target = items[nextIdx]!;
       setActiveItemId(target.id);
       setActiveParagraph(target.from);
@@ -304,7 +320,8 @@ export function useArticleReviewState({
     const { content } = spliceParagraphPatches(revision.content, [
       { from: editing.from, to: editing.to, newText: next },
     ]);
-    const label = editing.from === editing.to ? `第 ${editing.from} 段` : `第 ${editing.from}–${editing.to} 段`;
+    const label =
+      editing.from === editing.to ? `第 ${editing.from} 段` : `第 ${editing.from}–${editing.to} 段`;
     onSaveEdit(content, `手动修改${label}`);
     setEditing(null);
   }, [editing, onSaveEdit, revision]);
@@ -355,7 +372,11 @@ export function useArticleReviewState({
       const clean = body.trim();
       if (!clean) return;
       onMutateNotes((cur) =>
-        cur.map((n) => (n.id === id ? { ...n, body: clean.slice(0, 4000), updatedAt: new Date().toISOString() } : n)),
+        cur.map((n) =>
+          n.id === id
+            ? { ...n, body: clean.slice(0, 4000), updatedAt: new Date().toISOString() }
+            : n,
+        ),
       );
     },
     [onMutateNotes],
@@ -364,7 +385,9 @@ export function useArticleReviewState({
   const setNoteResolved = useCallback(
     (id: string, resolvedFlag: boolean) => {
       onMutateNotes((cur) =>
-        cur.map((n) => (n.id === id ? { ...n, resolved: resolvedFlag, updatedAt: new Date().toISOString() } : n)),
+        cur.map((n) =>
+          n.id === id ? { ...n, resolved: resolvedFlag, updatedAt: new Date().toISOString() } : n,
+        ),
       );
     },
     [onMutateNotes],

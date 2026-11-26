@@ -97,7 +97,8 @@ export function buildReview(
       last.to = blk.number;
       last.nums.push(blk.number);
       if (meta.maxAi !== null) {
-        last.maxAiProb = last.maxAiProb === null ? meta.maxAi : Math.max(last.maxAiProb, meta.maxAi);
+        last.maxAiProb =
+          last.maxAiProb === null ? meta.maxAi : Math.max(last.maxAiProb, meta.maxAi);
       }
       if (meta.speakerRisk !== null) {
         last.speakerRiskMax =

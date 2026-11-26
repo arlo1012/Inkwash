@@ -39,7 +39,10 @@ export function DiagnosticsDashboard({
   const toY = (val: number) => padY + (1 - Math.max(0, Math.min(1, val))) * (chartH - padY * 2);
 
   const segPath = scannedPoints
-    .map((r, i) => `${i === 0 ? 'M' : 'L'} ${toX(i, scannedPoints.length)} ${toY(r.scanReport!.summary.segmentAiProb)}`)
+    .map(
+      (r, i) =>
+        `${i === 0 ? 'M' : 'L'} ${toX(i, scannedPoints.length)} ${toY(r.scanReport!.summary.segmentAiProb)}`,
+    )
     .join(' ');
   const winPath = scannedPoints
     .map(
@@ -153,7 +156,8 @@ export function DiagnosticsDashboard({
                       const x = toX(i, scannedPoints.length);
                       const ySeg = toY(r.scanReport!.summary.segmentAiProb);
                       const yWin = toY(
-                        r.scanReport!.summary.windowMaxAiProb ?? r.scanReport!.summary.segmentAiProb,
+                        r.scanReport!.summary.windowMaxAiProb ??
+                          r.scanReport!.summary.segmentAiProb,
                       );
                       return (
                         <g key={r.id}>

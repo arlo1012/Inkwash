@@ -103,14 +103,17 @@ export function ArticleWorkspace({
 
   // E01: never silently drop or misplace an unsaved full-text draft.
   const leaveFullDocEdit = () => {
-    if (draftText !== revision.content && !window.confirm('全文编辑有未保存的修改，确定放弃吗？')) return;
+    if (draftText !== revision.content && !window.confirm('全文编辑有未保存的修改，确定放弃吗？'))
+      return;
     setIsFullDocEdit(false);
   };
 
   const saveFullDoc = () => {
     if (
       draftBaseId !== revision.id &&
-      !window.confirm('编辑期间正文已产生新版本（例如助手或引擎的修改）。保存将以你的全文覆盖为最新版本，确定继续吗？')
+      !window.confirm(
+        '编辑期间正文已产生新版本（例如助手或引擎的修改）。保存将以你的全文覆盖为最新版本，确定继续吗？',
+      )
     ) {
       return;
     }
@@ -175,7 +178,10 @@ export function ArticleWorkspace({
             {docTitle}
           </Text>
           {paragraphs.length > 0 && (
-            <span className="deai-meta-text deai-topbar-meta" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
+            <span
+              className="deai-meta-text deai-topbar-meta"
+              style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+            >
               {versionTag} · {paragraphs.length} 段 · {revision.charCount} 字
             </span>
           )}
@@ -212,7 +218,12 @@ export function ArticleWorkspace({
             alignment="end"
             content={<ReaderSettingsPanel settings={settings} onChange={update} onReset={reset} />}
           >
-            <Button label="Aa" variant="ghost" size="sm" tooltip="阅读设置：字体、字号、行距、版心、背景" />
+            <Button
+              label="Aa"
+              variant="ghost"
+              size="sm"
+              tooltip="阅读设置：字体、字号、行距、版心、背景"
+            />
           </Popover>
           {!isEmptyDoc && (
             <DropdownMenu
@@ -273,14 +284,29 @@ export function ArticleWorkspace({
               </>
             ) : scan ? (
               <>
-                <span className="deai-review-dot" data-met={scan.routing.targetMet ? 'true' : 'false'} />
+                <span
+                  className="deai-review-dot"
+                  data-met={scan.routing.targetMet ? 'true' : 'false'}
+                />
                 <span className="deai-review-label">{scan.routing.label}</span>
                 <span className="deai-meta-text">
-                  整段 {scan.summary.segmentAiProb.toFixed(2)} · 最高窗 {(scan.summary.windowMaxAiProb ?? 0).toFixed(2)}
+                  整段 {scan.summary.segmentAiProb.toFixed(2)} · 最高窗{' '}
+                  {(scan.summary.windowMaxAiProb ?? 0).toFixed(2)}
                 </span>
               </>
-            ) : (
-              <span className="deai-meta-text">未检测 · 拖动左侧段号可多选，双击正文可直接修改，选中文字可批注</span>
+            ) : null}
+            {!isBusy && revision.fidelityDiff && revision.fidelityDiff.summaryLines.length > 0 && (
+              <span
+                className="deai-fidelity-chip"
+                title={`保真核对：${revision.fidelityDiff.summaryLines.join('；')}`}
+              >
+                保真提示 {revision.fidelityDiff.summaryLines.length}
+              </span>
+            )}
+            {!isBusy && !scan && (
+              <span className="deai-meta-text">
+                未检测 · 拖动左侧段号可多选，双击正文可直接修改，选中文字可批注
+              </span>
             )}
           </div>
           {itemCount > 0 && (
@@ -315,7 +341,11 @@ export function ArticleWorkspace({
       )}
 
       {isFullDocEdit ? (
-        <div className="deai-full-editor-host" data-theme={settings.theme} style={readerCssVars(settings)}>
+        <div
+          className="deai-full-editor-host"
+          data-theme={settings.theme}
+          style={readerCssVars(settings)}
+        >
           <ArticleEditorForm
             draftText={draftText}
             commitMessage={commitMsg}
@@ -346,12 +376,6 @@ export function ArticleWorkspace({
         </div>
       ) : (
         <div className="deai-canvas-host">
-          {revision.fidelityDiff && revision.fidelityDiff.summaryLines.length > 0 && (
-            <div className="deai-fidelity-notice">
-              <strong>保真核对：</strong>
-              {revision.fidelityDiff.summaryLines.join('；')}
-            </div>
-          )}
           <DocumentCanvas
             review={review}
             scan={scan}
@@ -362,11 +386,18 @@ export function ArticleWorkspace({
           />
 
           {(editing || selectedNums.length > 0) && (
-            <div className="deai-float-bar" role="toolbar" aria-label={editing ? '段落编辑' : '所选段落操作'}>
+            <div
+              className="deai-float-bar"
+              role="toolbar"
+              aria-label={editing ? '段落编辑' : '所选段落操作'}
+            >
               {editing ? (
                 <>
                   <span className="deai-float-bar-title">
-                    正在编辑 {editing.from === editing.to ? `第 ${editing.from} 段` : `第 ${editing.from}–${editing.to} 段`}
+                    正在编辑{' '}
+                    {editing.from === editing.to
+                      ? `第 ${editing.from} 段`
+                      : `第 ${editing.from}–${editing.to} 段`}
                   </span>
                   <span className="deai-meta-text">
                     {editing.draft.trim() === editing.original.trim()
@@ -382,14 +413,19 @@ export function ArticleWorkspace({
                     label="保存为新版本"
                     size="sm"
                     variant="primary"
-                    isDisabled={!editing.draft.trim() || editing.draft.trim() === editing.original.trim()}
+                    isDisabled={
+                      !editing.draft.trim() || editing.draft.trim() === editing.original.trim()
+                    }
                     onClick={review.saveEdit}
                   />
                 </>
               ) : (
                 <>
                   <span className="deai-float-bar-title">已选 {selectedNums.length} 段</span>
-                  <span className="deai-meta-text deai-float-bar-ranges" title={formatParagraphRanges(selectedRanges)}>
+                  <span
+                    className="deai-meta-text deai-float-bar-ranges"
+                    title={formatParagraphRanges(selectedRanges)}
+                  >
                     {formatParagraphRanges(selectedRanges)}
                   </span>
                   <span className="deai-float-bar-spacer" />
@@ -400,7 +436,11 @@ export function ArticleWorkspace({
                     icon={<Icon icon={ChatBubbleLeftEllipsisIcon} size="sm" />}
                     isDisabled={!isContiguous || selectedNums.length > 60}
                     tooltip={
-                      !isContiguous ? '批注需要连续段落' : selectedNums.length > 60 ? '单条批注最多覆盖 60 段' : '为所选段落写批注'
+                      !isContiguous
+                        ? '批注需要连续段落'
+                        : selectedNums.length > 60
+                          ? '单条批注最多覆盖 60 段'
+                          : '为所选段落写批注'
                     }
                     onClick={() => {
                       const r = selectedRanges[0]!;
@@ -433,7 +473,11 @@ export function ArticleWorkspace({
                     variant="primary"
                     isLoading={isBusy}
                     isDisabled={isBusy || selectedRanges.length > 12}
-                    tooltip={selectedRanges.length > 12 ? '一次最多 12 个不连续区间' : '用去味引擎精修所选段落'}
+                    tooltip={
+                      selectedRanges.length > 12
+                        ? '一次最多 12 个不连续区间'
+                        : '用去味引擎精修所选段落'
+                    }
                     icon={<Icon icon={WrenchScrewdriverIcon} size="sm" />}
                     onClick={() => {
                       review.patchViaEngine(selectedRanges);

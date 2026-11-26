@@ -115,7 +115,9 @@ export function EntitiesPanel({
   return (
     <VStack gap={4} align="stretch">
       <EntityTagEditor
-        title={isFolderProject ? `全项目共享词表 · ${projectTitle}` : `当前文稿词表 · ${projectTitle}`}
+        title={
+          isFolderProject ? `全项目共享词表 · ${projectTitle}` : `当前文稿词表 · ${projectTitle}`
+        }
         description={
           isFolderProject
             ? '对文件夹内所有章节生效（适合主角名、核心地名与设定术语）。'

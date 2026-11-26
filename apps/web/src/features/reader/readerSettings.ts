@@ -27,7 +27,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   contentWidth: 680,
   theme: 'paper',
   showNumbers: true,
-  heat: 'all',
+  heat: 'active',
   margin: 'auto',
 };
 

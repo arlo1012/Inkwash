@@ -309,7 +309,9 @@ export async function saveAppPreferences(prefs: AppPreferences): Promise<void> {
 }
 
 /** Read-modify-write inside one transaction so concurrent preference updates never clobber (W16). */
-export async function patchAppPreferences(patch: Partial<Omit<AppPreferences, 'id'>>): Promise<void> {
+export async function patchAppPreferences(
+  patch: Partial<Omit<AppPreferences, 'id'>>,
+): Promise<void> {
   const db = await getDb();
   const tx = db.transaction('preferences', 'readwrite');
   const store = tx.objectStore('preferences');
@@ -329,7 +331,21 @@ export async function patchAppPreferences(patch: Partial<Omit<AppPreferences, 'i
  * Ensures at least one project exists and smoothly migrates any legacy v1 documents
  * into `ProjectMeta` records without data loss.
  */
-export async function ensureInitialProjects(): Promise<{
+let ensureInitialPromise: Promise<{ projectMetas: ProjectMeta[]; activeMeta: ProjectMeta }> | null =
+  null;
+
+/** Single-flight: React StrictMode / double mounts must not create two blank projects. */
+export function ensureInitialProjects(): Promise<{
+  projectMetas: ProjectMeta[];
+  activeMeta: ProjectMeta;
+}> {
+  ensureInitialPromise ??= ensureInitialProjectsOnce().finally(() => {
+    ensureInitialPromise = null;
+  });
+  return ensureInitialPromise;
+}
+
+async function ensureInitialProjectsOnce(): Promise<{
   projectMetas: ProjectMeta[];
   activeMeta: ProjectMeta;
 }> {

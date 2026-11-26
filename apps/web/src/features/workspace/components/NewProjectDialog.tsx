@@ -171,7 +171,10 @@ export function NewProjectDialog({
       map[inner.join('/')] = await file.text();
     }
     if (skippedForSize > 0) {
-      showToast({ body: `有 ${skippedForSize} 个文件因超过大小上限未导入（单文件 2MB，总计 40MB）`, uniqueID: 'fallback-skip' });
+      showToast({
+        body: `有 ${skippedForSize} 个文件因超过大小上限未导入（单文件 2MB，总计 40MB）`,
+        uniqueID: 'fallback-skip',
+      });
     }
     setPickedFolder({ name: rootName, fallbackFiles: map, fileCount: Object.keys(map).length });
     if (!title.trim()) setTitle(rootName);
@@ -355,7 +358,12 @@ export function NewProjectDialog({
                           onChange={setUseHiddenWorkspace}
                         />
                         {useHiddenWorkspace && (
-                          <HStack gap={2} vAlign="center" hAlign="between" style={{ flexWrap: 'wrap' }}>
+                          <HStack
+                            gap={2}
+                            vAlign="center"
+                            hAlign="between"
+                            style={{ flexWrap: 'wrap' }}
+                          >
                             <span className="deai-meta-text" style={{ flex: 1, minWidth: 220 }}>
                               {companionDir
                                 ? `已授权工作区目录：${companionDir.name}/.deai-studio/`
@@ -403,7 +411,7 @@ export function NewProjectDialog({
                           type="file"
                           multiple
                           hidden
-                          {...({ webkitdirectory: '' })}
+                          {...{ webkitdirectory: '' }}
                           onChange={(e) => {
                             void handleFallbackFolderInput(e.target.files);
                             e.target.value = '';
@@ -447,9 +455,7 @@ export function NewProjectDialog({
 
               {sourceType !== 'manual' && fsCaps.supported && (
                 <HStack gap={2} vAlign="center" hAlign="between" style={{ flexWrap: 'wrap' }}>
-                  <span className="deai-meta-text">
-                    磁盘写回时机（可在业务设置随时修改）
-                  </span>
+                  <span className="deai-meta-text">磁盘写回时机（可在业务设置随时修改）</span>
                   <SegmentedControl
                     label="磁盘写回时机"
                     size="sm"

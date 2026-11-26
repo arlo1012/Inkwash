@@ -12,12 +12,7 @@ import {
 import { Divider } from '@astryxdesign/core/Divider';
 import { Icon } from '@astryxdesign/core/Icon';
 import { NavIcon } from '@astryxdesign/core/NavIcon';
-import {
-  SideNav,
-  SideNavHeading,
-  SideNavItem,
-  SideNavSection,
-} from '@astryxdesign/core/SideNav';
+import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
 import { VStack } from '@astryxdesign/core/Stack';
 import type { GatewayCapabilities, ProjectMeta } from '@deai-studio/core';
 import type { SettingsPanelId } from '../settings-dialog/registry';

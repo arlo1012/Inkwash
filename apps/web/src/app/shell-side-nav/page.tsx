@@ -18,7 +18,10 @@ import {
 import { GatewayApiError, logoutSession } from '../../infra/api/gateway';
 import { ArticleWorkspace } from '../../features/editor/ArticleWorkspace';
 import { ReviewInspectorPanel } from '../../features/editor/ReviewInspectorPanel';
-import { useArticleReviewState, type AskAgentRequest } from '../../features/editor/useArticleReviewState';
+import {
+  useArticleReviewState,
+  type AskAgentRequest,
+} from '../../features/editor/useArticleReviewState';
 import { DiffViewer } from '../../features/diff/DiffViewer';
 import { CommitGraphPanel } from '../../features/history/CommitGraphPanel';
 import { DiagnosticsDashboard } from '../../features/history/DiagnosticsDashboard';
@@ -365,7 +368,9 @@ export default function ShellSideNavWorkbench({
           if (ok) void store.switchProject(activeMeta.id);
         });
       }}
-      onChangeAllowedExtensions={(exts) => void store.updateProjectMeta({ allowedExtensions: exts })}
+      onChangeAllowedExtensions={(exts) =>
+        void store.updateProjectMeta({ allowedExtensions: exts })
+      }
     />
   );
 
@@ -398,17 +403,25 @@ export default function ShellSideNavWorkbench({
           .catch((err: unknown) => {
             if (err instanceof Error && err.name === 'DiskConflictError') {
               // W08: explicit, informed overwrite only.
-              if (window.confirm(`${err.message}\n\n仍要用当前版本覆盖磁盘文件吗？（外部修改将丢失）`)) {
+              if (
+                window.confirm(`${err.message}\n\n仍要用当前版本覆盖磁盘文件吗？（外部修改将丢失）`)
+              ) {
                 void store
                   .pushToDisk({ force: true })
                   .then((msg) => showToast({ body: msg, uniqueID: 'disk-push' }))
                   .catch((e: unknown) =>
-                    showToast({ body: e instanceof Error ? e.message : '写回失败', uniqueID: 'disk-push-err' }),
+                    showToast({
+                      body: e instanceof Error ? e.message : '写回失败',
+                      uniqueID: 'disk-push-err',
+                    }),
                   );
               }
               return;
             }
-            showToast({ body: err instanceof Error ? err.message : '写回失败', uniqueID: 'disk-push-err' });
+            showToast({
+              body: err instanceof Error ? err.message : '写回失败',
+              uniqueID: 'disk-push-err',
+            });
           });
       }}
       onCompareWithDisk={() => {

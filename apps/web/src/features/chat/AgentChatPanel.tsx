@@ -1,11 +1,22 @@
 import { useEffect, useRef } from 'react';
-import { ShieldCheckIcon, SparklesIcon, WrenchScrewdriverIcon, XMarkIcon } from '@heroicons/react/24/outline';
+import {
+  ShieldCheckIcon,
+  SparklesIcon,
+  WrenchScrewdriverIcon,
+  XMarkIcon,
+} from '@heroicons/react/24/outline';
 import { Button } from '@astryxdesign/core/Button';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
-import { ChatComposer, ChatComposerInput, ChatLayout, ChatMessageList, ChatSystemMessage } from '@astryxdesign/core/Chat';
+import {
+  ChatComposer,
+  ChatComposerInput,
+  ChatLayout,
+  ChatMessageList,
+  ChatSystemMessage,
+} from '@astryxdesign/core/Chat';
 import {
   DEAI_MODES,
   DEAI_TARGET_LEVELS,
@@ -93,8 +104,10 @@ export function AgentChatPanel({
     onSendMessage(clean);
   };
 
-  const shortProviderName = activeProfile.name.length > 10 ? `${activeProfile.name.slice(0, 10)}…` : activeProfile.name;
-  const shortModelName = activeProfile.model.length > 18 ? `${activeProfile.model.slice(0, 18)}…` : activeProfile.model;
+  const shortProviderName =
+    activeProfile.name.length > 10 ? `${activeProfile.name.slice(0, 10)}…` : activeProfile.name;
+  const shortModelName =
+    activeProfile.model.length > 18 ? `${activeProfile.model.slice(0, 18)}…` : activeProfile.model;
 
   const modelQuickItems =
     activeProfile.availableModels.length > 1
@@ -120,7 +133,8 @@ export function AgentChatPanel({
         {
           label: '解释问题',
           icon: SparklesIcon,
-          prompt: '请先读取所选段落，说明它们为什么读起来像 AI 写的，给出具体修改思路，先不要动手修改。',
+          prompt:
+            '请先读取所选段落，说明它们为什么读起来像 AI 写的，给出具体修改思路，先不要动手修改。',
         },
       ]
     : [
@@ -156,8 +170,13 @@ export function AgentChatPanel({
               />
             )}
             {hasContext && (
-              <div className="deai-chat-context-chip" title="发送时会附带这些段落，并限制助手只修改它们">
-                <span>附带所选 {contextLabel}（{contextNums.length} 段）· 仅允许修改这些段落</span>
+              <div
+                className="deai-chat-context-chip"
+                title="发送时会附带这些段落，并限制助手只修改它们"
+              >
+                <span>
+                  附带所选 {contextLabel}（{contextNums.length} 段）· 仅允许修改这些段落
+                </span>
                 <button type="button" aria-label="移除附带段落" onClick={onClearContext}>
                   <Icon icon={XMarkIcon} size="sm" />
                 </button>
@@ -182,12 +201,18 @@ export function AgentChatPanel({
               onSubmit={submitPrompt}
               onStop={onStop}
               isStopShown={isRunning}
-              placeholder={hasContext ? `对 ${contextLabel} 提出要求…` : '输入优化要求，或点击上方快捷指令…'}
+              placeholder={
+                hasContext ? `对 ${contextLabel} 提出要求…` : '输入优化要求，或点击上方快捷指令…'
+              }
               input={<ChatComposerInput />}
               footerActions={
                 <HStack gap={1} vAlign="center" style={{ flexWrap: 'wrap' }}>
                   <DropdownMenu
-                    button={{ label: `${shortProviderName} · ${shortModelName}`, variant: 'ghost', size: 'sm' }}
+                    button={{
+                      label: `${shortProviderName} · ${shortModelName}`,
+                      variant: 'ghost',
+                      size: 'sm',
+                    }}
                     items={[
                       ...profiles.map((p) => ({
                         label: `${p.id === activeProfile.id ? '✓ ' : '　 '}${p.name} · ${p.model}`,
@@ -195,7 +220,10 @@ export function AgentChatPanel({
                       })),
                       ...modelQuickItems,
                       { type: 'divider' as const },
-                      { label: `管理模型供应商（当前 ${profiles.length} 个）…`, onClick: onOpenProviderSettings },
+                      {
+                        label: `管理模型供应商（当前 ${profiles.length} 个）…`,
+                        onClick: onOpenProviderSettings,
+                      },
                     ]}
                   />
                   <Button
@@ -207,7 +235,9 @@ export function AgentChatPanel({
                         ? '助手改稿无需确认；点击切换为逐步审批（立即生效）'
                         : '每次改稿前都需你批准；点击切换为自动执行（立即生效）'
                     }
-                    onClick={() => onToggleExecutionMode(executionMode === 'auto' ? 'step' : 'auto')}
+                    onClick={() =>
+                      onToggleExecutionMode(executionMode === 'auto' ? 'step' : 'auto')
+                    }
                   />
                 </HStack>
               }
@@ -224,12 +254,15 @@ export function AgentChatPanel({
               在正文中选中文字或段落后点「问助手」，我会只针对这些段落工作；也可以直接用下方快捷指令处理全文。
             </Text>
             <button type="button" className="deai-subtle-link" onClick={onOpenPolicySettings}>
-              当前策略：{DEAI_MODES[policy.deaiMode].shortLabel} · {DEAI_TARGET_LEVELS[policy.targetLevel].shortLabel}（点击调整）
+              当前策略：{DEAI_MODES[policy.deaiMode].shortLabel} ·{' '}
+              {DEAI_TARGET_LEVELS[policy.targetLevel].shortLabel}（点击调整）
             </button>
           </div>
         ) : (
           <ChatMessageList>
-            <ChatSystemMessage variant="divider">模型配置与密钥仅保存在本地浏览器</ChatSystemMessage>
+            <ChatSystemMessage variant="divider">
+              模型配置与密钥仅保存在本地浏览器
+            </ChatSystemMessage>
             {turns.map((turn) => (
               <ChatTurnItem
                 key={turn.id}

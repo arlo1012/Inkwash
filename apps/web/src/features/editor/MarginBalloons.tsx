@@ -91,7 +91,10 @@ export function MarginBalloons({ entries, activeId, pageRef, layoutKey }: Margin
     setHeight((prev) => (Math.abs(prev - bottom) > 1 ? bottom : prev));
     setTops((prev) => {
       const keys = Object.keys(next);
-      if (keys.length === Object.keys(prev).length && keys.every((k) => Math.abs((prev[k] ?? -1) - next[k]!) < 1)) {
+      if (
+        keys.length === Object.keys(prev).length &&
+        keys.every((k) => Math.abs((prev[k] ?? -1) - next[k]!) < 1)
+      ) {
         return prev;
       }
       return next;
