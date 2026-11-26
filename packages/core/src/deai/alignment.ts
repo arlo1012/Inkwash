@@ -7,7 +7,7 @@ import type {
   RawScanResponse,
   ScanSummary,
 } from '../schemas/deai.js';
-import { parseParagraphs } from './paragraphs.js';
+import { parseParagraphs, type ParagraphBlock } from './paragraphs.js';
 import { categoryLabel } from './presets.js';
 
 export interface SpanAlignment {
@@ -26,6 +26,29 @@ export function alignSpanToParagraphs(
   startChar: number | undefined,
   endChar: number | undefined,
 ): SpanAlignment {
+  const normalized = content.replace(/\r\n/g, '\n');
+  return alignIndexedSpan(
+    {
+      bodyLength: body.length,
+      leadingWs: normalized.length - normalized.trimStart().length,
+      blocks: parseParagraphs(normalized),
+    },
+    startChar,
+    endChar,
+  );
+}
+
+interface ParagraphSpanIndex {
+  bodyLength: number;
+  leadingWs: number;
+  blocks: ParagraphBlock[];
+}
+
+function alignIndexedSpan(
+  index: ParagraphSpanIndex,
+  startChar: number | undefined,
+  endChar: number | undefined,
+): SpanAlignment {
   if (
     startChar === undefined ||
     endChar === undefined ||
@@ -33,21 +56,25 @@ export function alignSpanToParagraphs(
     !Number.isSafeInteger(endChar) ||
     startChar < 0 ||
     endChar <= startChar ||
-    endChar > body.length
+    endChar > index.bodyLength
   ) {
     return { aligned: false, paragraphs: [], range: null };
   }
 
-  const normalized = content.replace(/\r\n/g, '\n');
-  const leadingWs = normalized.length - normalized.trimStart().length;
-  const absStart = leadingWs + startChar;
-  const absEnd = leadingWs + endChar;
-  const blocks = parseParagraphs(normalized);
-  const hits = blocks.filter((block) => block.start < absEnd && block.end > absStart);
-  if (!hits.length) {
-    return { aligned: false, paragraphs: [], range: null };
+  const absStart = index.leadingWs + startChar;
+  const absEnd = index.leadingWs + endChar;
+  let lo = 0;
+  let hi = index.blocks.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (index.blocks[mid]!.end <= absStart) lo = mid + 1;
+    else hi = mid;
   }
-  const numbers = hits.map((block) => block.number);
+  const numbers: number[] = [];
+  for (let i = lo; i < index.blocks.length && index.blocks[i]!.start < absEnd; i += 1) {
+    numbers.push(index.blocks[i]!.number);
+  }
+  if (!numbers.length) return { aligned: false, paragraphs: [], range: null };
   const from = numbers[0]!;
   const to = numbers[numbers.length - 1]!;
   return {
@@ -69,10 +96,16 @@ export interface AlignedScanData {
 export function alignScanResponse(content: string, raw: RawScanResponse): AlignedScanData {
   const normalized = content.replace(/\r\n/g, '\n');
   const body = normalized.trim();
-  const totalParagraphs = parseParagraphs(normalized).length;
+  const blocks = parseParagraphs(normalized);
+  const totalParagraphs = blocks.length;
+  const index: ParagraphSpanIndex = {
+    bodyLength: body.length,
+    leadingWs: normalized.length - normalized.trimStart().length,
+    blocks,
+  };
 
   const windows: AlignedWindow[] = (raw.window_265?.windows ?? []).map((item) => {
-    const mapped = alignSpanToParagraphs(normalized, body, item.start_char, item.end_char);
+    const mapped = alignIndexedSpan(index, item.start_char, item.end_char);
     return {
       index: item.index,
       chars: item.chars,
@@ -88,7 +121,7 @@ export function alignScanResponse(content: string, raw: RawScanResponse): Aligne
   });
 
   const paragraphs: AlignedParagraph[] = (raw.paragraphs ?? []).map((item) => {
-    const mapped = alignSpanToParagraphs(normalized, body, item.start_char, item.end_char);
+    const mapped = alignIndexedSpan(index, item.start_char, item.end_char);
     return {
       paraIndex: item.para_index,
       aiProb: item.ai_prob,
@@ -106,7 +139,7 @@ export function alignScanResponse(content: string, raw: RawScanResponse): Aligne
   });
 
   const speakerHotspots: AlignedSpeakerHotspot[] = (raw.speaker_hotspots ?? []).map((item) => {
-    const mapped = alignSpanToParagraphs(normalized, body, item.start_char, item.end_char);
+    const mapped = alignIndexedSpan(index, item.start_char, item.end_char);
     return {
       index: item.index,
       chars: item.chars,
@@ -125,7 +158,7 @@ export function alignScanResponse(content: string, raw: RawScanResponse): Aligne
   if (raw.defect_summary) {
     const ds = raw.defect_summary;
     const macroBloatSpans: AlignedParagraph[] = (ds.macro_bloat_spans ?? []).map((item) => {
-      const mapped = alignSpanToParagraphs(normalized, body, item.start_char, item.end_char);
+      const mapped = alignIndexedSpan(index, item.start_char, item.end_char);
       return {
         paraIndex: item.para_index,
         aiProb: item.ai_prob,

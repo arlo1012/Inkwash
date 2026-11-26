@@ -117,7 +117,8 @@ export function computeRoutingRecommendation(params: {
   const maxLlmAttempts = defaults.maxLlmAttempts ?? 2;
 
   const preset = DEAI_TARGET_LEVELS[targetLevel];
-  const presetChanged = targetLevelOverride !== null && targetLevelOverride !== defaults.targetLevel;
+  const presetChanged =
+    targetLevelOverride !== null && targetLevelOverride !== defaults.targetLevel;
   const skipSegment = presetChanged
     ? preset.thresholds.skipThresholdSegment
     : (defaults.skipThresholdSegment ?? preset.thresholds.skipThresholdSegment);
@@ -203,7 +204,12 @@ export function computeRoutingRecommendation(params: {
   if (targetMet) {
     const flaggedRanges = mergeParagraphNumbers(
       problemSpots.flatMap((s) =>
-        s.range ? [s.range.from, ...(s.range.to ? [s.range.to] : [])] : [],
+        s.range
+          ? Array.from(
+              { length: (s.range.to ?? s.range.from) - s.range.from + 1 },
+              (_, i) => s.range!.from + i,
+            )
+          : [],
       ),
     );
     const flaggedText = formatParagraphRanges(flaggedRanges);
