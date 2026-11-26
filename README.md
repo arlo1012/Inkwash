@@ -29,13 +29,29 @@
 
 ```bash
 cp .env.example .env
-# 在 .env 中填入 DEAI_API_KEY 或 DEAI_API_KEY_FILE；如需开启外网登录，填入 Google / Linux.do OAuth 凭据并将 AUTH_REQUIRED=true
+# 使用检测或去味时，填写 DEAI_UPSTREAM_BASE_URL，并配置 DEAI_API_KEY 或 DEAI_API_KEY_FILE
 
 pnpm install
 pnpm dev
 # 前端工作台：http://127.0.0.1:18380
 # 中转网关：  http://127.0.0.1:18381
 ```
+
+开发网关随 `pnpm dev` 读取共享库源码。需要向局域网提供已构建的版本时，先执行 `pnpm build`，再用 `pnpm start:lan` 同时运行网关与 Web 预览。
+
+### Compose 部署
+
+1. 在 `.env` 设置 `PUBLIC_BASE_URL` 为浏览器实际访问的站点根地址。使用登录门禁时填写 OAuth 凭据、至少 32 个字符的随机 `SESSION_SECRET`，并设 `AUTH_REQUIRED=true`。生产环境要公开匿名使用时，显式设置 `AUTH_REQUIRED=false` 与 `ALLOW_ANONYMOUS=true`。
+2. 填写自己的 `DEAI_UPSTREAM_BASE_URL`。密钥可通过 `DEAI_API_KEY` 提供，或在 `DEAI_API_KEY_FILE` 填写宿主机普通文件的绝对路径。Compose 将该文件只读挂载到网关的 `/run/secrets/deai_api_key`。文件权限需要允许容器内的 `node` 用户读取，推荐单独授予该用户读权限。使用内联密钥时将文件路径留空。
+3. 执行 `docker compose up -d --build`。默认 Web 端口为 18380，可用 `WEB_PORT` 更改。网关只在 Compose 网络内提供服务。请求 `/api/health` 检查本地进程，请求 `/api/capabilities` 查看鉴权和上游配置状态。
+
+Nginx 根据实际连接地址重建转发头。Compose 为 Web 容器保留固定地址，网关只信任该地址。如果默认网段与已有网络冲突，成对设置 `DEAI_PROXY_SUBNET` 和其中的 `DEAI_PROXY_IP`。宿主机直连模式的 `TRUST_PROXY` 默认为 false。若前面还有独立的 TLS 入口，按其固定来源配置 Nginx real-IP 信任链，并在 TLS 入口设置页面的 HSTS。网关对 HTTPS 站点响应的 HSTS 有效期由 `HSTS_MAX_AGE_SEC` 指定，0 表示关闭。
+
+浏览器直连额外的局域网供应商时，可在 `DEAI_CSP_CONNECT_SRC` 中填写可信 Origin，以空格分隔。Web 容器启动时将其加入 Nginx 的 `connect-src`。HTTPS 页面宜使用 HTTPS 供应商端点，浏览器仍会执行混合内容检查。
+
+每个网关进程独立维护任务与预算。`DEAI_MAX_CONCURRENCY` 和 `DEAI_MAX_QUEUE_DEPTH` 控制全局运行数与等待位，`DEAI_ACTOR_MAX_CONCURRENT` 和 `DEAI_ACTOR_MAX_QUEUED` 控制单个用户或匿名会话的运行数与等待位。`DEAI_GLOBAL_REQUESTS_PER_MINUTE` 限制每分钟发往上游的工作量，远端预热也受调度约束。默认全局只执行一项上游工作。扫描、精修、整章改写分别使用 `DEAI_SCAN_TIMEOUT_MS`、`DEAI_SURGICAL_TIMEOUT_MS`、`DEAI_REWRITE_TIMEOUT_MS`。
+
+登录会话使用签名 Cookie，默认有效期为 7 天，可用 `SESSION_TTL_SEC` 调整。退出会清除本浏览器的工作台会话。已复制到别处的 Cookie 仍可使用到过期，当前没有按设备吊销会话的机制。轮换 `SESSION_SECRET` 会使旧签名的所有会话失效。
 
 ## 文档
 

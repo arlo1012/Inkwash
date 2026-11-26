@@ -10,8 +10,18 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 18381
+      TRUST_PROXY: ${DEAI_PROXY_IP:-172.29.83.254}
+      DEAI_API_KEY_FILE: ${DEAI_API_KEY_FILE:+/run/secrets/deai_api_key}
+    secrets:
+      - deai_api_key
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:18381/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:18381/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -21,8 +31,24 @@ services:
       context: .
       dockerfile: deploy/Dockerfile.web
     restart: unless-stopped
+    environment:
+      DEAI_CSP_CONNECT_SRC: ${DEAI_CSP_CONNECT_SRC:-}
+    networks:
+      default:
+        ipv4_address: ${DEAI_PROXY_IP:-172.29.83.254}
     ports:
-      - "${WEB_PORT:-18380}:80"
+      - '${WEB_PORT:-18380}:80'
     depends_on:
       gateway:
         condition: service_healthy
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${DEAI_PROXY_SUBNET:-172.29.83.0/24}
+
+secrets:
+  deai_api_key:
+    # With an inline key the gateway receives no file path; Compose still requires a mount source.
+    file: ${DEAI_API_KEY_FILE:-./deploy/empty-secret}

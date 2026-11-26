@@ -3,13 +3,14 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@10.29.2",
   "engines": {
     "node": ">=22.0.0",
     "pnpm": ">=10.0.0"
   },
   "scripts": {
     "dev": "pnpm --parallel --filter @deai-studio/gateway --filter @deai-studio/web dev",
-    "start:lan": "pnpm --parallel --filter @deai-studio/gateway start --filter @deai-studio/web preview",
+    "start:lan": "pnpm --parallel --filter @deai-studio/gateway --filter @deai-studio/web run preview",
     "dev:gateway": "pnpm --filter @deai-studio/gateway dev",
     "dev:web": "pnpm --filter @deai-studio/web dev",
     "build": "pnpm --filter @deai-studio/core build && pnpm --filter @deai-studio/gateway build && pnpm --filter @deai-studio/web build",

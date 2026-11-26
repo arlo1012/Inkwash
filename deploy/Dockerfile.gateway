@@ -4,7 +4,7 @@ RUN corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY packages/core/package.json packages/core/tsconfig.json packages/core/tsconfig.build.json ./packages/core/
 COPY apps/gateway/package.json apps/gateway/tsconfig.json apps/gateway/tsconfig.build.json ./apps/gateway/
-RUN pnpm install --frozen-lockfile --filter @deai-studio/gateway...
+RUN pnpm install --frozen-lockfile
 COPY packages/core/src ./packages/core/src
 COPY apps/gateway/src ./apps/gateway/src
 RUN pnpm --filter @deai-studio/core build && pnpm --filter @deai-studio/gateway build
@@ -15,6 +15,7 @@ ENV NODE_ENV=production
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages/core/package.json ./packages/core/package.json
 COPY --from=build /app/packages/core/dist ./packages/core/dist
+COPY --from=build /app/packages/core/node_modules ./packages/core/node_modules
 COPY --from=build /app/apps/gateway/package.json ./apps/gateway/package.json
 COPY --from=build /app/apps/gateway/dist ./apps/gateway/dist
 COPY --from=build /app/apps/gateway/node_modules ./apps/gateway/node_modules
