@@ -1,4 +1,10 @@
-import type { LlmMessage, LlmToolCall, LlmUsage } from '../providers/types.js';
+import {
+  ProviderError,
+  type LlmMessage,
+  type LlmProviderContent,
+  type LlmToolCall,
+  type LlmUsage,
+} from '../providers/types.js';
 import { streamLlmCompletion } from '../providers/client.js';
 import {
   AgentToolNameSchema,
@@ -27,13 +33,37 @@ export interface ToolExecutionOutcome {
   error?: string;
 }
 
+export interface AgentToolContext {
+  /** All tool calls returned by one completion share this paragraph-number baseline. */
+  stepBaseRevisionId: string;
+  scope: { allowedParagraphs: number[]; baseRevisionId: string } | null;
+}
+
 export interface AgentToolExecutor {
-  get_article_state: (args: ReturnType<typeof GetArticleStateArgsSchema.parse>) => Promise<ToolExecutionOutcome>;
-  scan_article: (args: ReturnType<typeof ScanArticleArgsSchema.parse>) => Promise<ToolExecutionOutcome>;
-  patch_paragraphs: (args: ReturnType<typeof PatchParagraphsArgsSchema.parse>) => Promise<ToolExecutionOutcome>;
-  replace_article: (args: ReturnType<typeof ReplaceArticleArgsSchema.parse>) => Promise<ToolExecutionOutcome>;
-  run_deai_rewrite: (args: ReturnType<typeof RunDeaiRewriteArgsSchema.parse>) => Promise<ToolExecutionOutcome>;
-  run_deai_patch: (args: ReturnType<typeof RunDeaiPatchArgsSchema.parse>) => Promise<ToolExecutionOutcome>;
+  get_article_state: (
+    args: ReturnType<typeof GetArticleStateArgsSchema.parse>,
+    ctx: AgentToolContext,
+  ) => Promise<ToolExecutionOutcome>;
+  scan_article: (
+    args: ReturnType<typeof ScanArticleArgsSchema.parse>,
+    ctx: AgentToolContext,
+  ) => Promise<ToolExecutionOutcome>;
+  patch_paragraphs: (
+    args: ReturnType<typeof PatchParagraphsArgsSchema.parse>,
+    ctx: AgentToolContext,
+  ) => Promise<ToolExecutionOutcome>;
+  replace_article: (
+    args: ReturnType<typeof ReplaceArticleArgsSchema.parse>,
+    ctx: AgentToolContext,
+  ) => Promise<ToolExecutionOutcome>;
+  run_deai_rewrite: (
+    args: ReturnType<typeof RunDeaiRewriteArgsSchema.parse>,
+    ctx: AgentToolContext,
+  ) => Promise<ToolExecutionOutcome>;
+  run_deai_patch: (
+    args: ReturnType<typeof RunDeaiPatchArgsSchema.parse>,
+    ctx: AgentToolContext,
+  ) => Promise<ToolExecutionOutcome>;
 }
 
 export interface ApprovalDecision {
@@ -48,6 +78,8 @@ export interface AgentRunOptions {
   history: ChatTurn[];
   userMessage: string;
   executionMode: AgentExecutionMode;
+  getExecutionMode?: () => AgentExecutionMode;
+  scope?: AgentToolContext['scope'];
   maxLoopSteps?: number;
   executor: AgentToolExecutor;
   signal?: AbortSignal;
@@ -84,6 +116,37 @@ function parseAndValidateArgs(name: AgentToolName, rawJson: string): unknown {
     case 'run_deai_patch':
       return RunDeaiPatchArgsSchema.parse(raw);
   }
+}
+
+function scopeRejection(
+  name: AgentToolName,
+  args: unknown,
+  scope: AgentToolContext['scope'],
+): string | null {
+  if (!scope) return null;
+  if (name === 'replace_article' || name === 'run_deai_rewrite') {
+    return '本轮仅允许修改所选段落，已拒绝全文修改。请使用 patch_paragraphs 或 run_deai_patch。';
+  }
+  const ranges =
+    name === 'patch_paragraphs'
+      ? (args as ReturnType<typeof PatchParagraphsArgsSchema.parse>).patches
+      : name === 'run_deai_patch'
+        ? (args as ReturnType<typeof RunDeaiPatchArgsSchema.parse>).segments
+        : [];
+  const allowed = new Set(scope.allowedParagraphs);
+  for (const range of ranges) {
+    const to = range.to ?? range.from;
+    // Bound the membership walk even if the model supplies very large paragraph numbers.
+    if (to - range.from + 1 > allowed.size) {
+      return '工具请求超出本轮允许修改的所选段落，已拒绝执行。请重新读取并只修改选区。';
+    }
+    for (let paragraph = range.from; paragraph <= to; paragraph += 1) {
+      if (!allowed.has(paragraph)) {
+        return `第 ${paragraph} 段不在本轮允许修改的选区内，已拒绝执行。请只修改所选段落。`;
+      }
+    }
+  }
+  return null;
 }
 
 function historyToLlmMessages(history: ChatTurn[]): LlmMessage[] {
@@ -125,6 +188,9 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
   } = options;
   const maxSteps = Math.max(1, Math.min(12, options.maxLoopSteps ?? 8));
   let currentExecutionMode: AgentExecutionMode = options.executionMode;
+  const scope = options.scope
+    ? { ...options.scope, allowedParagraphs: [...options.scope.allowedParagraphs] }
+    : null;
 
   const turn: ChatTurn = {
     id: `turn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
@@ -162,6 +228,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
 
     const project = getProject();
     const head = getHeadRevision(project);
+    const toolContext: AgentToolContext = { stepBaseRevisionId: head.id, scope };
     const systemPrompt = buildAgentSystemPrompt({
       policy: project.policy,
       headRevision: head,
@@ -174,6 +241,8 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
     let stepReasoning = '';
     const stepToolCalls: LlmToolCall[] = [];
     let stepUsage: LlmUsage | undefined;
+    let providerContent: LlmProviderContent | undefined;
+    let completed = false;
 
     if (step > 0 && turn.content && !turn.content.endsWith('\n\n')) {
       turn.content += '\n\n';
@@ -197,7 +266,15 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
         stepToolCalls.push(ev.call);
       } else if (ev.type === 'usage') {
         stepUsage = ev.usage;
+      } else if (ev.type === 'provider_content') {
+        providerContent = ev.content;
+      } else if (ev.type === 'done') {
+        completed = true;
       }
+    }
+
+    if (!completed) {
+      throw new ProviderError('模型流未完整结束，已停止执行本步工具。', 'INVALID_RESPONSE');
     }
 
     if (stepUsage) {
@@ -216,10 +293,15 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
       content: stepText,
       reasoning: stepReasoning || undefined,
       toolCalls: stepToolCalls,
+      ...(providerContent ? { providerContent } : {}),
     });
 
     for (const rawCall of stepToolCalls) {
-      if (signal?.aborted) break;
+      if (signal?.aborted) {
+        turn.error = '已手动中止本轮执行';
+        emit();
+        return turn;
+      }
 
       const parsedName = AgentToolNameSchema.safeParse(rawCall.name);
       if (!parsedName.success) {
@@ -279,11 +361,30 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
         continue;
       }
 
-      if (
-        currentExecutionMode === 'step' &&
-        MUTATING_OR_GPU_TOOLS.has(toolName) &&
-        requestApproval
-      ) {
+      const scopeError = scopeRejection(toolName, validatedArgs, scope);
+      if (scopeError) {
+        record.status = 'rejected';
+        record.error = scopeError;
+        record.summary = scopeError;
+        emit();
+        loopMessages.push({ role: 'tool', toolCallId: rawCall.id, toolName, content: scopeError });
+        continue;
+      }
+
+      currentExecutionMode = options.getExecutionMode?.() ?? currentExecutionMode;
+      if (currentExecutionMode === 'step' && MUTATING_OR_GPU_TOOLS.has(toolName)) {
+        if (!requestApproval) {
+          record.status = 'rejected';
+          record.summary = '当前为步进模式，但未提供审批处理器，已拒绝执行修改。';
+          emit();
+          loopMessages.push({
+            role: 'tool',
+            toolCallId: rawCall.id,
+            toolName,
+            content: record.summary,
+          });
+          continue;
+        }
         record.status = 'awaiting_approval';
         emit();
         const decision = await requestApproval({ ...record });
@@ -306,6 +407,14 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
         }
       }
 
+      if (signal?.aborted) {
+        record.status = 'rejected';
+        record.summary = '已手动中止本轮执行';
+        turn.error = record.summary;
+        emit();
+        return turn;
+      }
+
       record.status = 'running';
       emit();
       const t0 = performance.now();
@@ -316,31 +425,37 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
           case 'get_article_state':
             outcome = await executor.get_article_state(
               validatedArgs as ReturnType<typeof GetArticleStateArgsSchema.parse>,
+              toolContext,
             );
             break;
           case 'scan_article':
             outcome = await executor.scan_article(
               validatedArgs as ReturnType<typeof ScanArticleArgsSchema.parse>,
+              toolContext,
             );
             break;
           case 'patch_paragraphs':
             outcome = await executor.patch_paragraphs(
               validatedArgs as ReturnType<typeof PatchParagraphsArgsSchema.parse>,
+              toolContext,
             );
             break;
           case 'replace_article':
             outcome = await executor.replace_article(
               validatedArgs as ReturnType<typeof ReplaceArticleArgsSchema.parse>,
+              toolContext,
             );
             break;
           case 'run_deai_rewrite':
             outcome = await executor.run_deai_rewrite(
               validatedArgs as ReturnType<typeof RunDeaiRewriteArgsSchema.parse>,
+              toolContext,
             );
             break;
           case 'run_deai_patch':
             outcome = await executor.run_deai_patch(
               validatedArgs as ReturnType<typeof RunDeaiPatchArgsSchema.parse>,
+              toolContext,
             );
             break;
         }

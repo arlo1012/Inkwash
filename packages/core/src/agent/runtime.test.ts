@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  commitRevision,
   createProfileFromPreset,
   createWorkspaceProject,
   defaultDeaiPolicy,
@@ -31,12 +32,14 @@ describe('Agent runtime guardrails & step-approval loop', () => {
       .mockResolvedValueOnce(
         makeChatSse([
           'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"run_deai_rewrite","arguments":"{}"}}]}}]}\n\n',
+          'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
           'data: [DONE]\n\n',
         ]),
       )
       .mockResolvedValueOnce(
         makeChatSse([
           'data: {"choices":[{"delta":{"content":"明白，已改为纯 Agent 自改。"}}]}\n\n',
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
           'data: [DONE]\n\n',
         ]),
       );
@@ -78,12 +81,14 @@ describe('Agent runtime guardrails & step-approval loop', () => {
       .mockResolvedValueOnce(
         makeChatSse([
           'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"patch_paragraphs","arguments":"{\\"patches\\":[{\\"from\\":1,\\"newText\\":\\"改后文本\\"}],\\"summary\\":\\"改第一段\\"}"}}]}}]}\n\n',
+          'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
           'data: [DONE]\n\n',
         ]),
       )
       .mockResolvedValueOnce(
         makeChatSse([
           'data: {"choices":[{"delta":{"content":"好的，已保留原文第一句。"}}]}\n\n',
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
           'data: [DONE]\n\n',
         ]),
       );
@@ -117,5 +122,388 @@ describe('Agent runtime guardrails & step-approval loop', () => {
     expect(patchSpy).not.toHaveBeenCalled();
     expect(turn.toolCalls[0]?.status).toBe('rejected');
     expect(turn.toolCalls[0]?.summary).toContain('保留原文第一句');
+  });
+});
+
+function toolResponse(calls: Array<{ name: string; args: unknown }>): Response {
+  const toolCalls = calls.map((call, index) => ({
+    index,
+    id: `call-${index}`,
+    function: { name: call.name, arguments: JSON.stringify(call.args) },
+  }));
+  return makeChatSse([
+    `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: toolCalls } }] })}\n\n`,
+    'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+    'data: [DONE]\n\n',
+  ]);
+}
+
+function successfulExecutor(): AgentToolExecutor {
+  const outcome = { ok: true, summary: '完成', contentForModel: '完成' };
+  return {
+    get_article_state: vi.fn().mockResolvedValue(outcome),
+    scan_article: vi.fn().mockResolvedValue(outcome),
+    patch_paragraphs: vi.fn().mockResolvedValue(outcome),
+    replace_article: vi.fn().mockResolvedValue(outcome),
+    run_deai_rewrite: vi.fn().mockResolvedValue(outcome),
+    run_deai_patch: vi.fn().mockResolvedValue(outcome),
+  };
+}
+
+describe('Agent execution scope and per-step context', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    {
+      name: 'patch_paragraphs' as const,
+      args: { patches: [{ from: 1, to: 3, newText: '修改' }], summary: '修改' },
+    },
+    { name: 'run_deai_patch' as const, args: { segments: [{ from: 2 }] } },
+    {
+      name: 'replace_article' as const,
+      args: { content: '这是一段超过十字的替换正文内容。', summary: '替换' },
+    },
+    { name: 'run_deai_rewrite' as const, args: {} },
+  ])(
+    'rejects $name outside the selected scope before approval or execution',
+    async ({ name, args }) => {
+      const fetchMock = vi.fn().mockResolvedValueOnce(toolResponse([{ name, args }]));
+      vi.stubGlobal('fetch', fetchMock);
+      const project = createWorkspaceProject({
+        title: '范围',
+        initialContent: '第一段正文。\n\n第二段正文。\n\n第三段正文。',
+      });
+      const executor = successfulExecutor();
+      const approval = vi.fn();
+      const turn = await runAgentTurn({
+        profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+        getProject: () => project,
+        history: [],
+        userMessage: '只改所选段',
+        executionMode: 'step',
+        scope: { allowedParagraphs: [1, 3], baseRevisionId: project.headRevisionId },
+        maxLoopSteps: 1,
+        executor,
+        requestApproval: approval,
+        onTurnUpdate: () => undefined,
+      });
+      expect(executor[name]).not.toHaveBeenCalled();
+      expect(approval).not.toHaveBeenCalled();
+      expect(turn.toolCalls[0]?.status).toBe('rejected');
+    },
+  );
+
+  it('keeps a shared step baseline after the first tool changes the head', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      toolResponse([
+        {
+          name: 'patch_paragraphs',
+          args: { patches: [{ from: 1, newText: '改第一段' }], summary: '修改一' },
+        },
+        {
+          name: 'patch_paragraphs',
+          args: { patches: [{ from: 2, newText: '改第二段' }], summary: '修改二' },
+        },
+      ]),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    let project = createWorkspaceProject({
+      title: '基线',
+      initialContent: '第一段正文。\n\n第二段正文。',
+    });
+    const baseRevisionId = project.headRevisionId;
+    const executor = successfulExecutor();
+    const patch = vi.fn().mockImplementation(async () => {
+      project = commitRevision(project, {
+        content: '修改后的第一段。\n\n第二段正文。',
+        actor: 'agent-self-fix',
+        message: '第一次工具提交',
+      }).project;
+      return { ok: true, summary: '完成', contentForModel: '完成' };
+    });
+    executor.patch_paragraphs = patch;
+    await runAgentTurn({
+      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      getProject: () => project,
+      history: [],
+      userMessage: '修改两段',
+      executionMode: 'auto',
+      scope: { allowedParagraphs: [1, 2], baseRevisionId },
+      maxLoopSteps: 1,
+      executor,
+      onTurnUpdate: () => undefined,
+    });
+    expect(patch).toHaveBeenCalledTimes(2);
+    expect(patch.mock.calls[0]?.[1]).toEqual({
+      stepBaseRevisionId: baseRevisionId,
+      scope: { allowedParagraphs: [1, 2], baseRevisionId },
+    });
+    expect(patch.mock.calls[1]?.[1]).toEqual(patch.mock.calls[0]?.[1]);
+  });
+
+  it('reads the latest execution mode before each write tool', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce(
+        toolResponse([
+          {
+            name: 'patch_paragraphs',
+            args: { patches: [{ from: 1, newText: '第一次修改' }], summary: '修改一' },
+          },
+          {
+            name: 'patch_paragraphs',
+            args: { patches: [{ from: 1, newText: '第二次修改' }], summary: '修改二' },
+          },
+        ]),
+      ),
+    );
+    const project = createWorkspaceProject({
+      title: '模式',
+      initialContent: '这是一段用于检查即时切换模式的正文。',
+    });
+    let mode: 'auto' | 'step' = 'auto';
+    const executor = successfulExecutor();
+    executor.patch_paragraphs = vi.fn().mockImplementation(async () => {
+      mode = 'step';
+      return { ok: true, summary: '完成', contentForModel: '完成' };
+    });
+    const approval = vi.fn().mockResolvedValue({ approved: false });
+    const turn = await runAgentTurn({
+      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      getProject: () => project,
+      history: [],
+      userMessage: '两次修改',
+      executionMode: 'auto',
+      getExecutionMode: () => mode,
+      maxLoopSteps: 1,
+      executor,
+      requestApproval: approval,
+      onTurnUpdate: () => undefined,
+    });
+    expect(executor.patch_paragraphs).toHaveBeenCalledTimes(1);
+    expect(approval).toHaveBeenCalledTimes(1);
+    expect(turn.toolCalls[1]?.status).toBe('rejected');
+  });
+
+  it('does not execute a tool when cancellation arrives during approval', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce(
+        toolResponse([
+          {
+            name: 'patch_paragraphs',
+            args: { patches: [{ from: 1, newText: '不应写入' }], summary: '修改' },
+          },
+        ]),
+      ),
+    );
+    const project = createWorkspaceProject({
+      title: '取消',
+      initialContent: '审批等待期间取消本轮执行的正文。',
+    });
+    const controller = new AbortController();
+    const executor = successfulExecutor();
+    const turn = await runAgentTurn({
+      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      getProject: () => project,
+      history: [],
+      userMessage: '修改',
+      executionMode: 'step',
+      signal: controller.signal,
+      maxLoopSteps: 1,
+      executor,
+      requestApproval: async () => {
+        controller.abort();
+        return { approved: true };
+      },
+      onTurnUpdate: () => undefined,
+    });
+    expect(executor.patch_paragraphs).not.toHaveBeenCalled();
+    expect(turn.error).toContain('中止');
+  });
+});
+
+function anthropicResponse(events: Array<Record<string, unknown>>): Response {
+  return makeChatSse(events.map((event) => `data: ${JSON.stringify(event)}\n\n`));
+}
+
+describe('Agent provider continuation', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('preserves signed thinking and redacted blocks in the next tool round', async () => {
+    const thinking = { type: 'thinking', thinking: '先读取正文。', signature: 'signed-thinking' };
+    const redacted = { type: 'redacted_thinking', data: 'opaque-encrypted-block' };
+    const text = { type: 'text', text: '我先确认正文。' };
+    const tool = { type: 'tool_use', id: 'read-1', name: 'get_article_state', input: {} };
+    const blocks = [thinking, redacted, text, tool];
+    const first = anthropicResponse([
+      { type: 'message_start', message: { usage: { input_tokens: 10 } } },
+      ...blocks.flatMap((block, index) => [
+        { type: 'content_block_start', index, content_block: block },
+        { type: 'content_block_stop', index },
+      ]),
+      { type: 'message_delta', delta: { stop_reason: 'tool_use' } },
+      { type: 'message_stop' },
+    ]);
+    const second = anthropicResponse([
+      { type: 'message_start', message: { usage: { input_tokens: 20 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '读取完成。' } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' } },
+      { type: 'message_stop' },
+    ]);
+    const fetchMock = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    vi.stubGlobal('fetch', fetchMock);
+    const project = createWorkspaceProject({
+      title: '思考续轮',
+      initialContent: '用于检查供应商思考协议续轮的正文。',
+    });
+    const executor = successfulExecutor();
+    await runAgentTurn({
+      profile: { ...createProfileFromPreset('anthropic', 'p1'), apiKey: 'k' },
+      getProject: () => project,
+      history: [],
+      userMessage: '读取正文',
+      executionMode: 'auto',
+      executor,
+      onTurnUpdate: () => undefined,
+    });
+    expect(executor.get_article_state).toHaveBeenCalledTimes(1);
+    const secondRequest = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)) as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
+    expect(secondRequest.messages.find((message) => message.role === 'assistant')?.content).toEqual(
+      blocks,
+    );
+  });
+
+  it('never executes tools from an interrupted response', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          makeChatSse([
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"get_article_state","arguments":"{}"}}]}}]}\n\n',
+          ]),
+        ),
+    );
+    const project = createWorkspaceProject({
+      title: '截断',
+      initialContent: '用于检查截断响应不会执行工具的正文。',
+    });
+    const executor = successfulExecutor();
+    await expect(
+      runAgentTurn({
+        profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+        getProject: () => project,
+        history: [],
+        userMessage: '读取正文',
+        executionMode: 'auto',
+        executor,
+        onTurnUpdate: () => undefined,
+      }),
+    ).rejects.toThrow();
+    expect(executor.get_article_state).not.toHaveBeenCalled();
+  });
+});
+
+describe('Agent baseline refresh and approval defaults', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('refreshes the baseline for the next completion after a committed tool result', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          toolResponse([
+            {
+              name: 'patch_paragraphs',
+              args: { patches: [{ from: 1, newText: '改后正文。' }], summary: '修改' },
+            },
+          ]),
+        )
+        .mockResolvedValueOnce(toolResponse([{ name: 'get_article_state', args: {} }])),
+    );
+    let project = createWorkspaceProject({ title: '下一步', initialContent: '原始的正文内容。' });
+    const initialBase = project.headRevisionId;
+    const executor = successfulExecutor();
+    executor.patch_paragraphs = vi.fn().mockImplementation(async () => {
+      const committed = commitRevision(project, {
+        content: '改后正文。',
+        actor: 'agent-self-fix',
+        message: '修改',
+      });
+      project = committed.project;
+      return {
+        ok: true,
+        summary: '完成',
+        contentForModel: '完成',
+        createdRevisionId: committed.revision.id,
+      };
+    });
+    await runAgentTurn({
+      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      getProject: () => project,
+      history: [],
+      userMessage: '修改后读取',
+      executionMode: 'auto',
+      maxLoopSteps: 2,
+      executor,
+      onTurnUpdate: () => undefined,
+    });
+    expect(executor.patch_paragraphs).toHaveBeenCalledWith(expect.anything(), {
+      stepBaseRevisionId: initialBase,
+      scope: null,
+    });
+    expect(executor.get_article_state).toHaveBeenCalledWith(expect.anything(), {
+      stepBaseRevisionId: project.headRevisionId,
+      scope: null,
+    });
+    expect(project.headRevisionId).not.toBe(initialBase);
+  });
+
+  it('rejects a write in step mode when no approval handler is installed', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          toolResponse([
+            {
+              name: 'patch_paragraphs',
+              args: { patches: [{ from: 1, newText: '不应写入。' }], summary: '修改' },
+            },
+          ]),
+        ),
+    );
+    const project = createWorkspaceProject({
+      title: '审批',
+      initialContent: '没有审批处理器时应保留的正文。',
+    });
+    const executor = successfulExecutor();
+    const turn = await runAgentTurn({
+      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      getProject: () => project,
+      history: [],
+      userMessage: '修改',
+      executionMode: 'step',
+      maxLoopSteps: 1,
+      executor,
+      onTurnUpdate: () => undefined,
+    });
+    expect(executor.patch_paragraphs).not.toHaveBeenCalled();
+    expect(turn.toolCalls[0]?.status).toBe('rejected');
   });
 });
