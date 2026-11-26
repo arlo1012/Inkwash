@@ -7,7 +7,7 @@ import { buildGatewayApp } from './app.js';
 import { loadGatewayConfig } from './config.js';
 import { OAuthProviderRegistry, type OAuthProviderStrategy } from './security/oauth/index.js';
 
-function createStrategy(): OAuthProviderStrategy {
+function createStrategy() {
   return {
     meta: { id: 'company', label: 'Company', buttonLabel: 'Company', icon: 'oidc' },
     supportsPkce: true,
@@ -20,12 +20,14 @@ function createStrategy(): OAuthProviderStrategy {
       enabled: true,
     }),
     buildAuthorizeUrl: ({ state }) => `https://identity.example/authorize?state=${state}`,
-    exchangeCode: vi.fn(async () => ({
-      id: 'company:writer',
-      provider: 'company',
-      name: 'Writer',
-    })),
-  };
+    exchangeCode: vi.fn(() =>
+      Promise.resolve({
+        id: 'company:writer',
+        provider: 'company',
+        name: 'Writer',
+      }),
+    ),
+  } satisfies OAuthProviderStrategy;
 }
 
 function config() {

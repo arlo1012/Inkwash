@@ -216,13 +216,13 @@ describe('Agent execution scope and per-step context', () => {
     });
     const baseRevisionId = project.headRevisionId;
     const executor = successfulExecutor();
-    const patch = vi.fn().mockImplementation(async () => {
+    const patch = vi.fn().mockImplementation(() => {
       project = commitRevision(project, {
         content: '修改后的第一段。\n\n第二段正文。',
         actor: 'agent-self-fix',
         message: '第一次工具提交',
       }).project;
-      return { ok: true, summary: '完成', contentForModel: '完成' };
+      return Promise.resolve({ ok: true, summary: '完成', contentForModel: '完成' });
     });
     executor.patch_paragraphs = patch;
     await runAgentTurn({
@@ -266,9 +266,9 @@ describe('Agent execution scope and per-step context', () => {
     });
     let mode: 'auto' | 'step' = 'auto';
     const executor = successfulExecutor();
-    executor.patch_paragraphs = vi.fn().mockImplementation(async () => {
+    executor.patch_paragraphs = vi.fn().mockImplementation(() => {
       mode = 'step';
-      return { ok: true, summary: '完成', contentForModel: '完成' };
+      return Promise.resolve({ ok: true, summary: '完成', contentForModel: '完成' });
     });
     const approval = vi.fn().mockResolvedValue({ approved: false });
     const turn = await runAgentTurn({
@@ -315,9 +315,9 @@ describe('Agent execution scope and per-step context', () => {
       signal: controller.signal,
       maxLoopSteps: 1,
       executor,
-      requestApproval: async () => {
+      requestApproval: () => {
         controller.abort();
-        return { approved: true };
+        return Promise.resolve({ approved: true });
       },
       onTurnUpdate: () => undefined,
     });
@@ -376,7 +376,8 @@ describe('Agent provider continuation', () => {
       onTurnUpdate: () => undefined,
     });
     expect(executor.get_article_state).toHaveBeenCalledTimes(1);
-    const secondRequest = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)) as {
+    const requestOptions = fetchMock.mock.calls[1]?.[1] as RequestInit | undefined;
+    const secondRequest = JSON.parse(requestOptions?.body as string) as {
       messages: Array<{ role: string; content: unknown }>;
     };
     expect(secondRequest.messages.find((message) => message.role === 'assistant')?.content).toEqual(
@@ -439,19 +440,19 @@ describe('Agent baseline refresh and approval defaults', () => {
     let project = createWorkspaceProject({ title: '下一步', initialContent: '原始的正文内容。' });
     const initialBase = project.headRevisionId;
     const executor = successfulExecutor();
-    executor.patch_paragraphs = vi.fn().mockImplementation(async () => {
+    executor.patch_paragraphs = vi.fn().mockImplementation(() => {
       const committed = commitRevision(project, {
         content: '改后正文。',
         actor: 'agent-self-fix',
         message: '修改',
       });
       project = committed.project;
-      return {
+      return Promise.resolve({
         ok: true,
         summary: '完成',
         contentForModel: '完成',
         createdRevisionId: committed.revision.id,
-      };
+      });
     });
     await runAgentTurn({
       profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
@@ -477,16 +478,14 @@ describe('Agent baseline refresh and approval defaults', () => {
   it('rejects a write in step mode when no approval handler is installed', async () => {
     vi.stubGlobal(
       'fetch',
-      vi
-        .fn()
-        .mockResolvedValueOnce(
-          toolResponse([
-            {
-              name: 'patch_paragraphs',
-              args: { patches: [{ from: 1, newText: '不应写入。' }], summary: '修改' },
-            },
-          ]),
-        ),
+      vi.fn().mockResolvedValueOnce(
+        toolResponse([
+          {
+            name: 'patch_paragraphs',
+            args: { patches: [{ from: 1, newText: '不应写入。' }], summary: '修改' },
+          },
+        ]),
+      ),
     );
     const project = createWorkspaceProject({
       title: '审批',
