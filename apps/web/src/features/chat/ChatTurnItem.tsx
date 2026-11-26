@@ -111,7 +111,28 @@ export function ChatTurnItem({ turn, modelName, onInspectRevisionDiff }: ChatTur
         </ChatMessageBubble>
       )}
 
-      {turn.error && <Banner status="error" title="本轮执行遇到异常" description={turn.error} />}
+      {turn.role === 'assistant' && turn.linkedRevisionIds.length > 0 && (
+        <div className="deai-turn-revisions">
+          <span className="deai-meta-text">本轮产生 {turn.linkedRevisionIds.length} 个新版本：</span>
+          {turn.linkedRevisionIds.map((id, i) => (
+            <Button
+              key={id}
+              label={turn.linkedRevisionIds.length > 1 ? `查看改动 ${i + 1}` : '查看改动'}
+              size="sm"
+              variant="ghost"
+              onClick={() => onInspectRevisionDiff(id)}
+            />
+          ))}
+        </div>
+      )}
+
+      {turn.error && (
+        <Banner
+          status={turn.error.includes('中止') ? 'warning' : 'error'}
+          title={turn.error.includes('中止') ? '本轮已中止' : '本轮执行遇到异常'}
+          description={turn.error}
+        />
+      )}
 
       <ChatMessageMetadata timestamp={<Timestamp value={turn.createdAt} format="time" />} />
     </ChatMessage>

@@ -56,7 +56,7 @@ export function RightInspectorPane({
             <HStack gap={2} vAlign="center" style={{ minWidth: 0 }}>
               <Icon icon={ViewColumnsIcon} size="sm" />
               <Text type="body" weight="semibold">
-                批注与 AI 助手（并排）
+                审阅与 AI 助手
               </Text>
               {annotationCount > 0 && (
                 <span className="deai-tab-count">{annotationCount}</span>
@@ -73,7 +73,7 @@ export function RightInspectorPane({
                 onClick={() => onSelectTab('review')}
               >
                 <Icon icon={ChatBubbleBottomCenterTextIcon} size="sm" />
-                <span>批注与问题</span>
+                <span>审阅</span>
                 {(annotationCount > 0 || hasActiveReviewTask) && (
                   <span className="deai-tab-count">
                     {annotationCount > 0 ? annotationCount : '·'}
@@ -150,7 +150,15 @@ export function RightInspectorPane({
         </div>
       ) : (
         <div className="deai-inspector-single-body">
-          {effectiveTab === 'review' ? reviewContent : chatContent}
+          {/* Keep both panes mounted so drafts survive tab switches (E03). */}
+          {showReviewTab && (
+            <div className="deai-inspector-tabpane" hidden={effectiveTab !== 'review'}>
+              {reviewContent}
+            </div>
+          )}
+          <div className="deai-inspector-tabpane" hidden={effectiveTab !== 'chat'}>
+            {chatContent}
+          </div>
         </div>
       )}
     </div>

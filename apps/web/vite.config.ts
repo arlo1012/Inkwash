@@ -2,6 +2,16 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import stylex from '@stylexjs/unplugin';
 
+// G14: only listed host names are accepted (IP addresses and localhost always work).
+// Set DEAI_VITE_ALLOWED_HOSTS="a.example.com,.example.org" to allow more; "*" disables the check.
+const allowedHostsEnv = (process.env.DEAI_VITE_ALLOWED_HOSTS ?? '').trim();
+const allowedHosts: true | string[] =
+  allowedHostsEnv === '*'
+    ? true
+    : allowedHostsEnv
+      ? allowedHostsEnv.split(',').map((h) => h.trim()).filter(Boolean)
+      : [];
+
 export default defineConfig({
   resolve: {
     dedupe: ['react', 'react-dom', '@astryxdesign/core'],
@@ -17,7 +27,7 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 18380,
     strictPort: true,
-    allowedHosts: true,
+    allowedHosts,
     proxy: {
       '/api': {
         target: process.env.GATEWAY_PROXY_TARGET ?? 'http://127.0.0.1:18381',
@@ -29,7 +39,7 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 18380,
     strictPort: true,
-    allowedHosts: true,
+    allowedHosts,
     proxy: {
       '/api': {
         target: process.env.GATEWAY_PROXY_TARGET ?? 'http://127.0.0.1:18381',

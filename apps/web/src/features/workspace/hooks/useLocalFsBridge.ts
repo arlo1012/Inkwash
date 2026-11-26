@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import {
-  computeContentFingerprint,
+  computeLosslessFingerprint,
   type ChatTurn,
   type ProjectMeta,
   type WorkspaceProject,
@@ -37,6 +37,22 @@ export function useLocalFsBridge() {
   const [permission, setPermission] = useState<LocalFsPermissionStatus>('none');
   const [fileTree, setFileTree] = useState<FsNode[]>([]);
   const [diskContent, setDiskContent] = useState<string | null>(null);
+  const loadSeqRef = useRef(0);
+  const writeChainsRef = useRef(new Map<string, Promise<unknown>>());
+
+  /** Serialises writes per target so a slower older write can never land after a newer one. */
+  const serialized = useCallback(<T,>(key: string, task: () => Promise<T>): Promise<T> => {
+    const chains = writeChainsRef.current;
+    const prev = chains.get(key) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(task);
+    chains.set(
+      key,
+      next.catch(() => undefined).finally(() => {
+        if (chains.get(key) === next) chains.delete(key);
+      }),
+    );
+    return next;
+  }, []);
 
   const getWorkspaceDir = useCallback(
     (meta: ProjectMeta, currentBundle: StoredHandleBundle | null): FsDirectoryHandle | null => {
@@ -49,6 +65,7 @@ export function useLocalFsBridge() {
   );
 
   const loadForProject = useCallback(async (meta: ProjectMeta) => {
+    const seq = ++loadSeqRef.current;
     if (meta.sourceType === 'manual') {
       bundleRef.current = null;
       setBundle(null);
@@ -59,6 +76,9 @@ export function useLocalFsBridge() {
     }
 
     const loaded = await loadHandleBundle(meta.id);
+    if (seq !== loadSeqRef.current) {
+      return { bundle: null, tree: [], permission: 'none' as LocalFsPermissionStatus, stale: true };
+    }
     bundleRef.current = loaded;
     setBundle(loaded);
 
@@ -86,6 +106,9 @@ export function useLocalFsBridge() {
     }
 
     const state = await queryHandlePermission(primaryHandle, 'readwrite');
+    if (seq !== loadSeqRef.current) {
+      return { bundle: null, tree: [], permission: 'none' as LocalFsPermissionStatus, stale: true };
+    }
     setPermission(state);
     if (state === 'granted' && meta.sourceType === 'folder' && loaded.dirHandle) {
       const tree = await scanLocalDirectoryTree(
@@ -93,6 +116,9 @@ export function useLocalFsBridge() {
         meta.allowedExtensions,
         meta.hiddenWorkspaceDirName,
       );
+      if (seq !== loadSeqRef.current) {
+        return { bundle: null, tree: [], permission: 'none' as LocalFsPermissionStatus, stale: true };
+      }
       setFileTree(tree);
       return { bundle: loaded, tree, permission: state as LocalFsPermissionStatus };
     }
@@ -182,7 +208,29 @@ export function useLocalFsBridge() {
     [],
   );
 
-  const writeDiskFile = useCallback(
+  /** Reads the linked file without touching UI state (used for pre-write conflict checks). */
+  const peekDiskFile = useCallback(
+    async (meta: ProjectMeta, relativePath: string | null): Promise<string | null> => {
+      const cur = bundleRef.current;
+      if (!cur || meta.sourceType === 'manual') return null;
+      try {
+        if (meta.sourceType === 'file' && cur.fileHandle) {
+          if ((await queryHandlePermission(cur.fileHandle, 'read')) !== 'granted') return null;
+          return (await readFromFileHandle(cur.fileHandle)).content;
+        }
+        if (meta.sourceType === 'folder' && relativePath && cur.dirHandle) {
+          if ((await queryHandlePermission(cur.dirHandle, 'read')) !== 'granted') return null;
+          return (await readFileFromDirectory(cur.dirHandle, relativePath)).content;
+        }
+      } catch {
+        return null;
+      }
+      return null;
+    },
+    [],
+  );
+
+  const writeDiskFileNow = useCallback(
     async (
       meta: ProjectMeta,
       relativePath: string | null,
@@ -192,7 +240,8 @@ export function useLocalFsBridge() {
       if (!cur || meta.sourceType === 'manual') {
         throw new Error('当前项目未关联本地磁盘文件');
       }
-      const normalized = content.replace(/\r\n/g, '\n');
+      // Write exactly what the revision holds (line endings included, W12).
+      const normalized = content;
       if (meta.sourceType === 'file') {
         if (!cur.fileHandle) {
           throw new Error('当前环境处于只读导入模式，请使用「导出 MD」保存文件');
@@ -206,11 +255,21 @@ export function useLocalFsBridge() {
       }
       setDiskContent(normalized);
       return {
-        contentHash: computeContentFingerprint(normalized),
+        contentHash: computeLosslessFingerprint(normalized),
         syncedAt: new Date().toISOString(),
       };
     },
     [],
+  );
+
+  const writeDiskFile = useCallback(
+    (
+      meta: ProjectMeta,
+      relativePath: string | null,
+      content: string,
+    ): Promise<{ contentHash: string; syncedAt: string }> =>
+      serialized(`disk:${meta.id}:${relativePath ?? ''}`, () => writeDiskFileNow(meta, relativePath, content)),
+    [serialized, writeDiskFileNow],
   );
 
   const attachCompanionDir = useCallback(async (meta: ProjectMeta): Promise<boolean> => {
@@ -282,9 +341,11 @@ export function useLocalFsBridge() {
     async (meta: ProjectMeta, relativePath: string, doc: WorkspaceProject) => {
       const dir = getWorkspaceDir(meta, bundleRef.current);
       if (!dir) return;
-      await saveHiddenDocumentVcs(dir, relativePath, doc, meta.hiddenWorkspaceDirName);
+      await serialized(`vcs:${meta.id}:${relativePath}`, () =>
+        saveHiddenDocumentVcs(dir, relativePath, doc, meta.hiddenWorkspaceDirName),
+      );
     },
-    [getWorkspaceDir],
+    [getWorkspaceDir, serialized],
   );
 
   const readHiddenChat = useCallback(
@@ -300,9 +361,11 @@ export function useLocalFsBridge() {
     async (meta: ProjectMeta, relativePath: string, turns: ChatTurn[]) => {
       const dir = getWorkspaceDir(meta, bundleRef.current);
       if (!dir) return;
-      await saveHiddenDocumentChat(dir, relativePath, turns, meta.hiddenWorkspaceDirName);
+      await serialized(`chat:${meta.id}:${relativePath}`, () =>
+        saveHiddenDocumentChat(dir, relativePath, turns, meta.hiddenWorkspaceDirName),
+      );
     },
-    [getWorkspaceDir],
+    [getWorkspaceDir, serialized],
   );
 
   return {
@@ -317,6 +380,7 @@ export function useLocalFsBridge() {
     refreshTree,
     grantPermission,
     readDiskFile,
+    peekDiskFile,
     writeDiskFile,
     attachCompanionDir,
     readHiddenConfig,

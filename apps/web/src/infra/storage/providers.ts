@@ -10,6 +10,13 @@ const PROFILES_STORAGE_KEY = 'deai-studio:llm-profiles:v1';
 const ACTIVE_PROFILE_KEY = 'deai-studio:active-llm-profile:v1';
 const SESSION_KEYS_STORAGE_KEY = 'deai-studio:llm-session-keys:v1';
 
+/** G15: header values that carry credentials follow the profile's key storage policy. */
+export function isSensitiveHeaderName(name: string): boolean {
+  return /auth|token|key|secret|cookie|session|password|bearer/i.test(name);
+}
+
+const HEADER_KEY_SEP = '::hdr::';
+
 interface StoredSessionKeys {
   [profileId: string]: string;
 }
@@ -53,7 +60,17 @@ export function loadProviderProfiles(): {
       const parsed = z.array(ProviderProfileSchema).safeParse(JSON.parse(raw));
       if (parsed.success) {
         profiles = parsed.data.map((p) =>
-          p.keyStorage === 'session' ? { ...p, apiKey: sessionKeys[p.id] ?? '' } : p,
+          p.keyStorage === 'session'
+            ? {
+                ...p,
+                apiKey: sessionKeys[p.id] ?? '',
+                customHeaders: p.customHeaders.map((h) =>
+                  isSensitiveHeaderName(h.name)
+                    ? { ...h, value: sessionKeys[`${p.id}${HEADER_KEY_SEP}${h.name}`] ?? '' }
+                    : h,
+                ),
+              }
+            : p,
         );
       }
     }
@@ -85,7 +102,15 @@ export function saveProviderProfiles(profiles: ProviderProfile[], activeProfileI
     const valid = ProviderProfileSchema.parse(p);
     if (valid.keyStorage === 'session') {
       if (valid.apiKey) sessionKeys[valid.id] = valid.apiKey;
-      return { ...valid, apiKey: '' };
+      return {
+        ...valid,
+        apiKey: '',
+        customHeaders: valid.customHeaders.map((h) => {
+          if (!isSensitiveHeaderName(h.name)) return h;
+          if (h.value) sessionKeys[`${valid.id}${HEADER_KEY_SEP}${h.name}`] = h.value;
+          return { ...h, value: '' };
+        }),
+      };
     }
     return valid;
   });
@@ -103,7 +128,11 @@ export function clearAllLocalCredentials(): void {
   try {
     window.sessionStorage.removeItem(SESSION_KEYS_STORAGE_KEY);
     const { profiles, activeProfileId } = loadProviderProfiles();
-    const stripped = profiles.map((p) => ({ ...p, apiKey: '' }));
+    const stripped = profiles.map((p) => ({
+      ...p,
+      apiKey: '',
+      customHeaders: p.customHeaders.map((h) => (isSensitiveHeaderName(h.name) ? { ...h, value: '' } : h)),
+    }));
     saveProviderProfiles(stripped, activeProfileId);
   } catch {
     // Ignore

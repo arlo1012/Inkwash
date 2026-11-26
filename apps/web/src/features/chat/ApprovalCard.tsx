@@ -1,71 +1,130 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { Button } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
-import { Button } from '@astryxdesign/core/Button';
-import { Badge } from '@astryxdesign/core/Badge';
-import { Card } from '@astryxdesign/core/Card';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import type { ApprovalDecision, ToolCallRecord } from '@deai-studio/core';
 import { TOOL_LABELS } from './toolLabels';
 
 export interface ApprovalCardProps {
   pendingApproval: ToolCallRecord;
+  /** Returns the current text of paragraphs `from..to` (1-based) for before/after preview. */
+  getOriginalText: (from: number, to: number) => string;
   onResolveApproval: (decision: ApprovalDecision) => void;
 }
 
-export function ApprovalCard({ pendingApproval, onResolveApproval }: ApprovalCardProps) {
+interface PreviewBlock {
+  label: string;
+  before?: string;
+  after?: string;
+  note?: string;
+}
+
+function buildPreview(call: ToolCallRecord, getOriginalText: ApprovalCardProps['getOriginalText']): PreviewBlock[] {
+  let args: Record<string, unknown> = {};
+  try {
+    args = JSON.parse(call.argsJson || '{}') as Record<string, unknown>;
+  } catch {
+    return [{ label: '参数', note: call.argsJson }];
+  }
+  if (call.name === 'patch_paragraphs' && Array.isArray(args.patches)) {
+    return (args.patches as Array<{ from?: number; to?: number; newText?: string }>).map((p) => {
+      const from = Number(p.from ?? 0);
+      const to = Number(p.to ?? p.from ?? 0);
+      return {
+        label: from === to ? `第 ${from} 段` : `第 ${from}–${to} 段`,
+        before: from > 0 ? getOriginalText(from, to) : '',
+        after: String(p.newText ?? ''),
+      };
+    });
+  }
+  if (call.name === 'replace_article') {
+    return [{ label: '全篇替换', after: typeof args.content === 'string' ? args.content : '', note: typeof args.summary === 'string' ? args.summary : undefined }];
+  }
+  if (call.name === 'run_deai_patch' && Array.isArray(args.segments)) {
+    return (args.segments as Array<{ from?: number; to?: number }>).map((s) => {
+      const from = Number(s.from ?? 0);
+      const to = Number(s.to ?? s.from ?? 0);
+      return { label: from === to ? `第 ${from} 段` : `第 ${from}–${to} 段`, before: getOriginalText(from, to) };
+    });
+  }
+  if (call.name === 'run_deai_rewrite') {
+    return [{ label: '整章去味', note: `${args.force ? '强制改写；' : ''}${typeof args.reason === 'string' ? args.reason : ''}` || '对全文调用去味引擎' }];
+  }
+  return [{ label: '参数', note: JSON.stringify(args, null, 2) }];
+}
+
+/** Step-mode approval with a full, readable preview of what will change (A09). */
+export function ApprovalCard({ pendingApproval, getOriginalText, onResolveApproval }: ApprovalCardProps) {
   const [rejectNote, setRejectNote] = useState('');
+  const blocks = useMemo(() => buildPreview(pendingApproval, getOriginalText), [getOriginalText, pendingApproval]);
 
   return (
-    <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--color-border-subtle)' }}>
-      <Card padding={3}>
-        <VStack gap={2} hAlign="stretch">
-          <HStack gap={1.5} vAlign="center" hAlign="between">
-            <Badge variant="warning" label="步进审批暂停" />
-            <Text type="body" weight="semibold">
-              {TOOL_LABELS[pendingApproval.name]}
-            </Text>
-          </HStack>
-          <span className="deai-meta-text" style={{ wordBreak: 'break-word' }}>
-            参数预览：{pendingApproval.argsJson.slice(0, 160)}
-            {pendingApproval.argsJson.length > 160 ? '…' : ''}
-          </span>
-          <TextInput
-            label="驳回意见（可选）"
-            isLabelHidden
-            placeholder="若要驳回，可补充指导意见（例如：第 4 段保留原对话）"
-            value={rejectNote}
-            onChange={setRejectNote}
+    <div className="deai-approval">
+      <HStack gap={1.5} vAlign="center" hAlign="between">
+        <Text type="body" weight="semibold">
+          待审批：{TOOL_LABELS[pendingApproval.name] ?? pendingApproval.name}
+        </Text>
+        <span className="deai-meta-text">步进模式</span>
+      </HStack>
+      <div className="deai-approval-preview">
+        {blocks.map((b, i) => (
+          <div key={i} className="deai-approval-block">
+            <div className="deai-section-kicker">{b.label}</div>
+            {b.before !== undefined && b.before !== '' && (
+              <div className="deai-approval-text" data-kind="before">
+                {b.before}
+              </div>
+            )}
+            {b.after !== undefined && (
+              <div className="deai-approval-text" data-kind="after">
+                {b.after}
+              </div>
+            )}
+            {b.note && <pre className="deai-approval-note">{b.note}</pre>}
+          </div>
+        ))}
+      </div>
+      <VStack gap={1.5}>
+        <TextInput
+          label="驳回意见（可选）"
+          isLabelHidden
+          size="sm"
+          placeholder="驳回时可补充意见，例如：第 4 段保留原对话"
+          value={rejectNote}
+          onChange={setRejectNote}
+        />
+        <HStack gap={1} style={{ flexWrap: 'wrap' }}>
+          <Button
+            label="批准"
+            size="sm"
+            variant="primary"
+            onClick={() => {
+              setRejectNote('');
+              onResolveApproval({ approved: true });
+            }}
           />
-          <HStack gap={1.5} style={{ flexWrap: 'wrap' }}>
-            <Button
-              label="批准执行"
-              variant="primary"
-              onClick={() => {
-                setRejectNote('');
-                onResolveApproval({ approved: true });
-              }}
-            />
-            <Button
-              label="批准并切全自动"
-              variant="secondary"
-              onClick={() => {
-                setRejectNote('');
-                onResolveApproval({ approved: true, switchToAuto: true });
-              }}
-            />
-            <Button
-              label="驳回"
-              variant="ghost"
-              onClick={() => {
-                const note = rejectNote.trim();
-                setRejectNote('');
-                onResolveApproval({ approved: false, ...(note ? { userNote: note } : {}) });
-              }}
-            />
-          </HStack>
-        </VStack>
-      </Card>
+          <Button
+            label="批准并切换为自动"
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setRejectNote('');
+              onResolveApproval({ approved: true, switchToAuto: true });
+            }}
+          />
+          <Button
+            label="驳回"
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              const note = rejectNote.trim();
+              setRejectNote('');
+              onResolveApproval({ approved: false, ...(note ? { userNote: note } : {}) });
+            }}
+          />
+        </HStack>
+      </VStack>
     </div>
   );
 }

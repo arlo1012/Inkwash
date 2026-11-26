@@ -1,28 +1,33 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import {
   AdjustmentsHorizontalIcon,
   ArrowDownTrayIcon,
   ArrowUpTrayIcon,
-  ChatBubbleBottomCenterTextIcon,
+  ChatBubbleLeftEllipsisIcon,
   ChevronDownIcon,
   ChevronUpIcon,
   DocumentTextIcon,
   EllipsisHorizontalIcon,
   FolderOpenIcon,
+  LockClosedIcon,
   PencilSquareIcon,
   SparklesIcon,
   ViewColumnsIcon,
   WrenchScrewdriverIcon,
+  XMarkIcon,
 } from '@heroicons/react/24/outline';
-import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { HStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
+import { Popover } from '@astryxdesign/core/Popover';
 import { formatParagraphRanges, type RevisionNode } from '@deai-studio/core';
+import { ReaderSettingsPanel } from '../reader/ReaderSettingsPanel';
+import { readerCssVars, useReaderSettings } from '../reader/readerSettings';
 import type { ArticleReviewController } from './useArticleReviewState';
-import { DocumentReaderStream } from './DocumentReaderStream';
+import { DocumentCanvas } from './DocumentCanvas';
 import { ArticleEditorForm } from './ArticleEditorForm';
 
 export interface ArticleWorkspaceProps {
@@ -30,6 +35,7 @@ export interface ArticleWorkspaceProps {
   versionTag: string;
   windowThreshold: number;
   isBusy: boolean;
+  busyLabel: string | null;
   docTitle: string;
   isFolderProject: boolean;
   isInspectorOpen: boolean;
@@ -41,13 +47,18 @@ export interface ArticleWorkspaceProps {
   onOpenPolicySettings: () => void;
   onSaveEdit: (newContent: string, commitMessage: string) => void;
   onScanNow: () => void;
+  onMarginVisibilityChange?: (visible: boolean) => void;
 }
+
+const GUTTER_W = 56;
+const MARGIN_W = 300;
 
 export function ArticleWorkspace({
   revision,
   versionTag,
   windowThreshold,
   isBusy,
+  busyLabel,
   docTitle,
   isFolderProject,
   isInspectorOpen,
@@ -59,35 +70,58 @@ export function ArticleWorkspace({
   onOpenPolicySettings,
   onSaveEdit,
   onScanNow,
+  onMarginVisibilityChange,
 }: ArticleWorkspaceProps) {
+  const { settings, update, reset } = useReaderSettings();
   const [isFullDocEdit, setIsFullDocEdit] = useState(false);
   const [draftText, setDraftText] = useState(revision.content);
   const [commitMsg, setCommitMsg] = useState('');
-  const [savedScrollRatio, setSavedScrollRatio] = useState(0);
-
-  const scrollAreaRef = useRef<HTMLDivElement | null>(null);
+  const [draftBaseId, setDraftBaseId] = useState(revision.id);
+  const [canvasWidth, setCanvasWidth] = useState(1200);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const scan = revision.scanReport;
-  const { paragraphs, built, selectedNums, selectedRanges, safeAnnIdx } = review;
+  const { paragraphs, review: built, selectedNums, selectedRanges, editing } = review;
+
+  const fitsMargin = canvasWidth >= Math.min(settings.contentWidth, 620) + GUTTER_W + MARGIN_W + 48;
+  const showMargin = settings.margin === 'show' || (settings.margin === 'auto' && fitsMargin);
+  const lastMarginRef = useRef<boolean | null>(null);
+  if (lastMarginRef.current !== showMargin) {
+    lastMarginRef.current = showMargin;
+    queueMicrotask(() => onMarginVisibilityChange?.(showMargin));
+  }
+
+  const handleWidth = useCallback((w: number) => setCanvasWidth(Math.round(w)), []);
 
   const enterFullDocEdit = () => {
-    const scroller = scrollAreaRef.current;
-    if (scroller && scroller.scrollHeight > scroller.clientHeight) {
-      setSavedScrollRatio(scroller.scrollTop / (scroller.scrollHeight - scroller.clientHeight));
-    } else {
-      setSavedScrollRatio(0);
-    }
     review.resetTransientUi();
     setDraftText(revision.content);
+    setDraftBaseId(revision.id);
     setCommitMsg('');
     setIsFullDocEdit(true);
   };
 
+  // E01: never silently drop or misplace an unsaved full-text draft.
+  const leaveFullDocEdit = () => {
+    if (draftText !== revision.content && !window.confirm('全文编辑有未保存的修改，确定放弃吗？')) return;
+    setIsFullDocEdit(false);
+  };
+
+  const saveFullDoc = () => {
+    if (
+      draftBaseId !== revision.id &&
+      !window.confirm('编辑期间正文已产生新版本（例如助手或引擎的修改）。保存将以你的全文覆盖为最新版本，确定继续吗？')
+    ) {
+      return;
+    }
+    onSaveEdit(draftText, commitMsg.trim() || '全文编辑正文');
+    setIsFullDocEdit(false);
+  };
+
   const handleImportFile = async (file: File) => {
     const text = await file.text();
-    const cleaned = text.replace(/\r\n/g, '\n').trim();
-    if (!cleaned) return;
+    const cleaned = text.replace(/\r\n/g, '\n');
+    if (!cleaned.trim()) return;
     onSaveEdit(cleaned, `导入文件：${file.name}`);
     review.clearSelection();
     setIsFullDocEdit(false);
@@ -98,17 +132,20 @@ export function ArticleWorkspace({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `article-${versionTag}.md`;
+    a.download = `${docTitle.replace(/[^\w一-龥-]+/gu, '_')}-${versionTag}.md`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
-  const isDirty = draftText.trim() !== revision.content.trim();
+  const isDirty = draftText !== revision.content;
   const isEmptyDoc = paragraphs.length === 0 && !isFullDocEdit;
-  const showStatusStrip = paragraphs.length > 0;
+  const itemCount = built.items.length;
+  const activeIdx = built.items.findIndex((it) => it.id === review.activeItemId);
+  const isContiguous = selectedRanges.length === 1;
+  const editDelta = editing ? editing.draft.trim().length - editing.original.trim().length : 0;
 
   return (
-    <VStack gap={0} style={{ flex: 1, minHeight: 0, width: '100%' }}>
+    <div className="deai-article-ws">
       <input
         ref={fileInputRef}
         type="file"
@@ -121,14 +158,14 @@ export function ArticleWorkspace({
         }}
       />
 
-      {/* Unified 52px Single Topbar — Fixed slots so Full-Doc <-> Paragraph never shifts button coordinates */}
       <div className="deai-pane-topbar">
         <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
           {isFolderProject && (
             <span className="deai-tree-mobile-trigger">
-              <Button
+              <IconButton
                 label="目录"
-                variant="secondary"
+                tooltip="打开目录"
+                variant="ghost"
                 icon={<Icon icon={FolderOpenIcon} size="sm" />}
                 onClick={onOpenTreeDrawer}
               />
@@ -138,77 +175,84 @@ export function ArticleWorkspace({
             {docTitle}
           </Text>
           {paragraphs.length > 0 && (
-            <span
-              className="deai-meta-text deai-topbar-meta"
-              style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
-            >
+            <span className="deai-meta-text deai-topbar-meta" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
               {versionTag} · {paragraphs.length} 段 · {revision.charCount} 字
             </span>
           )}
         </HStack>
 
-        <HStack gap={1.5} vAlign="center" style={{ flexShrink: 0 }}>
+        <HStack gap={1} vAlign="center" style={{ flexShrink: 0 }}>
           {!isEmptyDoc && (
             <>
               <Button
                 label={scan ? '重新检测' : '开始检测'}
                 variant="primary"
+                size="sm"
                 isLoading={isBusy}
-                isDisabled={isFullDocEdit || paragraphs.length === 0}
+                isDisabled={isFullDocEdit || paragraphs.length === 0 || isBusy}
                 icon={<Icon icon={SparklesIcon} size="sm" />}
                 onClick={onScanNow}
               />
-
-              <span className="deai-mode-toggle-slot">
-                <Button
-                  label={isFullDocEdit ? '段落模式' : '全文编辑'}
-                  variant={isFullDocEdit ? 'secondary' : 'ghost'}
-                  icon={
-                    <Icon icon={isFullDocEdit ? DocumentTextIcon : PencilSquareIcon} size="sm" />
-                  }
-                  onClick={() => {
-                    if (isFullDocEdit) setIsFullDocEdit(false);
-                    else enterFullDocEdit();
-                  }}
-                />
-              </span>
-
-              <DropdownMenu
-                alignment="end"
-                hasChevron={false}
-                button={{
-                  label: '更多操作',
-                  variant: 'ghost',
-                  isIconOnly: true,
-                  icon: <Icon icon={EllipsisHorizontalIcon} size="sm" />,
+              <Button
+                label={isFullDocEdit ? '阅读审阅' : '全文编辑'}
+                variant="ghost"
+                size="sm"
+                isDisabled={isBusy && !isFullDocEdit}
+                icon={<Icon icon={isFullDocEdit ? DocumentTextIcon : PencilSquareIcon} size="sm" />}
+                onClick={() => {
+                  if (isFullDocEdit) leaveFullDocEdit();
+                  else enterFullDocEdit();
                 }}
-                items={[
-                  {
-                    label: '导入本地文件',
-                    icon: <Icon icon={ArrowUpTrayIcon} size="sm" />,
-                    onClick: () => fileInputRef.current?.click(),
-                  },
-                  {
-                    label: '导出 Markdown',
-                    icon: <Icon icon={ArrowDownTrayIcon} size="sm" />,
-                    isDisabled: paragraphs.length === 0,
-                    onClick: handleExportMd,
-                  },
-                  { type: 'divider' },
-                  {
-                    label: '调整去味策略…',
-                    icon: <Icon icon={AdjustmentsHorizontalIcon} size="sm" />,
-                    onClick: onOpenPolicySettings,
-                  },
-                ]}
               />
             </>
           )}
-
+          <Popover
+            label="阅读设置"
+            placement="below"
+            alignment="end"
+            content={<ReaderSettingsPanel settings={settings} onChange={update} onReset={reset} />}
+          >
+            <Button label="Aa" variant="ghost" size="sm" tooltip="阅读设置：字体、字号、行距、版心、背景" />
+          </Popover>
+          {!isEmptyDoc && (
+            <DropdownMenu
+              alignment="end"
+              hasChevron={false}
+              button={{
+                label: '更多操作',
+                variant: 'ghost',
+                size: 'sm',
+                isIconOnly: true,
+                icon: <Icon icon={EllipsisHorizontalIcon} size="sm" />,
+              }}
+              items={[
+                {
+                  label: '导入本地文件（覆盖为新版本）',
+                  icon: <Icon icon={ArrowUpTrayIcon} size="sm" />,
+                  isDisabled: isBusy,
+                  onClick: () => fileInputRef.current?.click(),
+                },
+                {
+                  label: '导出 Markdown',
+                  icon: <Icon icon={ArrowDownTrayIcon} size="sm" />,
+                  isDisabled: paragraphs.length === 0,
+                  onClick: handleExportMd,
+                },
+                { type: 'divider' },
+                {
+                  label: '调整去味策略…',
+                  icon: <Icon icon={AdjustmentsHorizontalIcon} size="sm" />,
+                  onClick: onOpenPolicySettings,
+                },
+              ]}
+            />
+          )}
           <span className="deai-desktop-only">
-            <Button
-              label={isInspectorOpen ? '收起侧栏' : '展开侧栏'}
+            <IconButton
+              label={isInspectorOpen ? '收起右侧栏' : '展开右侧栏'}
+              tooltip={isInspectorOpen ? '收起右侧栏' : '展开右侧栏'}
               variant="ghost"
+              size="sm"
               icon={<Icon icon={ViewColumnsIcon} size="sm" />}
               onClick={onToggleInspector}
             />
@@ -218,149 +262,213 @@ export function ArticleWorkspace({
 
       {diskSyncBar}
 
-      {/* Quiet, Slim 40px Status Strip — Identical height in Paragraph & Full-Doc mode (ZERO height shift!) */}
-      {showStatusStrip && (
+      {paragraphs.length > 0 && !isFullDocEdit && (
         <div className="deai-review-strip">
           <div className="deai-review-strip-left">
-            {scan ? (
+            {isBusy ? (
               <>
-                <span
-                  className="deai-review-dot"
-                  data-met={scan.routing.targetMet ? 'true' : 'false'}
-                />
+                <Icon icon={LockClosedIcon} size="sm" />
+                <span className="deai-review-label">{busyLabel ?? '正在处理'}</span>
+                <span className="deai-meta-text">完成前正文已锁定，避免覆盖</span>
+              </>
+            ) : scan ? (
+              <>
+                <span className="deai-review-dot" data-met={scan.routing.targetMet ? 'true' : 'false'} />
                 <span className="deai-review-label">{scan.routing.label}</span>
                 <span className="deai-meta-text">
-                  整段 {scan.summary.segmentAiProb.toFixed(2)} · 最高窗{' '}
-                  {(scan.summary.windowMaxAiProb ?? 0).toFixed(2)}
+                  整段 {scan.summary.segmentAiProb.toFixed(2)} · 最高窗 {(scan.summary.windowMaxAiProb ?? 0).toFixed(2)}
                 </span>
               </>
             ) : (
-              <span className="deai-meta-text">
-                点击段号可多选（支持 Shift 连选），点击段落文字直接原地修改
-              </span>
+              <span className="deai-meta-text">未检测 · 拖动左侧段号可多选，双击正文可直接修改，选中文字可批注</span>
             )}
           </div>
-
-          {!isFullDocEdit && built.annotations.length > 0 && (
-            <div className="deai-review-strip-right">
-              <div className="deai-review-jumper">
-                <IconButton
-                  label="上一处批注"
-                  tooltip="上一处批注"
-                  size="sm"
-                  variant="ghost"
-                  icon={<Icon icon={ChevronUpIcon} size="sm" />}
-                  onClick={() => review.jumpToAnnotation(-1)}
-                />
-                <button
-                  type="button"
-                  className="deai-strip-jump-count"
-                  title="在右侧栏查看全部批注与问题"
-                  onClick={onOpenReviewPanel}
-                >
-                  {safeAnnIdx + 1}/{built.annotations.length}
-                </button>
-                <IconButton
-                  label="下一处批注"
-                  tooltip="下一处批注"
-                  size="sm"
-                  variant="ghost"
-                  icon={<Icon icon={ChevronDownIcon} size="sm" />}
-                  onClick={() => review.jumpToAnnotation(1)}
-                />
-              </div>
+          {itemCount > 0 && (
+            <div className="deai-review-jumper">
+              <IconButton
+                label="上一处"
+                tooltip="上一处（Alt+↑）"
+                size="sm"
+                variant="ghost"
+                icon={<Icon icon={ChevronUpIcon} size="sm" />}
+                onClick={() => review.jumpItem(-1)}
+              />
+              <button
+                type="button"
+                className="deai-strip-jump-count"
+                title="在右侧栏查看全部"
+                onClick={onOpenReviewPanel}
+              >
+                {activeIdx >= 0 ? activeIdx + 1 : '–'}/{itemCount}
+              </button>
+              <IconButton
+                label="下一处"
+                tooltip="下一处（Alt+↓）"
+                size="sm"
+                variant="ghost"
+                icon={<Icon icon={ChevronDownIcon} size="sm" />}
+                onClick={() => review.jumpItem(1)}
+              />
             </div>
-          )}
-
-          {isFullDocEdit && (
-            <span className="deai-meta-text">全文编辑 · 保存后自动生成新版本</span>
           )}
         </div>
       )}
 
-      {/* Main Canvas: Pure Editorial Document OR Full-Height Writing Paper */}
       {isFullDocEdit ? (
-        <ArticleEditorForm
-          draftText={draftText}
-          commitMessage={commitMsg}
-          isDirty={isDirty}
-          initialScrollRatio={savedScrollRatio}
-          onChangeDraft={setDraftText}
-          onChangeCommitMessage={setCommitMsg}
-          onCancel={() => setIsFullDocEdit(false)}
-          onSave={() => {
-            onSaveEdit(draftText, commitMsg.trim() || '全文编辑正文');
-            setIsFullDocEdit(false);
-          }}
-        />
+        <div className="deai-full-editor-host" data-theme={settings.theme} style={readerCssVars(settings)}>
+          <ArticleEditorForm
+            draftText={draftText}
+            commitMessage={commitMsg}
+            isDirty={isDirty}
+            onChangeDraft={setDraftText}
+            onChangeCommitMessage={setCommitMsg}
+            onCancel={leaveFullDocEdit}
+            onSave={saveFullDoc}
+          />
+        </div>
+      ) : paragraphs.length === 0 ? (
+        <div className="deai-scroll-area">
+          <div className="deai-empty-hero">
+            <Heading level={3}>当前文稿为空</Heading>
+            <Text type="body" color="secondary" style={{ textAlign: 'center' }}>
+              粘贴正文或导入 Markdown / TXT 文件，即可开始检测、批注、智能去味与版本对比。
+            </Text>
+            <HStack gap={2} style={{ marginTop: 4 }}>
+              <Button label="粘贴 / 编辑正文" variant="primary" onClick={enterFullDocEdit} />
+              <Button
+                label="导入本地文件"
+                variant="secondary"
+                icon={<Icon icon={ArrowUpTrayIcon} size="sm" />}
+                onClick={() => fileInputRef.current?.click()}
+              />
+            </HStack>
+          </div>
+        </div>
       ) : (
-        <div ref={scrollAreaRef} className="deai-scroll-area deai-doc-canvas">
+        <div className="deai-canvas-host">
           {revision.fidelityDiff && revision.fidelityDiff.summaryLines.length > 0 && (
             <div className="deai-fidelity-notice">
-              <strong>保真核对提示：</strong>
+              <strong>保真核对：</strong>
               {revision.fidelityDiff.summaryLines.join('；')}
             </div>
           )}
+          <DocumentCanvas
+            review={review}
+            scan={scan}
+            windowThreshold={windowThreshold}
+            settings={settings}
+            showMargin={showMargin}
+            onWidthChange={handleWidth}
+          />
 
-          {paragraphs.length === 0 ? (
-            <div className="deai-empty-hero">
-              <Heading level={3}>当前文稿为空</Heading>
-              <Text type="body" color="secondary" style={{ textAlign: 'center' }}>
-                粘贴正文或导入 Markdown / TXT 文件，即可开始检测、智能去味与版本对比。
-              </Text>
-              <HStack gap={2} style={{ marginTop: 4 }}>
-                <Button label="粘贴 / 编辑正文" variant="primary" onClick={enterFullDocEdit} />
-                <Button
-                  label="导入本地文件"
-                  variant="secondary"
-                  icon={<Icon icon={ArrowUpTrayIcon} size="sm" />}
-                  onClick={() => fileInputRef.current?.click()}
-                />
-              </HStack>
+          {(editing || selectedNums.length > 0) && (
+            <div className="deai-float-bar" role="toolbar" aria-label={editing ? '段落编辑' : '所选段落操作'}>
+              {editing ? (
+                <>
+                  <span className="deai-float-bar-title">
+                    正在编辑 {editing.from === editing.to ? `第 ${editing.from} 段` : `第 ${editing.from}–${editing.to} 段`}
+                  </span>
+                  <span className="deai-meta-text">
+                    {editing.draft.trim() === editing.original.trim()
+                      ? '未修改'
+                      : editDelta === 0
+                        ? '字数不变'
+                        : `${editDelta > 0 ? '+' : ''}${editDelta} 字`}
+                    {' · '}Ctrl+S 保存 · Esc 取消
+                  </span>
+                  <span className="deai-float-bar-spacer" />
+                  <Button label="取消" size="sm" variant="ghost" onClick={review.cancelEdit} />
+                  <Button
+                    label="保存为新版本"
+                    size="sm"
+                    variant="primary"
+                    isDisabled={!editing.draft.trim() || editing.draft.trim() === editing.original.trim()}
+                    onClick={review.saveEdit}
+                  />
+                </>
+              ) : (
+                <>
+                  <span className="deai-float-bar-title">已选 {selectedNums.length} 段</span>
+                  <span className="deai-meta-text deai-float-bar-ranges" title={formatParagraphRanges(selectedRanges)}>
+                    {formatParagraphRanges(selectedRanges)}
+                  </span>
+                  <span className="deai-float-bar-spacer" />
+                  <Button
+                    label="批注"
+                    size="sm"
+                    variant="ghost"
+                    icon={<Icon icon={ChatBubbleLeftEllipsisIcon} size="sm" />}
+                    isDisabled={!isContiguous || selectedNums.length > 60}
+                    tooltip={
+                      !isContiguous ? '批注需要连续段落' : selectedNums.length > 60 ? '单条批注最多覆盖 60 段' : '为所选段落写批注'
+                    }
+                    onClick={() => {
+                      const r = selectedRanges[0]!;
+                      review.startCompose(r.from, r.to ?? r.from);
+                    }}
+                  />
+                  <Button
+                    label="编辑"
+                    size="sm"
+                    variant="ghost"
+                    icon={<Icon icon={PencilSquareIcon} size="sm" />}
+                    isDisabled={!isContiguous || isBusy || selectedNums.length > 20}
+                    tooltip={isContiguous ? '一起编辑所选段落' : '编辑需要连续段落'}
+                    onClick={() => {
+                      const r = selectedRanges[0]!;
+                      review.startEdit(r.from, r.to ?? r.from);
+                      review.clearSelection();
+                    }}
+                  />
+                  <Button
+                    label="问助手"
+                    size="sm"
+                    variant="secondary"
+                    icon={<Icon icon={SparklesIcon} size="sm" />}
+                    onClick={() => review.askAgent(selectedNums)}
+                  />
+                  <Button
+                    label="引擎精修"
+                    size="sm"
+                    variant="primary"
+                    isLoading={isBusy}
+                    isDisabled={isBusy || selectedRanges.length > 12}
+                    tooltip={selectedRanges.length > 12 ? '一次最多 12 个不连续区间' : '用去味引擎精修所选段落'}
+                    icon={<Icon icon={WrenchScrewdriverIcon} size="sm" />}
+                    onClick={() => {
+                      review.patchViaEngine(selectedRanges);
+                      review.clearSelection();
+                    }}
+                  />
+                  <DropdownMenu
+                    alignment="end"
+                    placement="above"
+                    hasChevron={false}
+                    button={{ label: '选择', variant: 'ghost', size: 'sm' }}
+                    items={[
+                      {
+                        label: `选中全部问题段（${built.problemNums.length}）`,
+                        isDisabled: built.problemNums.length === 0,
+                        onClick: review.selectAllProblems,
+                      },
+                      { label: '全选（Ctrl+Shift+A）', onClick: review.selectAll },
+                      { label: '反选', onClick: review.invertSelection },
+                    ]}
+                  />
+                  <IconButton
+                    label="清除选择"
+                    tooltip="清除选择（Esc）"
+                    size="sm"
+                    variant="ghost"
+                    icon={<Icon icon={XMarkIcon} size="sm" />}
+                    onClick={review.clearSelection}
+                  />
+                </>
+              )}
             </div>
-          ) : (
-            <DocumentReaderStream
-              review={review}
-              scan={scan}
-              windowThreshold={windowThreshold}
-            />
           )}
         </div>
       )}
-
-      {/* Clean Selection Footer (only visible when paragraphs are selected) */}
-      {selectedNums.length > 0 && !isFullDocEdit && (
-        <div className="deai-batch-footer">
-          <HStack gap={2} vAlign="center" hAlign="between" style={{ flexWrap: 'wrap' }}>
-            <Text type="body" weight="medium">
-              已选 {selectedNums.length} 段（{formatParagraphRanges(selectedRanges)}）
-            </Text>
-            <HStack gap={1.5} style={{ flexWrap: 'wrap' }}>
-              <Button label="清空" variant="ghost" onClick={review.clearSelection} />
-              <Button
-                label="批量添加批注"
-                variant="secondary"
-                icon={<Icon icon={ChatBubbleBottomCenterTextIcon} size="sm" />}
-                onClick={() => review.startComposeNote(selectedNums)}
-              />
-              <Button
-                label="发给助手精修"
-                variant="secondary"
-                icon={<Icon icon={SparklesIcon} size="sm" />}
-                onClick={review.sendSelectionToAgent}
-              />
-              <Button
-                label="引擎精修所选段"
-                variant="primary"
-                isLoading={isBusy}
-                isDisabled={selectedRanges.length > 12}
-                icon={<Icon icon={WrenchScrewdriverIcon} size="sm" />}
-                onClick={review.patchSelectionViaEngine}
-              />
-            </HStack>
-          </HStack>
-        </div>
-      )}
-    </VStack>
+    </div>
   );
 }

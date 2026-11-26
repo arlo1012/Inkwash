@@ -8,6 +8,11 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Divider } from '@astryxdesign/core/Divider';
 import type { ProviderProfile } from '@deai-studio/core';
+import { isSensitiveHeaderName } from '../../infra/storage/providers';
+
+function maskSecret(v: string): string {
+  return v.length <= 6 ? '••••' : `${v.slice(0, 3)}••••${v.slice(-2)}`;
+}
 
 export interface ProviderParametersSectionProps {
   profile: ProviderProfile;
@@ -159,7 +164,7 @@ export function ProviderParametersSection({ profile, onUpdate }: ProviderParamet
               }}
             >
               <span className="deai-mono">
-                {h.name}: {h.value}
+                {h.name}: {isSensitiveHeaderName(h.name) ? maskSecret(h.value) : h.value}
               </span>
               <Button
                 label={`移除 ${h.name}`}

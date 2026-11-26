@@ -146,20 +146,32 @@ export function NewProjectDialog({
 
   const handleFallbackFolderInput = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
+    // M03: filter by extension / hidden segments / size *before* reading any file.
+    const exts = normalizeExtensions(extensionsInput.split(/[,，\s]+/));
+    const allowed = exts.length ? exts : ['.md', '.txt'];
+    const MAX_FILE = 2 * 1024 * 1024;
+    const MAX_TOTAL = 40 * 1024 * 1024;
     const map: Record<string, string> = {};
     let rootName = '导入文件夹';
+    let total = 0;
+    let skippedForSize = 0;
     for (const file of Array.from(fileList)) {
       const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
       const parts = rel.split('/');
-      if (parts.length > 1) {
-        rootName = parts[0]!;
-        const inner = parts.slice(1).join('/');
-        if (!inner.startsWith('.') && file.size <= 2 * 1024 * 1024) {
-          map[inner] = (await file.text()).replace(/\r\n/g, '\n');
-        }
-      } else if (file.size <= 2 * 1024 * 1024) {
-        map[file.name] = (await file.text()).replace(/\r\n/g, '\n');
+      if (parts.length > 1) rootName = parts[0]!;
+      const inner = parts.length > 1 ? parts.slice(1) : parts;
+      if (inner.some((seg) => seg.startsWith('.') || seg === 'node_modules')) continue;
+      const lower = file.name.toLowerCase();
+      if (!allowed.some((ext) => lower.endsWith(ext))) continue;
+      if (file.size > MAX_FILE || total + file.size > MAX_TOTAL) {
+        skippedForSize += 1;
+        continue;
       }
+      total += file.size;
+      map[inner.join('/')] = await file.text();
+    }
+    if (skippedForSize > 0) {
+      showToast({ body: `有 ${skippedForSize} 个文件因超过大小上限未导入（单文件 2MB，总计 40MB）`, uniqueID: 'fallback-skip' });
     }
     setPickedFolder({ name: rootName, fallbackFiles: map, fileCount: Object.keys(map).length });
     if (!title.trim()) setTitle(rootName);

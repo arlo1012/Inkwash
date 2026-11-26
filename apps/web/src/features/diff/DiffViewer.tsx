@@ -132,6 +132,9 @@ export function DiffViewer({
   const visibleHunks = onlyChanged ? changedHunks : diff.hunks;
 
   const handleRevert = (hunk: ParagraphDiffHunk) => {
+    // W11: only allow single-hunk restore when the right side is the current HEAD, otherwise
+    // the generated full text would also roll back unrelated newer paragraphs.
+    if (targetRev.id !== project.headRevisionId) return;
     const reverted = applyHunkRevert(diff, [hunk.id]);
     const label = `采纳 ${baseTag} 的第 ${hunk.baseParagraphNumber ?? hunk.targetParagraphNumber ?? '?'} 段`;
     onRevertHunk(reverted, label);
@@ -266,7 +269,7 @@ export function DiffViewer({
             hunks={visibleHunks}
             layoutMode={layoutMode}
             activeChangeHunkId={activeChangeHunkId}
-            canRevert
+            canRevert={targetRev.id === project.headRevisionId}
             onRevertSingleHunk={handleRevert}
           />
         </VStack>

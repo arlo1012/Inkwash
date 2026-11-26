@@ -1,212 +1,183 @@
-import type { ParagraphBlock, ParagraphRange, ScanReport } from '@deai-studio/core';
-import { computeParagraphMeta } from './highlight';
+import type {
+  DocumentNote,
+  ParagraphBlock,
+  ParagraphRange,
+  ResolvedNoteAnchor,
+  ScanReport,
+} from '@deai-studio/core';
+import { computeParagraphMeta, type ParagraphHeatMeta } from './highlight';
 
-export interface MarginAnnotation {
+export type ReviewSeverity = 'warn' | 'hot';
+
+export interface AiReviewItem {
+  kind: 'ai';
   id: string;
-  fromParagraph: number;
-  toParagraph: number;
-  paragraphNumbers: number[];
-  severity: 'note' | 'warn' | 'hot';
+  from: number;
+  to: number;
+  nums: number[];
+  severity: ReviewSeverity;
   maxAiProb: number | null;
   labels: string[];
   speakerRiskMax: number | null;
-  userNote: string;
-  hasAiIssue: boolean;
-  signature: string;
 }
 
-export type DocumentRun =
-  | {
-      kind: 'clean';
-      id: string;
-      blocks: ParagraphBlock[];
-    }
-  | {
-      kind: 'annotated';
-      id: string;
-      blocks: ParagraphBlock[];
-      annotation: MarginAnnotation;
-    };
-
-export interface BuiltDocumentAnnotations {
-  runs: DocumentRun[];
-  annotations: MarginAnnotation[];
-  annotatedParagraphCount: number;
+export interface NoteReviewItem {
+  kind: 'note';
+  id: string;
+  from: number;
+  to: number;
+  nums: number[];
+  note: DocumentNote;
+  anchor: 'exact' | 'fuzzy';
 }
 
-function evaluateParagraphIssue(
-  pNum: number,
-  scan: ScanReport | null,
-  windowThreshold: number,
-  rawUserNote: string,
-): {
-  hasIssue: boolean;
-  hasAiIssue: boolean;
-  severity: 'note' | 'warn' | 'hot';
-  maxAiProb: number | null;
-  labels: string[];
-  speakerRisk: number | null;
-  userNote: string;
-  signature: string;
-} {
-  const userNote = rawUserNote.trim();
-  const meta = computeParagraphMeta(pNum, scan, windowThreshold);
+export type ReviewItem = AiReviewItem | NoteReviewItem;
+
+export interface BuiltReview {
+  /** Items in document order (by `from`, AI before notes on ties). */
+  items: ReviewItem[];
+  aiItems: AiReviewItem[];
+  noteItems: NoteReviewItem[];
+  resolvedNotes: NoteReviewItem[];
+  orphanedNotes: DocumentNote[];
+  /** Per-paragraph heat / defect info, index = paragraph number - 1. */
+  paraMeta: ParagraphHeatMeta[];
+  /** Paragraph numbers having any open issue or note. */
+  problemNums: number[];
+}
+
+function rangeNums(from: number, to: number): number[] {
+  const out: number[] = [];
+  for (let i = from; i <= to; i += 1) out.push(i);
+  return out;
+}
+
+function aiSignature(meta: ParagraphHeatMeta, threshold: number) {
   const labels = [
     ...new Set(
       meta.defects
         .filter((d) => d.topCategory !== 'none' && d.topCategoryLabel)
         .map((d) => d.topCategoryLabel),
     ),
-  ].slice(0, 2);
-
-  const isElevatedAi = meta.heat === 'hot' || meta.heat === 'warn';
-  const hasSpeakerRisk = meta.speakerRisk !== null;
-  const hasAiIssue = isElevatedAi || labels.length > 0 || hasSpeakerRisk;
-  const hasIssue = hasAiIssue || userNote.length > 0;
-
-  if (!hasIssue) {
-    return {
-      hasIssue: false,
-      hasAiIssue: false,
-      severity: 'note',
-      maxAiProb: null,
-      labels: [],
-      speakerRisk: null,
-      userNote: '',
-      signature: '',
-    };
-  }
-
-  const severity: 'note' | 'warn' | 'hot' = !hasAiIssue
-    ? 'note'
-    : meta.heat === 'hot' || (meta.speakerRisk !== null && meta.speakerRisk >= 0.65)
-      ? 'hot'
-      : 'warn';
-
-  const labelKey =
-    labels.length > 0
-      ? [...labels].sort().join('+')
-      : isElevatedAi
-        ? 'ai-elevated'
-        : hasSpeakerRisk
-          ? 'speaker-risk'
-          : 'user-note';
-  const signature = `${severity}|${labelKey}|${hasSpeakerRisk ? 'sp' : ''}|note:${userNote}`;
-
-  return {
-    hasIssue: true,
-    hasAiIssue,
-    severity,
-    maxAiProb: hasAiIssue ? meta.maxAi : null,
-    labels,
-    speakerRisk: meta.speakerRisk,
-    userNote,
-    signature,
-  };
+  ].slice(0, 3);
+  const elevated = meta.maxAi !== null && meta.maxAi >= threshold;
+  const hasSpeaker = meta.speakerRisk !== null;
+  if (!elevated && labels.length === 0 && !hasSpeaker) return null;
+  const severity: ReviewSeverity =
+    meta.heat === 'hot' || (meta.speakerRisk !== null && meta.speakerRisk >= 0.65) ? 'hot' : 'warn';
+  const key = `${severity}|${[...labels].sort().join('+') || (elevated ? 'ai' : 'sp')}|${hasSpeaker ? 'sp' : ''}`;
+  return { severity, labels, key };
 }
 
 /**
- * Groups flowing paragraphs into clean prose runs and Word-style right-margin annotations.
- * - Clean paragraphs (e.g. AI 0.00 with no defects and no user note) produce ZERO annotations.
- * - Adjacent paragraphs sharing the exact same evaluation signature merge into one annotation.
+ * Builds the unified review model for the current head revision:
+ * - AI issues come from the head scan report (adjacent paragraphs with identical
+ *   evaluation merge into one item).
+ * - Author notes are document-level and re-anchored via `resolveNoteAnchors`.
  */
-export function buildDocumentAnnotations(
+export function buildReview(
   blocks: ParagraphBlock[],
   scan: ScanReport | null,
   windowThreshold: number,
-  userNotes: Record<number, string> = {},
-): BuiltDocumentAnnotations {
-  const runs: DocumentRun[] = [];
-  const annotations: MarginAnnotation[] = [];
-  let annotatedParagraphCount = 0;
+  resolvedNotes: ResolvedNoteAnchor[],
+): BuiltReview {
+  const paraMeta = blocks.map((b) => computeParagraphMeta(b.number, scan, windowThreshold));
 
+  const aiItems: AiReviewItem[] = [];
+  let prevKey: string | null = null;
   for (const blk of blocks) {
-    const issue = evaluateParagraphIssue(
-      blk.number,
-      scan,
-      windowThreshold,
-      userNotes[blk.number] ?? '',
-    );
-    const prevRun = runs[runs.length - 1];
-
-    if (!issue.hasIssue) {
-      if (prevRun && prevRun.kind === 'clean') {
-        prevRun.blocks.push(blk);
-      } else {
-        runs.push({ kind: 'clean', id: `clean-${blk.number}`, blocks: [blk] });
-      }
+    const meta = paraMeta[blk.number - 1]!;
+    const sig = aiSignature(meta, windowThreshold);
+    if (!sig) {
+      prevKey = null;
       continue;
     }
-
-    annotatedParagraphCount += 1;
-
-    if (
-      prevRun &&
-      prevRun.kind === 'annotated' &&
-      prevRun.annotation.signature === issue.signature &&
-      prevRun.annotation.toParagraph + 1 === blk.number
-    ) {
-      prevRun.blocks.push(blk);
-      const ann = prevRun.annotation;
-      ann.toParagraph = blk.number;
-      ann.paragraphNumbers.push(blk.number);
-      if (issue.maxAiProb !== null) {
-        ann.maxAiProb =
-          ann.maxAiProb === null ? issue.maxAiProb : Math.max(ann.maxAiProb, issue.maxAiProb);
+    const last = aiItems[aiItems.length - 1];
+    if (last && prevKey === sig.key && last.to + 1 === blk.number) {
+      last.to = blk.number;
+      last.nums.push(blk.number);
+      if (meta.maxAi !== null) {
+        last.maxAiProb = last.maxAiProb === null ? meta.maxAi : Math.max(last.maxAiProb, meta.maxAi);
       }
-      if (issue.speakerRisk !== null) {
-        ann.speakerRiskMax =
-          ann.speakerRiskMax === null
-            ? issue.speakerRisk
-            : Math.max(ann.speakerRiskMax, issue.speakerRisk);
+      if (meta.speakerRisk !== null) {
+        last.speakerRiskMax =
+          last.speakerRiskMax === null
+            ? meta.speakerRisk
+            : Math.max(last.speakerRiskMax, meta.speakerRisk);
       }
     } else {
-      const annotation: MarginAnnotation = {
-        id: `ann-${blk.number}`,
-        fromParagraph: blk.number,
-        toParagraph: blk.number,
-        paragraphNumbers: [blk.number],
-        severity: issue.severity,
-        maxAiProb: issue.maxAiProb,
-        labels: issue.labels,
-        speakerRiskMax: issue.speakerRisk,
-        userNote: issue.userNote,
-        hasAiIssue: issue.hasAiIssue,
-        signature: issue.signature,
-      };
-      annotations.push(annotation);
-      runs.push({
-        kind: 'annotated',
-        id: `run-${blk.number}`,
-        blocks: [blk],
-        annotation,
+      aiItems.push({
+        kind: 'ai',
+        id: `ai-${blk.number}`,
+        from: blk.number,
+        to: blk.number,
+        nums: [blk.number],
+        severity: sig.severity,
+        maxAiProb: meta.maxAi,
+        labels: sig.labels,
+        speakerRiskMax: meta.speakerRisk,
       });
     }
+    prevKey = sig.key;
   }
 
-  return { runs, annotations, annotatedParagraphCount };
-}
-
-export function formatAnnotationRange(ann: MarginAnnotation): string {
-  if (ann.fromParagraph === ann.toParagraph) {
-    return `第 ${ann.fromParagraph} 段`;
+  const noteItems: NoteReviewItem[] = [];
+  const resolvedNoteItems: NoteReviewItem[] = [];
+  const orphanedNotes: DocumentNote[] = [];
+  for (const r of resolvedNotes) {
+    if (r.status === 'orphaned' || r.from === null || r.to === null) {
+      if (!r.note.resolved) orphanedNotes.push(r.note);
+      continue;
+    }
+    const item: NoteReviewItem = {
+      kind: 'note',
+      id: `note-${r.note.id}`,
+      from: r.from,
+      to: r.to,
+      nums: rangeNums(r.from, r.to),
+      note: r.note,
+      anchor: r.status,
+    };
+    if (r.note.resolved) resolvedNoteItems.push(item);
+    else noteItems.push(item);
   }
-  return `第 ${ann.fromParagraph}–${ann.toParagraph} 段`;
+  noteItems.sort((a, b) => a.from - b.from || a.note.createdAt.localeCompare(b.note.createdAt));
+
+  const items: ReviewItem[] = [...aiItems, ...noteItems].sort(
+    (a, b) => a.from - b.from || (a.kind === b.kind ? 0 : a.kind === 'ai' ? -1 : 1),
+  );
+
+  const problemSet = new Set<number>();
+  for (const it of items) for (const n of it.nums) problemSet.add(n);
+
+  return {
+    items,
+    aiItems,
+    noteItems,
+    resolvedNotes: resolvedNoteItems,
+    orphanedNotes,
+    paraMeta,
+    problemNums: [...problemSet].sort((a, b) => a - b),
+  };
 }
 
-export function formatAnnotationSummaryText(ann: MarginAnnotation): string {
+export function formatRangeLabel(from: number, to: number): string {
+  return from === to ? `第 ${from} 段` : `第 ${from}–${to} 段`;
+}
+
+export function formatShortRange(from: number, to: number): string {
+  return from === to ? `P${from}` : `P${from}–${to}`;
+}
+
+export function describeAiItem(item: AiReviewItem): string {
   const parts: string[] = [];
-  if (ann.labels.length > 0) {
-    parts.push(ann.labels.join(' / '));
-  } else if (ann.hasAiIssue && ann.maxAiProb !== null) {
-    parts.push(ann.severity === 'hot' ? 'AI 痕迹偏高' : '局部表达偏机器感');
-  }
-  if (ann.speakerRiskMax !== null) {
-    parts.push(`说话人归属风险 ${ann.speakerRiskMax.toFixed(2)}`);
-  }
+  if (item.labels.length > 0) parts.push(item.labels.join(' / '));
+  else if (item.maxAiProb !== null)
+    parts.push(item.severity === 'hot' ? 'AI 痕迹明显' : '局部表达偏机器感');
+  if (item.speakerRiskMax !== null) parts.push(`说话人归属风险 ${item.speakerRiskMax.toFixed(2)}`);
   return parts.join(' · ');
 }
 
-export function annotationToRange(ann: MarginAnnotation): ParagraphRange {
-  return { from: ann.fromParagraph, to: ann.toParagraph };
+export function itemToRange(item: ReviewItem): ParagraphRange {
+  return { from: item.from, to: item.to };
 }

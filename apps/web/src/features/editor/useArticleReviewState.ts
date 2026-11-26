@@ -1,434 +1,454 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  formatParagraphRanges,
+  createId,
   mergeParagraphNumbers,
   parseParagraphs,
+  rebaseNoteAnchors,
+  resolveNoteAnchors,
   spliceParagraphPatches,
+  type DocumentNote,
   type ParagraphBlock,
   type ParagraphRange,
   type RevisionNode,
+  type WorkspaceProject,
 } from '@deai-studio/core';
-import {
-  annotationToRange,
-  buildDocumentAnnotations,
-  type BuiltDocumentAnnotations,
-  type MarginAnnotation,
-} from './annotations';
-import { computeParagraphMeta } from './highlight';
+import { buildReview, type BuiltReview, type ReviewItem } from './annotations';
 
-function noteStorageKey(docId: string, revisionId: string): string {
-  return `deai-studio:user-notes:v1:${docId}:${revisionId}`;
-}
-
-function loadStoredNotes(key: string): Record<number, string> {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const out: Record<number, string> = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      const n = Number(k);
-      if (Number.isInteger(n) && n >= 1 && typeof v === 'string' && v.trim()) {
-        out[n] = v.trim();
-      }
-    }
-    return out;
-  } catch {
-    return {};
-  }
+export interface AskAgentRequest {
+  nums: number[];
+  /** Instruction text; when omitted the chat composer is prefilled for the user to complete. */
+  instruction?: string;
+  autoSend: boolean;
 }
 
 export interface UseArticleReviewStateParams {
-  docId: string | null;
+  doc: WorkspaceProject | null;
   revision: RevisionNode | null;
   windowThreshold: number;
+  isLocked: boolean;
   onSaveEdit: (newContent: string, commitMessage: string) => void;
-  onSendSelectedToAgent: (ranges: ParagraphRange[], prompt: string) => void;
-  onPatchSelectedViaEngine: (ranges: ParagraphRange[]) => void;
+  onMutateNotes: (mutate: (notes: DocumentNote[]) => DocumentNote[]) => void;
+  onAskAgent: (req: AskAgentRequest) => void;
+  onPatchViaEngine: (ranges: ParagraphRange[]) => void;
   onEnsureReviewVisible: () => void;
 }
 
+export interface EditingState {
+  from: number;
+  to: number;
+  draft: string;
+  original: string;
+}
+
+export interface ComposeState {
+  from: number;
+  to: number;
+  quote?: string;
+}
+
 export interface ArticleReviewController {
+  docId: string | null;
   paragraphs: ParagraphBlock[];
   leadingWs: number;
-  built: BuiltDocumentAnnotations;
+  review: BuiltReview;
+  isLocked: boolean;
+  // selection
   selectedNums: number[];
   selectedRanges: ParagraphRange[];
-  allProblemNums: number[];
-  allProblemsSelected: boolean;
-  activeAnnotationId: string | null;
-  safeAnnIdx: number;
-  editingParaNum: number | null;
-  editingParaDraft: string;
-  editingOriginalText: string;
-  composeNoteParagraphs: number[] | null;
-  userNotes: Record<number, string>;
-  handleSelectParagraphClick: (paraNum: number, shiftKey: boolean) => void;
-  toggleSelectParagraphs: (nums: number[]) => void;
-  toggleSelectAllProblems: () => void;
+  isSelected: (n: number) => boolean;
+  toggleParagraph: (n: number) => void;
+  extendSelectionTo: (n: number) => void;
+  setSelection: (nums: number[], anchor?: number) => void;
+  addToSelection: (nums: number[]) => void;
+  removeFromSelection: (nums: number[]) => void;
+  selectAllProblems: () => void;
+  selectAll: () => void;
+  invertSelection: () => void;
   clearSelection: () => void;
-  focusAnnotation: (
-    id: string,
-    opts?: { scrollDoc?: boolean; scrollCard?: boolean; openPanel?: boolean },
-  ) => void;
-  jumpToAnnotation: (delta: number) => void;
-  saveUserNote: (nums: number[], note: string) => void;
-  startParagraphEdit: (blk: ParagraphBlock) => void;
-  setEditingParaDraft: (val: string) => void;
-  saveParagraphEdit: () => void;
-  cancelParagraphEdit: () => void;
-  startComposeNote: (nums: number[]) => void;
-  cancelComposeNote: () => void;
-  commitComposeNote: (note: string) => void;
-  sendAnnotationToAgent: (ann: MarginAnnotation) => void;
-  patchAnnotationViaEngine: (ann: MarginAnnotation) => void;
-  sendSelectionToAgent: () => void;
-  patchSelectionViaEngine: () => void;
+  // focus
+  activeItemId: string | null;
+  activeParagraph: number | null;
+  focusItem: (id: string, opts?: { scrollDoc?: boolean; scrollPanel?: boolean }) => void;
+  focusParagraph: (n: number) => void;
+  jumpItem: (delta: number) => void;
+  // inline editing
+  editing: EditingState | null;
+  startEdit: (from: number, to?: number) => void;
+  setEditDraft: (val: string) => void;
+  saveEdit: () => void;
+  cancelEdit: () => void;
+  // notes
+  compose: ComposeState | null;
+  startCompose: (from: number, to: number, quote?: string) => void;
+  cancelCompose: () => void;
+  commitCompose: (body: string) => void;
+  updateNote: (id: string, body: string) => void;
+  setNoteResolved: (id: string, resolved: boolean) => void;
+  deleteNote: (id: string) => void;
+  // actions
+  askAgent: (nums: number[], instruction?: string, autoSend?: boolean) => void;
+  askAgentWithNote: (item: ReviewItem) => void;
+  patchViaEngine: (ranges: ParagraphRange[]) => void;
   resetTransientUi: () => void;
 }
 
-const EMPTY_BUILT: BuiltDocumentAnnotations = {
-  runs: [],
-  annotations: [],
-  annotatedParagraphCount: 0,
-};
+function uniqSorted(nums: number[]): number[] {
+  return [...new Set(nums)].sort((a, b) => a - b);
+}
+
+function scrollIntoViewById(id: string, block: ScrollLogicalPosition) {
+  requestAnimationFrame(() => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block });
+  });
+}
 
 export function useArticleReviewState({
-  docId,
+  doc,
   revision,
   windowThreshold,
+  isLocked,
   onSaveEdit,
-  onSendSelectedToAgent,
-  onPatchSelectedViaEngine,
+  onMutateNotes,
+  onAskAgent,
+  onPatchViaEngine,
   onEnsureReviewVisible,
 }: UseArticleReviewStateParams): ArticleReviewController {
-  const storageKey = docId && revision ? noteStorageKey(docId, revision.id) : '';
-  const [trackedKey, setTrackedKey] = useState(storageKey);
-  const [userNotes, setUserNotes] = useState<Record<number, string>>(() =>
-    storageKey ? loadStoredNotes(storageKey) : {},
-  );
+  const docId = doc?.id ?? null;
+  const revisionId = revision?.id ?? null;
 
   const [selectedNums, setSelectedNums] = useState<number[]>([]);
-  const lastSelectedParaRef = useRef<number | null>(null);
-  const [activeAnnIdx, setActiveAnnIdx] = useState(0);
+  const anchorRef = useRef<number | null>(null);
+  const [activeItemId, setActiveItemId] = useState<string | null>(null);
+  const [activeParagraph, setActiveParagraph] = useState<number | null>(null);
+  const [editing, setEditing] = useState<EditingState | null>(null);
+  const [compose, setCompose] = useState<ComposeState | null>(null);
 
-  const [editingParaNum, setEditingParaNum] = useState<number | null>(null);
-  const [editingParaDraft, setEditingParaDraft] = useState('');
-  const [composeNoteParagraphs, setComposeNoteParagraphs] = useState<number[] | null>(null);
-
-  if (storageKey !== trackedKey) {
-    setTrackedKey(storageKey);
-    setUserNotes(storageKey ? loadStoredNotes(storageKey) : {});
-    setEditingParaNum(null);
-    setEditingParaDraft('');
-    setComposeNoteParagraphs(null);
+  // Reset transient state when switching documents.
+  const [trackedDoc, setTrackedDoc] = useState(docId);
+  if (trackedDoc !== docId) {
+    setTrackedDoc(docId);
     setSelectedNums([]);
-    lastSelectedParaRef.current = null;
-    setActiveAnnIdx(0);
+    setActiveItemId(null);
+    setActiveParagraph(null);
+    setEditing(null);
+    setCompose(null);
+    anchorRef.current = null;
   }
-
-  useEffect(() => {
-    if (!storageKey) return;
-    try {
-      if (Object.keys(userNotes).length === 0) {
-        window.localStorage.removeItem(storageKey);
-      } else {
-        window.localStorage.setItem(storageKey, JSON.stringify(userNotes));
-      }
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [storageKey, userNotes]);
 
   const normalized = revision ? revision.content.replace(/\r\n/g, '\n') : '';
   const leadingWs = normalized.length - normalized.trimStart().length;
-  const paragraphs = useMemo(
-    () => (revision ? parseParagraphs(normalized) : []),
-    [revision, normalized],
-  );
-  const scan = revision?.scanReport ?? null;
+  const paragraphs = useMemo(() => (revision ? parseParagraphs(normalized) : []), [revision, normalized]);
+  const total = paragraphs.length;
 
-  const built = useMemo(
-    () =>
-      revision
-        ? buildDocumentAnnotations(paragraphs, scan, windowThreshold, userNotes)
-        : EMPTY_BUILT,
-    [revision, paragraphs, scan, windowThreshold, userNotes],
+  // Drop selections that fall outside the paragraph count after a revision change.
+  const [trackedRev, setTrackedRev] = useState(revisionId);
+  if (trackedRev !== revisionId) {
+    setTrackedRev(revisionId);
+    setSelectedNums((prev) => prev.filter((n) => n <= total));
+    // Keep an in-progress edit if its original paragraphs still exist (relocate them).
+    if (editing) {
+      const span = editing.original.split('\n\n');
+      const texts = paragraphs.map((p) => p.text);
+      let found = -1;
+      for (let i = 0; i + span.length <= texts.length; i += 1) {
+        if (span.every((t, k) => texts[i + k] === t)) {
+          found = i;
+          if (i + 1 >= editing.from) break;
+        }
+      }
+      if (found === -1) setEditing(null);
+      else if (found + 1 !== editing.from) {
+        setEditing({ ...editing, from: found + 1, to: found + span.length });
+      }
+    }
+  }
+
+  const notes = doc?.notes;
+  const resolved = useMemo(() => resolveNoteAnchors(notes ?? [], paragraphs), [notes, paragraphs]);
+  const review = useMemo(
+    () => buildReview(paragraphs, revision?.scanReport ?? null, windowThreshold, resolved),
+    [paragraphs, revision?.scanReport, windowThreshold, resolved],
   );
 
-  const safeAnnIdx =
-    built.annotations.length > 0 ? Math.min(activeAnnIdx, built.annotations.length - 1) : 0;
-  const activeAnnotationId = built.annotations[safeAnnIdx]?.id ?? null;
+  // Keep note anchors fresh after edits so future matching stays exact.
+  useEffect(() => {
+    if (!revisionId || !notes?.length) return;
+    const needsRebase = resolved.some((r) => {
+      if (r.from === null) return false;
+      return r.status === 'fuzzy' || r.from !== r.note.anchorFrom || r.to !== r.note.anchorTo;
+    });
+    if (!needsRebase) return;
+    onMutateNotes((current) => {
+      const fresh = resolveNoteAnchors(current, paragraphs);
+      return rebaseNoteAnchors(fresh, paragraphs, revisionId);
+    });
+  }, [notes, onMutateNotes, paragraphs, resolved, revisionId]);
 
-  const allProblemNums = useMemo(
-    () => [...new Set(built.annotations.flatMap((a) => a.paragraphNumbers))].sort((a, b) => a - b),
-    [built.annotations],
-  );
-  const allProblemsSelected =
-    allProblemNums.length > 0 && allProblemNums.every((n) => selectedNums.includes(n));
   const selectedRanges = useMemo(() => mergeParagraphNumbers(selectedNums), [selectedNums]);
+  const selectedSet = useMemo(() => new Set(selectedNums), [selectedNums]);
+  const isSelected = useCallback((n: number) => selectedSet.has(n), [selectedSet]);
 
-  const editingOriginalText =
-    editingParaNum !== null
-      ? (paragraphs.find((p) => p.number === editingParaNum)?.text ?? '')
-      : '';
+  const toggleParagraph = useCallback((n: number) => {
+    anchorRef.current = n;
+    setSelectedNums((prev) => (prev.includes(n) ? prev.filter((x) => x !== n) : uniqSorted([...prev, n])));
+  }, []);
 
-  const handleSelectParagraphClick = useCallback((paraNum: number, shiftKey: boolean) => {
-    if (shiftKey && lastSelectedParaRef.current !== null) {
-      const lo = Math.min(lastSelectedParaRef.current, paraNum);
-      const hi = Math.max(lastSelectedParaRef.current, paraNum);
-      const rangeNums: number[] = [];
-      for (let i = lo; i <= hi; i += 1) rangeNums.push(i);
-      setSelectedNums((prev) => [...new Set([...prev, ...rangeNums])].sort((a, b) => a - b));
-      lastSelectedParaRef.current = paraNum;
+  const extendSelectionTo = useCallback((n: number) => {
+    const anchor = anchorRef.current;
+    if (anchor === null) {
+      anchorRef.current = n;
+      setSelectedNums((prev) => uniqSorted([...prev, n]));
       return;
     }
-    lastSelectedParaRef.current = paraNum;
-    setSelectedNums((prev) =>
-      prev.includes(paraNum)
-        ? prev.filter((n) => n !== paraNum)
-        : [...prev, paraNum].sort((a, b) => a - b),
-    );
+    const lo = Math.min(anchor, n);
+    const hi = Math.max(anchor, n);
+    const span: number[] = [];
+    for (let i = lo; i <= hi; i += 1) span.push(i);
+    setSelectedNums((prev) => uniqSorted([...prev, ...span]));
   }, []);
 
-  const toggleSelectParagraphs = useCallback((nums: number[]) => {
-    if (nums.length > 0) lastSelectedParaRef.current = nums[nums.length - 1]!;
-    setSelectedNums((prev) => {
-      const set = new Set(prev);
-      const everyIn = nums.every((n) => set.has(n));
-      if (everyIn) {
-        for (const n of nums) set.delete(n);
-      } else {
-        for (const n of nums) set.add(n);
-      }
-      return [...set].sort((a, b) => a - b);
-    });
+  const setSelection = useCallback((nums: number[], anchor?: number) => {
+    const next = uniqSorted(nums);
+    anchorRef.current = anchor ?? next[next.length - 1] ?? null;
+    setSelectedNums(next);
   }, []);
 
-  const toggleSelectAllProblems = useCallback(() => {
-    if (allProblemNums.length === 0) return;
-    setSelectedNums((prev) => {
-      const everyIn = allProblemNums.every((n) => prev.includes(n));
-      if (everyIn) {
-        return prev.filter((n) => !allProblemNums.includes(n));
-      }
-      return [...new Set([...prev, ...allProblemNums])].sort((a, b) => a - b);
-    });
-  }, [allProblemNums]);
+  const addToSelection = useCallback((nums: number[]) => {
+    if (nums.length) anchorRef.current = nums[nums.length - 1]!;
+    setSelectedNums((prev) => uniqSorted([...prev, ...nums]));
+  }, []);
 
+  const removeFromSelection = useCallback((nums: number[]) => {
+    const drop = new Set(nums);
+    setSelectedNums((prev) => prev.filter((n) => !drop.has(n)));
+  }, []);
+
+  const selectAllProblems = useCallback(() => setSelection(review.problemNums), [review.problemNums, setSelection]);
+  const selectAll = useCallback(() => setSelection(paragraphs.map((p) => p.number)), [paragraphs, setSelection]);
+  const invertSelection = useCallback(() => {
+    setSelectedNums((prev) => {
+      const s = new Set(prev);
+      return paragraphs.map((p) => p.number).filter((n) => !s.has(n));
+    });
+  }, [paragraphs]);
   const clearSelection = useCallback(() => {
+    anchorRef.current = null;
     setSelectedNums([]);
-    lastSelectedParaRef.current = null;
   }, []);
 
-  const focusAnnotation = useCallback(
-    (
-      id: string,
-      opts?: { scrollDoc?: boolean; scrollCard?: boolean; openPanel?: boolean },
-    ) => {
-      const idx = built.annotations.findIndex((a) => a.id === id);
-      if (idx >= 0) setActiveAnnIdx(idx);
-      if (opts?.openPanel) onEnsureReviewVisible();
-      if (opts?.scrollDoc) {
-        requestAnimationFrame(() => {
-          document.getElementById(`word-ann-${id}`)?.scrollIntoView({
-            behavior: 'smooth',
-            block: 'center',
-          });
-        });
-      }
-      if (opts?.scrollCard) {
-        requestAnimationFrame(() => {
-          document.getElementById(`inspector-ann-${id}`)?.scrollIntoView({
-            behavior: 'smooth',
-            block: 'nearest',
-          });
-        });
-      }
+  const focusItem = useCallback(
+    (id: string, opts?: { scrollDoc?: boolean; scrollPanel?: boolean }) => {
+      setActiveItemId(id);
+      const item = review.items.find((it) => it.id === id) ?? review.resolvedNotes.find((it) => it.id === id);
+      if (item) setActiveParagraph(item.from);
+      if (opts?.scrollDoc && item) scrollIntoViewById(`doc-para-${item.from}`, 'center');
+      if (opts?.scrollPanel) scrollIntoViewById(`panel-item-${id}`, 'nearest');
     },
-    [built.annotations, onEnsureReviewVisible],
+    [review.items, review.resolvedNotes],
   );
 
-  const jumpToAnnotation = useCallback(
+  const focusParagraph = useCallback(
+    (n: number) => {
+      setActiveParagraph(n);
+      const hit = review.items.find((it) => n >= it.from && n <= it.to);
+      setActiveItemId(hit ? hit.id : null);
+      if (hit) scrollIntoViewById(`panel-item-${hit.id}`, 'nearest');
+    },
+    [review.items],
+  );
+
+  const jumpItem = useCallback(
     (delta: number) => {
-      if (!built.annotations.length) return;
-      const nextIdx = (safeAnnIdx + delta + built.annotations.length) % built.annotations.length;
-      const target = built.annotations[nextIdx];
-      if (!target) return;
-      setActiveAnnIdx(nextIdx);
-      onEnsureReviewVisible();
-      requestAnimationFrame(() => {
-        document.getElementById(`word-ann-${target.id}`)?.scrollIntoView({
-          behavior: 'smooth',
-          block: 'center',
-        });
-        document.getElementById(`inspector-ann-${target.id}`)?.scrollIntoView({
-          behavior: 'smooth',
-          block: 'nearest',
-        });
-      });
+      const items = review.items;
+      if (!items.length) return;
+      const curIdx = items.findIndex((it) => it.id === activeItemId);
+      const nextIdx =
+        curIdx === -1 ? (delta > 0 ? 0 : items.length - 1) : (curIdx + delta + items.length) % items.length;
+      const target = items[nextIdx]!;
+      setActiveItemId(target.id);
+      setActiveParagraph(target.from);
+      scrollIntoViewById(`doc-para-${target.from}`, 'center');
+      scrollIntoViewById(`panel-item-${target.id}`, 'nearest');
     },
-    [built.annotations, onEnsureReviewVisible, safeAnnIdx],
+    [activeItemId, review.items],
   );
 
-  const saveUserNote = useCallback((nums: number[], note: string) => {
-    setUserNotes((prev) => {
-      const next = { ...prev };
-      const cleaned = note.trim();
-      for (const n of nums) {
-        if (cleaned) next[n] = cleaned;
-        else delete next[n];
-      }
-      return next;
-    });
+  // ---------- inline editing ----------
+  const startEdit = useCallback(
+    (from: number, to: number = from) => {
+      if (isLocked) return;
+      const lo = Math.max(1, Math.min(from, to));
+      const hi = Math.min(total, Math.max(from, to));
+      const text = paragraphs
+        .slice(lo - 1, hi)
+        .map((p) => p.text)
+        .join('\n\n');
+      setCompose(null);
+      setEditing({ from: lo, to: hi, draft: text, original: text });
+      setActiveParagraph(lo);
+    },
+    [isLocked, paragraphs, total],
+  );
+
+  const setEditDraft = useCallback((val: string) => {
+    setEditing((prev) => (prev ? { ...prev, draft: val } : prev));
   }, []);
 
-  const startParagraphEdit = useCallback(
-    (blk: ParagraphBlock) => {
-      setComposeNoteParagraphs(null);
-      setEditingParaNum(blk.number);
-      setEditingParaDraft(blk.text);
-      onEnsureReviewVisible();
-    },
-    [onEnsureReviewVisible],
-  );
-
-  const saveParagraphEdit = useCallback(() => {
-    if (!revision || editingParaNum === null) return;
-    const orig = paragraphs.find((p) => p.number === editingParaNum);
-    const nextText = editingParaDraft.trim();
-    if (!orig || !nextText || nextText === orig.text.trim()) {
-      setEditingParaNum(null);
+  const saveEdit = useCallback(() => {
+    if (!editing || !revision) return;
+    const next = editing.draft.replace(/\r\n/g, '\n').trim();
+    if (!next || next === editing.original.trim()) {
+      setEditing(null);
       return;
     }
     const { content } = spliceParagraphPatches(revision.content, [
-      { from: editingParaNum, newText: nextText },
+      { from: editing.from, to: editing.to, newText: next },
     ]);
-    onSaveEdit(content, `修改第 ${editingParaNum} 段`);
-    setEditingParaNum(null);
-  }, [editingParaDraft, editingParaNum, onSaveEdit, paragraphs, revision]);
+    const label = editing.from === editing.to ? `第 ${editing.from} 段` : `第 ${editing.from}–${editing.to} 段`;
+    onSaveEdit(content, `手动修改${label}`);
+    setEditing(null);
+  }, [editing, onSaveEdit, revision]);
 
-  const cancelParagraphEdit = useCallback(() => {
-    setEditingParaNum(null);
-  }, []);
+  const cancelEdit = useCallback(() => setEditing(null), []);
 
-  const startComposeNote = useCallback(
-    (nums: number[]) => {
-      if (!nums.length) return;
-      setEditingParaNum(null);
-      setComposeNoteParagraphs([...nums].sort((a, b) => a - b));
+  // ---------- notes ----------
+  const startCompose = useCallback(
+    (from: number, to: number, quote?: string) => {
+      const lo = Math.max(1, Math.min(from, to));
+      const hi = Math.min(total, Math.max(from, to), lo + 59); // N03: schema allows 60 anchors
+      setEditing(null);
+      setCompose({ from: lo, to: hi, ...(quote ? { quote: quote.slice(0, 2000) } : {}) });
+      setActiveParagraph(lo);
       onEnsureReviewVisible();
     },
-    [onEnsureReviewVisible],
+    [onEnsureReviewVisible, total],
   );
 
-  const cancelComposeNote = useCallback(() => {
-    setComposeNoteParagraphs(null);
-  }, []);
+  const cancelCompose = useCallback(() => setCompose(null), []);
 
-  const commitComposeNote = useCallback(
-    (note: string) => {
-      if (!composeNoteParagraphs?.length || !note.trim()) return;
-      saveUserNote(composeNoteParagraphs, note.trim());
-      setComposeNoteParagraphs(null);
-    },
-    [composeNoteParagraphs, saveUserNote],
-  );
-
-  const buildAgentPromptForNums = useCallback(
-    (nums: number[]) => {
-      const ranges = mergeParagraphNumbers(nums);
-      const rangeLabel = formatParagraphRanges(ranges);
-      const details = nums
-        .map((n) => {
-          const m = computeParagraphMeta(n, scan, windowThreshold);
-          const tags = m.defects
-            .filter((d) => d.topCategory !== 'none')
-            .map((d) => d.topCategoryLabel)
-            .join('/');
-          const note = userNotes[n]?.trim();
-          const parts: string[] = [];
-          if (m.maxAi !== null && m.maxAi >= 0.05) parts.push(`AI=${m.maxAi.toFixed(2)}`);
-          if (tags) parts.push(tags);
-          if (note) parts.push(`作者评价：${note}`);
-          return `[P${n}]${parts.length ? `（${parts.join('；')}）` : ''}`;
-        })
-        .join('、');
-
-      return {
-        ranges,
-        prompt: `请严格按我的要求，针对我选中的 ${rangeLabel}（${details}）调用 patch_paragraphs 进行定点精修（即使整篇已达全绿，也请直接按上述问题点与我的评价进行修改，其余未选中段落保持一字不动），改完后补一次 scan_article 复检。`,
+  const commitCompose = useCallback(
+    (body: string) => {
+      const clean = body.trim();
+      if (!compose || !clean) return;
+      const now = new Date().toISOString();
+      const note: DocumentNote = {
+        id: createId('note'),
+        body: clean.slice(0, 4000),
+        ...(compose.quote ? { quote: compose.quote } : {}),
+        anchorTexts: paragraphs.slice(compose.from - 1, compose.to).map((p) => p.text),
+        anchorFrom: compose.from,
+        anchorTo: compose.to,
+        ...(revisionId ? { revisionId } : {}),
+        resolved: false,
+        createdAt: now,
+        updatedAt: now,
       };
+      onMutateNotes((cur) => [...cur, note]);
+      setCompose(null);
+      setActiveItemId(`note-${note.id}`);
     },
-    [scan, userNotes, windowThreshold],
+    [compose, onMutateNotes, paragraphs, revisionId],
   );
 
-  const sendAnnotationToAgent = useCallback(
-    (ann: MarginAnnotation) => {
-      const { ranges, prompt } = buildAgentPromptForNums(ann.paragraphNumbers);
-      onSendSelectedToAgent(ranges, prompt);
+  const updateNote = useCallback(
+    (id: string, body: string) => {
+      const clean = body.trim();
+      if (!clean) return;
+      onMutateNotes((cur) =>
+        cur.map((n) => (n.id === id ? { ...n, body: clean.slice(0, 4000), updatedAt: new Date().toISOString() } : n)),
+      );
     },
-    [buildAgentPromptForNums, onSendSelectedToAgent],
+    [onMutateNotes],
   );
 
-  const patchAnnotationViaEngine = useCallback(
-    (ann: MarginAnnotation) => {
-      onPatchSelectedViaEngine([annotationToRange(ann)]);
+  const setNoteResolved = useCallback(
+    (id: string, resolvedFlag: boolean) => {
+      onMutateNotes((cur) =>
+        cur.map((n) => (n.id === id ? { ...n, resolved: resolvedFlag, updatedAt: new Date().toISOString() } : n)),
+      );
     },
-    [onPatchSelectedViaEngine],
+    [onMutateNotes],
   );
 
-  const sendSelectionToAgent = useCallback(() => {
-    if (!selectedNums.length) return;
-    const { ranges, prompt } = buildAgentPromptForNums(selectedNums);
-    onSendSelectedToAgent(ranges, prompt);
-    setSelectedNums([]);
-  }, [buildAgentPromptForNums, onSendSelectedToAgent, selectedNums]);
+  const deleteNote = useCallback(
+    (id: string) => {
+      onMutateNotes((cur) => cur.filter((n) => n.id !== id));
+      setActiveItemId((prev) => (prev === `note-${id}` ? null : prev));
+    },
+    [onMutateNotes],
+  );
 
-  const patchSelectionViaEngine = useCallback(() => {
-    if (!selectedRanges.length) return;
-    onPatchSelectedViaEngine(selectedRanges);
-    setSelectedNums([]);
-  }, [onPatchSelectedViaEngine, selectedRanges]);
+  // ---------- actions ----------
+  const askAgent = useCallback(
+    (nums: number[], instruction?: string, autoSend = false) => {
+      if (!nums.length) return;
+      onAskAgent({ nums: uniqSorted(nums), ...(instruction ? { instruction } : {}), autoSend });
+    },
+    [onAskAgent],
+  );
+
+  const askAgentWithNote = useCallback(
+    (item: ReviewItem) => {
+      if (item.kind === 'note') {
+        askAgent(item.nums, `请按我的批注修改这些段落：${item.note.body}`, true);
+      } else {
+        askAgent(item.nums, undefined, false);
+      }
+    },
+    [askAgent],
+  );
+
+  const patchViaEngine = useCallback(
+    (ranges: ParagraphRange[]) => {
+      if (!ranges.length || isLocked) return;
+      onPatchViaEngine(ranges);
+    },
+    [isLocked, onPatchViaEngine],
+  );
 
   const resetTransientUi = useCallback(() => {
-    setEditingParaNum(null);
-    setComposeNoteParagraphs(null);
+    setEditing(null);
+    setCompose(null);
   }, []);
 
   return {
+    docId,
     paragraphs,
     leadingWs,
-    built,
+    review,
+    isLocked,
     selectedNums,
     selectedRanges,
-    allProblemNums,
-    allProblemsSelected,
-    activeAnnotationId,
-    safeAnnIdx,
-    editingParaNum,
-    editingParaDraft,
-    editingOriginalText,
-    composeNoteParagraphs,
-    userNotes,
-    handleSelectParagraphClick,
-    toggleSelectParagraphs,
-    toggleSelectAllProblems,
+    isSelected,
+    toggleParagraph,
+    extendSelectionTo,
+    setSelection,
+    addToSelection,
+    removeFromSelection,
+    selectAllProblems,
+    selectAll,
+    invertSelection,
     clearSelection,
-    focusAnnotation,
-    jumpToAnnotation,
-    saveUserNote,
-    startParagraphEdit,
-    setEditingParaDraft,
-    saveParagraphEdit,
-    cancelParagraphEdit,
-    startComposeNote,
-    cancelComposeNote,
-    commitComposeNote,
-    sendAnnotationToAgent,
-    patchAnnotationViaEngine,
-    sendSelectionToAgent,
-    patchSelectionViaEngine,
+    activeItemId,
+    activeParagraph,
+    focusItem,
+    focusParagraph,
+    jumpItem,
+    editing,
+    startEdit,
+    setEditDraft,
+    saveEdit,
+    cancelEdit,
+    compose,
+    startCompose,
+    cancelCompose,
+    commitCompose,
+    updateNote,
+    setNoteResolved,
+    deleteNote,
+    askAgent,
+    askAgentWithNote,
+    patchViaEngine,
     resetTransientUi,
   };
 }

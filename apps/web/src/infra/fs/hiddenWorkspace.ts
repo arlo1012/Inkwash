@@ -84,7 +84,16 @@ export async function loadHiddenDocumentVcs(
     const slug = hiddenDocStorageId(relativePath);
     const raw = await readJsonFromDir(rootDir, [hiddenDirName, 'docs', slug, 'vcs.json']);
     const parsed = WorkspaceProjectSchema.safeParse(raw);
-    return parsed.success ? parsed.data : null;
+    if (!parsed.success) {
+      // Never let a later save overwrite an unreadable history: keep a copy next to it (W06).
+      await writeJsonToDir(
+        rootDir,
+        [hiddenDirName, 'docs', slug, `vcs.invalid-${Date.now()}.json`],
+        raw,
+      ).catch(() => undefined);
+      return null;
+    }
+    return parsed.data;
   } catch {
     return null;
   }
@@ -104,15 +113,27 @@ export async function saveHiddenDocumentVcs(
   }
 }
 
+export interface HiddenChatRecord {
+  turns: ChatTurn[];
+  updatedAt: string | null;
+}
+
 export async function loadHiddenDocumentChat(
   rootDir: FsDirectoryHandle,
   relativePath: string,
   hiddenDirName = '.deai-studio',
-): Promise<ChatTurn[] | null> {
+): Promise<HiddenChatRecord | null> {
   try {
     const slug = hiddenDocStorageId(relativePath);
     const raw = await readJsonFromDir(rootDir, [hiddenDirName, 'docs', slug, 'chat.json']);
-    const parsed = z.array(ChatTurnSchema).safeParse(raw);
+    // v1 stored a bare array; v2 stores { updatedAt, turns } so recency can be compared (W15).
+    if (Array.isArray(raw)) {
+      const parsed = z.array(ChatTurnSchema).safeParse(raw);
+      return parsed.success ? { turns: parsed.data, updatedAt: null } : null;
+    }
+    const parsed = z
+      .object({ updatedAt: z.string(), turns: z.array(ChatTurnSchema) })
+      .safeParse(raw);
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
@@ -124,10 +145,11 @@ export async function saveHiddenDocumentChat(
   relativePath: string,
   turns: ChatTurn[],
   hiddenDirName = '.deai-studio',
+  updatedAt: string = new Date().toISOString(),
 ): Promise<void> {
   try {
     const slug = hiddenDocStorageId(relativePath);
-    await writeJsonToDir(rootDir, [hiddenDirName, 'docs', slug, 'chat.json'], turns);
+    await writeJsonToDir(rootDir, [hiddenDirName, 'docs', slug, 'chat.json'], { updatedAt, turns });
   } catch {
     // Non-fatal fallback
   }

@@ -114,13 +114,22 @@ export function CommitGraphPanel({
     a.href = url;
     a.download = `history-${project.title.replace(/[^\w\u4e00-\u9fa5-]+/gu, '_')}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
   const handleImportBundle = async (file: File) => {
-    const text = await file.text();
-    const parsed = ExportBundleV1Schema.safeParse(JSON.parse(text));
-    if (!parsed.success) return;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(await file.text());
+    } catch {
+      window.alert('导入失败：文件不是合法的 JSON。');
+      return;
+    }
+    const parsed = ExportBundleV1Schema.safeParse(raw);
+    if (!parsed.success) {
+      window.alert('导入失败：这不是本工具导出的历史包，或版本不兼容。');
+      return;
+    }
     onImportProjectBundle(parsed.data.project);
   };
 

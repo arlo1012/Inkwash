@@ -34,9 +34,11 @@ async function requestGateway<T>(
     method?: 'GET' | 'POST' | 'DELETE';
     body?: unknown;
     signal?: AbortSignal;
+    headers?: Record<string, string>;
   },
+  retried = false,
 ): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  const headers: Record<string, string> = { Accept: 'application/json', ...(options?.headers ?? {}) };
   if (options?.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
@@ -70,6 +72,10 @@ async function requestGateway<T>(
       parsedJson && typeof parsedJson === 'object'
         ? (parsedJson as { error?: string; code?: string })
         : {};
+    // The gateway issues an anonymous caller cookie on first use; retry once with it.
+    if (res.status === 428 && errObj.code === 'ANONYMOUS_SESSION_REQUIRED' && !retried) {
+      return requestGateway(path, schema, options, true);
+    }
     throw new GatewayApiError(
       errObj.error ?? `服务响应异常 (${res.status})`,
       res.status,
@@ -120,11 +126,13 @@ export function requestDeaiScan(
 export function startDeaiRewriteJob(
   payload: GatewayRewriteJobRequest,
   signal?: AbortSignal,
+  clientOpId?: string,
 ): Promise<RewriteJobState> {
   return requestGateway('/api/deai/jobs/rewrite', RewriteJobStateSchema, {
     method: 'POST',
     body: payload,
     signal,
+    ...(clientOpId ? { headers: { 'X-Client-Op-Id': clientOpId } } : {}),
   });
 }
 
@@ -135,6 +143,14 @@ export function getDeaiRewriteJob(
   return requestGateway(`/api/deai/jobs/${encodeURIComponent(jobId)}`, RewriteJobStateSchema, {
     signal,
   });
+}
+
+export function cancelDeaiRewriteJobByOp(clientOpId: string): Promise<{ ok: boolean }> {
+  return requestGateway(
+    `/api/deai/jobs/by-op/${encodeURIComponent(clientOpId)}`,
+    z.object({ ok: z.boolean() }),
+    { method: 'DELETE' },
+  );
 }
 
 export function cancelDeaiRewriteJob(jobId: string): Promise<{ ok: boolean }> {
@@ -160,6 +176,38 @@ export function requestDeaiSurgicalBatch(
   });
 }
 
+function newClientOpId(): string {
+  const raw =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '')
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  return `op_${raw.slice(0, 24)}`;
+}
+
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new GatewayApiError('已中止整章去味任务', 499, 'ABORTED'));
+      return;
+    }
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(new GatewayApiError('已中止整章去味任务', 499, 'ABORTED'));
+    };
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * Starts a rewrite job and polls it to completion (G11):
+ * - a client operation id lets the job be cancelled even if the start response is lost;
+ * - every wait removes its own abort listener;
+ * - transient polling failures are retried with backoff instead of abandoning the job.
+ */
 export async function runAndPollDeaiRewriteJob(
   payload: GatewayRewriteJobRequest,
   options?: {
@@ -167,32 +215,40 @@ export async function runAndPollDeaiRewriteJob(
     onProgress?: (state: RewriteJobState) => void;
   },
 ): Promise<RewriteJobState> {
-  let state = await startDeaiRewriteJob(payload, options?.signal);
-  options?.onProgress?.(state);
+  const signal = options?.signal;
+  const opId = newClientOpId();
+  let jobId: string | null = null;
 
   const onAbort = () => {
-    void cancelDeaiRewriteJob(state.jobId).catch(() => undefined);
+    const cancel = jobId ? cancelDeaiRewriteJob(jobId) : cancelDeaiRewriteJobByOp(opId);
+    void cancel.catch(() => undefined);
   };
-  options?.signal?.addEventListener('abort', onAbort, { once: true });
+  signal?.addEventListener('abort', onAbort, { once: true });
 
   try {
+    let state = await startDeaiRewriteJob(payload, signal, opId);
+    jobId = state.jobId;
+    options?.onProgress?.(state);
+
+    let failures = 0;
     while (state.status === 'queued' || state.status === 'running') {
-      await new Promise<void>((resolve, reject) => {
-        const timer = window.setTimeout(resolve, 1800);
-        options?.signal?.addEventListener(
-          'abort',
-          () => {
-            window.clearTimeout(timer);
-            reject(new GatewayApiError('已中止整章去味任务', 499, 'ABORTED'));
-          },
-          { once: true },
-        );
-      });
-      state = await getDeaiRewriteJob(state.jobId, options?.signal);
-      options?.onProgress?.(state);
+      await delay(failures === 0 ? 1800 : Math.min(15000, 1800 * 2 ** failures), signal);
+      try {
+        state = await getDeaiRewriteJob(jobId, signal);
+        failures = 0;
+        options?.onProgress?.(state);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        if (err instanceof GatewayApiError && (err.status === 404 || err.status === 401)) throw err;
+        failures += 1;
+        if (failures > 6) {
+          void cancelDeaiRewriteJob(jobId).catch(() => undefined);
+          throw new GatewayApiError('多次无法获取任务进度，已取消该任务，请稍后重试', 503, 'POLL_FAILED');
+        }
+      }
     }
     return state;
   } finally {
-    options?.signal?.removeEventListener('abort', onAbort);
+    signal?.removeEventListener('abort', onAbort);
   }
 }

@@ -12,11 +12,12 @@ export interface ResolvedNoteAnchor {
 }
 
 const FUZZY_MIN_SIMILARITY = 0.55;
+const FUZZY_MIN_PART = 0.4;
 
 /**
  * Re-anchors document notes onto the current paragraph list.
  * 1. Exact match of the whole anchored run (prefer the position nearest the hint).
- * 2. Fuzzy match of the first anchored paragraph by bigram similarity.
+ * 2. Fuzzy match of the whole anchored span (each paragraph must stay recognisable).
  * 3. Otherwise orphaned (shown in the side panel with the original quote).
  */
 export function resolveNoteAnchors(
@@ -50,15 +51,25 @@ export function resolveNoteAnchors(
       return { note, from: best + 1, to: best + span, status: 'exact' as const };
     }
 
+    // Fuzzy: compare the whole anchored span (same paragraph count) so a multi-paragraph
+    // note never re-anchors onto unrelated text just because its first paragraph matches.
+    const anchorJoined = anchors.join('\n');
     let bestIdx = -1;
     let bestScore = 0;
-    for (let i = 0; i < texts.length; i += 1) {
-      const t = texts[i]!;
-      // Cheap guard: wildly different lengths cannot be the same paragraph.
-      const lenRatio = Math.min(t.length, first.length) / Math.max(1, t.length, first.length);
-      if (lenRatio < 0.35) continue;
-      let score = computeTextSimilarity(first, t);
-      // Slight preference for the original position.
+    for (let i = 0; i + span <= texts.length; i += 1) {
+      const windowJoined = texts.slice(i, i + span).join('\n');
+      const lenRatio =
+        Math.min(windowJoined.length, anchorJoined.length) /
+        Math.max(1, windowJoined.length, anchorJoined.length);
+      if (lenRatio < 0.5) continue;
+      let score = computeTextSimilarity(anchorJoined, windowJoined);
+      // Every anchored paragraph must still be recognisable on its own.
+      let minPart = 1;
+      for (let k = 0; k < span; k += 1) {
+        minPart = Math.min(minPart, computeTextSimilarity(anchors[k] ?? '', texts[i + k] ?? ''));
+        if (minPart < FUZZY_MIN_PART) break;
+      }
+      if (minPart < FUZZY_MIN_PART) continue;
       score -= Math.min(0.05, Math.abs(i - hintIdx) * 0.002);
       if (score > bestScore) {
         bestScore = score;
@@ -66,8 +77,7 @@ export function resolveNoteAnchors(
       }
     }
     if (bestIdx >= 0 && bestScore >= FUZZY_MIN_SIMILARITY) {
-      const to = Math.min(texts.length, bestIdx + span);
-      return { note, from: bestIdx + 1, to, status: 'fuzzy' as const };
+      return { note, from: bestIdx + 1, to: bestIdx + span, status: 'fuzzy' as const };
     }
     return { note, from: null, to: null, status: 'orphaned' as const };
   });

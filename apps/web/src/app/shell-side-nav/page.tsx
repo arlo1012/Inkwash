@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { FolderOpenIcon, ViewColumnsIcon } from '@heroicons/react/24/outline';
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Button } from '@astryxdesign/core/Button';
@@ -18,7 +18,7 @@ import {
 import { GatewayApiError, logoutSession } from '../../infra/api/gateway';
 import { ArticleWorkspace } from '../../features/editor/ArticleWorkspace';
 import { ReviewInspectorPanel } from '../../features/editor/ReviewInspectorPanel';
-import { useArticleReviewState } from '../../features/editor/useArticleReviewState';
+import { useArticleReviewState, type AskAgentRequest } from '../../features/editor/useArticleReviewState';
 import { DiffViewer } from '../../features/diff/DiffViewer';
 import { CommitGraphPanel } from '../../features/history/CommitGraphPanel';
 import { DiagnosticsDashboard } from '../../features/history/DiagnosticsDashboard';
@@ -69,7 +69,6 @@ export default function ShellSideNavWorkbench({
   onCapabilitiesRefresh,
 }: ShellSideNavWorkbenchProps) {
   const showToast = useToast();
-  const rootRef = useRef<HTMLDivElement | null>(null);
 
   const store = useWorkspaceStore(themeMode);
   const [section, setSection] = useState<WorkspaceSection>('article');
@@ -85,6 +84,12 @@ export default function ShellSideNavWorkbench({
   const [renamingProject, setRenamingProject] = useState<{ id: string; title: string } | null>(
     null,
   );
+  const [chatDraft, setChatDraft] = useState('');
+  const [chatContextNums, setChatContextNums] = useState<number[]>([]);
+  const [chatFocusToken, setChatFocusToken] = useState(0);
+  const [isMarginVisible, setIsMarginVisible] = useState(false);
+  const marginVisibleRef = useRef(false);
+  marginVisibleRef.current = isMarginVisible;
 
   const isMobileViewport = viewportWidth <= 767;
   const canSplitInspector = viewportWidth >= 1360;
@@ -103,16 +108,25 @@ export default function ShellSideNavWorkbench({
     autoSaveId: 'deai-studio-inspector-split-width-v2',
   });
 
-  useEffect(() => {
-    const el = rootRef.current;
+  // E05: callback ref so the observer binds when the workbench actually mounts.
+  const roRef = useRef<ResizeObserver | null>(null);
+  const rootRef = useCallback((el: HTMLDivElement | null) => {
+    roRef.current?.disconnect();
+    roRef.current = null;
     if (!el || typeof ResizeObserver === 'undefined') return;
+    setViewportWidth(el.getBoundingClientRect().width || window.innerWidth);
     const ro = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect.width ?? window.innerWidth;
-      setViewportWidth(width);
+      setViewportWidth(entries[0]?.contentRect.width ?? window.innerWidth);
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    roRef.current = ro;
   }, []);
+
+  useEffect(() => {
+    const n = store.notice;
+    if (!n) return;
+    showToast({ body: n.message, uniqueID: `store-notice-${n.id}` });
+  }, [showToast, store.notice]);
 
   const openSettings = useCallback((panel: SettingsPanelId) => {
     setSettingsPanel(panel);
@@ -132,7 +146,7 @@ export default function ShellSideNavWorkbench({
 
   const deai = useDeaiActions({
     projectRef: store.projectRef,
-    persistProject: store.persistProject,
+    mutateDocument: store.mutateDocument,
     setCompareBaseId: store.setCompareBaseId,
     setCompareTargetId: store.setCompareTargetId,
   });
@@ -143,6 +157,7 @@ export default function ShellSideNavWorkbench({
     profiles: store.providerState.profiles,
     activeProfileId: store.providerState.activeProfileId,
     executionMode: store.executionMode,
+    executionModeRef: store.executionModeRef,
     maxLoopSteps: store.maxLoopSteps,
     persistProject: store.persistProject,
     persistTurns: store.persistTurns,
@@ -162,7 +177,11 @@ export default function ShellSideNavWorkbench({
   const headRevision = activeDoc ? getHeadRevision(activeDoc) : null;
   const effectivePolicy = activeDoc?.policy ?? activeMeta?.defaultPolicy;
 
+  const isLocked = deai.isDeaiBusy || agent.isAgentRunning;
+
   const ensureReviewVisible = useCallback(() => {
+    // With page-margin balloons the review UI is already beside the text.
+    if (marginVisibleRef.current && !isMobileViewport) return;
     setIsInspectorOpen(true);
     if (!isSplitInspector || !canSplitInspector) {
       setInspectorTab('review');
@@ -180,13 +199,18 @@ export default function ShellSideNavWorkbench({
 
   const handleCommitEdit = useCallback(
     (content: string, msg: string) => {
-      const rev = store.commitUserEdit(content, msg, 'user');
-      if (rev && activeDoc) {
-        const nextNum = Object.keys(activeDoc.revisions).length + 1;
-        showToast({ body: `已保存为 v${nextNum}`, uniqueID: 'commit-user' });
-      }
+      const res = store.commitUserEdit(content, msg, 'user');
+      if (!res) return;
+      // W07: only report success after the write is durable.
+      void res.saved.then((ok) => {
+        if (!ok) return;
+        showToast({
+          body: res.forkedBranch ? `已保存到新分支「${res.forkedBranch}」` : '已保存为新版本',
+          uniqueID: 'commit-user',
+        });
+      });
     },
-    [activeDoc, showToast, store],
+    [showToast, store],
   );
 
   const handlePatchSelectedViaEngine = useCallback(
@@ -195,7 +219,6 @@ export default function ShellSideNavWorkbench({
         .executeEnginePatch(ranges)
         .then((res) => {
           showToast({ body: res.summary, uniqueID: 'patch-ui' });
-          if (res.revisionId) setSection('diff');
         })
         .catch((err) => {
           showToast({ body: handleGatewayError(err), uniqueID: 'patch-ui-err' });
@@ -204,23 +227,65 @@ export default function ShellSideNavWorkbench({
     [deai, handleGatewayError, showToast],
   );
 
-  const handleSendSelectedToAgent = useCallback(
-    (_ranges: Parameters<typeof deai.executeEnginePatch>[0], prompt: string) => {
-      ensureChatVisible();
-      void agent.sendAgentMessage(prompt);
-    },
-    [agent, ensureChatVisible],
-  );
-
   const review = useArticleReviewState({
-    docId: activeDoc?.id ?? null,
+    doc: activeDoc,
     revision: headRevision,
     windowThreshold: effectivePolicy?.skipThresholdWindowMax ?? 0.2,
+    isLocked,
     onSaveEdit: handleCommitEdit,
-    onSendSelectedToAgent: handleSendSelectedToAgent,
-    onPatchSelectedViaEngine: handlePatchSelectedViaEngine,
+    onMutateNotes: store.mutateNotes,
+    onAskAgent: (req) => askAgentRef.current(req),
+    onPatchViaEngine: handlePatchSelectedViaEngine,
     onEnsureReviewVisible: ensureReviewVisible,
   });
+
+  const notesForNums = useCallback(
+    (nums: number[]) => {
+      const set = new Set(nums);
+      return review.review.noteItems
+        .filter((it) => it.nums.some((n) => set.has(n)))
+        .map((it) => `P${it.from}${it.to !== it.from ? `–${it.to}` : ''}：${it.note.body}`);
+    },
+    [review.review.noteItems],
+  );
+
+  const sendChatMessage = useCallback(
+    (text: string, nums: number[]) => {
+      void agent.sendAgentMessage(text, {
+        contextNums: nums,
+        contextNotes: notesForNums(nums),
+      });
+      setChatContextNums([]);
+    },
+    [agent, notesForNums],
+  );
+
+  const askAgentRef = useRef<(req: AskAgentRequest) => void>(() => undefined);
+  askAgentRef.current = (req: AskAgentRequest) => {
+    ensureChatVisible();
+    if (req.autoSend && req.instruction) {
+      if (agent.isAgentRunning) {
+        showToast({ body: 'AI 助手正在执行，请稍后再发送', uniqueID: 'agent-busy' });
+        return;
+      }
+      sendChatMessage(req.instruction, req.nums);
+      return;
+    }
+    setChatContextNums(req.nums);
+    if (req.instruction) setChatDraft(req.instruction);
+    setChatFocusToken((t) => t + 1);
+  };
+
+  const getOriginalText = useCallback(
+    (from: number, to: number) =>
+      review.paragraphs
+        .slice(Math.max(0, from - 1), Math.max(0, to))
+        .map((p) => p.text)
+        .join('\n\n'),
+    [review.paragraphs],
+  );
+
+  const reviewCount = useMemo(() => review.review.items.length, [review.review.items]);
 
   if (!activeMeta || !effectivePolicy) {
     return (
@@ -243,9 +308,11 @@ export default function ShellSideNavWorkbench({
   const activeResize = effectiveSplit ? splitResize : singleResize;
 
   const guardSwitch = (): boolean => {
-    if (agent.isAgentRunning) {
+    if (agent.isAgentRunning || deai.isDeaiBusy) {
       showToast({
-        body: '当前文件有对话助手正在执行，请等待完成或中止后再切换文件/项目',
+        body: agent.isAgentRunning
+          ? 'AI 助手正在处理当前文稿，请等待完成或中止后再切换'
+          : `${deai.busyLabel ?? '引擎任务'}进行中，请等待完成后再切换文件/项目`,
         uniqueID: 'switch-guard',
       });
       return false;
@@ -328,12 +395,21 @@ export default function ShellSideNavWorkbench({
         void store
           .pushToDisk()
           .then((msg) => showToast({ body: msg, uniqueID: 'disk-push' }))
-          .catch((err) =>
-            showToast({
-              body: err instanceof Error ? err.message : '写回失败',
-              uniqueID: 'disk-push-err',
-            }),
-          );
+          .catch((err: unknown) => {
+            if (err instanceof Error && err.name === 'DiskConflictError') {
+              // W08: explicit, informed overwrite only.
+              if (window.confirm(`${err.message}\n\n仍要用当前版本覆盖磁盘文件吗？（外部修改将丢失）`)) {
+                void store
+                  .pushToDisk({ force: true })
+                  .then((msg) => showToast({ body: msg, uniqueID: 'disk-push' }))
+                  .catch((e: unknown) =>
+                    showToast({ body: e instanceof Error ? e.message : '写回失败', uniqueID: 'disk-push-err' }),
+                  );
+              }
+              return;
+            }
+            showToast({ body: err instanceof Error ? err.message : '写回失败', uniqueID: 'disk-push-err' });
+          });
       }}
       onCompareWithDisk={() => {
         if (!headRevision) return;
@@ -351,25 +427,29 @@ export default function ShellSideNavWorkbench({
       scan={headRevision?.scanReport ?? null}
       isBusy={deai.isDeaiBusy}
       hasContent={review.paragraphs.length > 0}
+      hostsComposer={!isMarginVisible || isMobileViewport}
       onScanNow={handleScanNow}
     />
   );
 
   const chatPanelNode = (
     <AgentChatPanel
-      hideHeader
       turns={store.turns}
       isRunning={agent.isAgentRunning}
+      isBusy={deai.isDeaiBusy}
       policy={effectivePolicy}
       executionMode={store.executionMode}
       activeProfile={activeProfile}
       profiles={store.providerState.profiles}
       pendingApproval={agent.pendingApproval}
-      onSendMessage={(msg) => void agent.sendAgentMessage(msg)}
+      draft={chatDraft}
+      onDraftChange={setChatDraft}
+      contextNums={chatContextNums}
+      onClearContext={() => setChatContextNums([])}
+      focusToken={chatFocusToken}
+      getOriginalText={getOriginalText}
+      onSendMessage={(msg) => sendChatMessage(msg, chatContextNums)}
       onStop={agent.stopAgent}
-      onClearChat={() => {
-        if (activeDoc) store.persistTurns(activeDoc.id, []);
-      }}
       onSelectProfile={store.selectProfile}
       onSelectModel={(modelId) => {
         const next = store.providerState.profiles.map((p) =>
@@ -416,7 +496,10 @@ export default function ShellSideNavWorkbench({
                 setMobileTab('article');
               }
             }}
-            onNewProject={() => setIsNewProjectOpen(true)}
+            onNewProject={() => {
+              if (!guardSwitch()) return;
+              setIsNewProjectOpen(true);
+            }}
             onSwitchProject={(id) => {
               if (!guardSwitch()) return;
               void store.switchProject(id);
@@ -445,10 +528,12 @@ export default function ShellSideNavWorkbench({
             >
               {isArticleView && activeDoc && headRevision ? (
                 <ArticleWorkspace
+                  key={activeDoc.id}
                   revision={headRevision}
                   versionTag={headVersionTag}
                   windowThreshold={effectivePolicy.skipThresholdWindowMax}
-                  isBusy={deai.isDeaiBusy}
+                  isBusy={isLocked}
+                  busyLabel={agent.isAgentRunning ? 'AI 助手正在处理' : deai.busyLabel}
                   docTitle={activeDoc.title}
                   isFolderProject={isFolderProject}
                   isInspectorOpen={isInspectorOpen}
@@ -460,6 +545,7 @@ export default function ShellSideNavWorkbench({
                   onOpenPolicySettings={() => openSettings('policy')}
                   onSaveEdit={handleCommitEdit}
                   onScanNow={handleScanNow}
+                  onMarginVisibilityChange={setIsMarginVisible}
                 />
               ) : (
                 <>
@@ -554,8 +640,10 @@ export default function ShellSideNavWorkbench({
                             if (isMobileViewport) setMobileTab('diff');
                           }}
                           onImportProjectBundle={(imported) => {
-                            store.importBundle(imported);
-                            showToast({ body: '已导入单文件历史记录', uniqueID: 'import-ok' });
+                            if (!guardSwitch()) return;
+                            void store.importBundle(imported).then((res) => {
+                              showToast({ body: res.message, uniqueID: 'import-res' });
+                            });
                           }}
                           onRevertHunk={(revertedContent, label) => {
                             store.commitUserEdit(revertedContent, label, 'hunk-revert');
@@ -605,11 +693,8 @@ export default function ShellSideNavWorkbench({
                   activeTab={inspectorTab}
                   isSplitView={isSplitInspector}
                   canSplitView={canSplitInspector}
-                  annotationCount={review.built.annotations.length}
-                  hasActiveReviewTask={
-                    review.editingParaNum !== null ||
-                    Boolean(review.composeNoteParagraphs?.length)
-                  }
+                  annotationCount={reviewCount}
+                  hasActiveReviewTask={Boolean(review.compose) || Boolean(review.editing)}
                   isAgentRunning={agent.isAgentRunning}
                   hasChatTurns={store.turns.length > 0}
                   onSelectTab={setInspectorTab}
@@ -679,7 +764,13 @@ export default function ShellSideNavWorkbench({
             const ok = await store.fs.attachCompanionDir(activeMeta);
             if (ok) {
               await store.updateProjectMeta({ useHiddenWorkspace: true });
-              showToast({ body: '已启用 .deai-studio/ 隐藏工作区', uniqueID: 'hidden-ok' });
+              const backed = await store.backupActiveToHidden();
+              showToast({
+                body: backed
+                  ? '已启用 .deai-studio/ 隐藏工作区，并备份了当前文稿的历史与对话'
+                  : '已启用隐藏工作区，但当前文稿备份失败，请检查目录写入权限',
+                uniqueID: 'hidden-ok',
+              });
             }
           } catch (err) {
             if (err instanceof DOMException && err.name === 'AbortError') return;

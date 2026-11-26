@@ -8,7 +8,8 @@ import { Center } from '@astryxdesign/core/Center';
 import { Text } from '@astryxdesign/core/Text';
 import type { GatewayCapabilities } from '@deai-studio/core';
 import { fetchCapabilities } from '../infra/api/gateway';
-import { loadAppPreferences, saveAppPreferences } from '../infra/storage/db';
+import { AUTH_ERROR_MESSAGES, normalizeAuthErrorCode } from '@deai-studio/core';
+import { loadAppPreferences, patchAppPreferences } from '../infra/storage/db';
 import ShellSideNavWorkbench from './shell-side-nav/page';
 import LoginCardPage from './login-card/page';
 
@@ -32,7 +33,8 @@ function readInitialAuthError(): string | null {
   const nextSearch = params.toString();
   const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
   window.history.replaceState({}, '', nextUrl);
-  return raw;
+  // G17: never render URL-controlled text; map the code to a known message.
+  return AUTH_ERROR_MESSAGES[normalizeAuthErrorCode(raw)] ?? '登录未完成，请重试';
 }
 
 export function App() {
@@ -63,8 +65,7 @@ export function App() {
 
   const handleChangeThemeMode = (nextMode: 'light' | 'dark' | 'system') => {
     setThemeMode(nextMode);
-    void loadAppPreferences().then((curr) =>
-      saveAppPreferences({ ...curr, themeMode: nextMode }),
+    void patchAppPreferences({ themeMode: nextMode }
     );
   };
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import {
   CheckCircleIcon,
   DocumentDuplicateIcon,
@@ -61,6 +61,10 @@ export function ProvidersPanel({
   >({});
 
   const current = profiles.find((p) => p.id === selectedId) ?? profiles[0];
+  // E07: async callbacks must merge into the latest settings, not a stale closure.
+  const latestRef = useRef({ profiles, activeProfileId });
+  latestRef.current = { profiles, activeProfileId };
+  const fetchSeqRef = useRef(0);
   const isCurrentActive = current?.id === activeProfileId;
 
   const updateCurrent = (patch: Partial<ProviderProfile>) => {
@@ -117,16 +121,38 @@ export function ProvidersPanel({
 
   const handleFetchModels = async () => {
     if (!current) return;
+    const requested = { id: current.id, baseUrl: current.baseUrl, wireFormat: current.wireFormat };
+    const seq = ++fetchSeqRef.current;
     setIsFetchingModels(true);
     try {
       const models = await fetchProviderModels(current);
+      const { profiles: latestProfiles, activeProfileId: latestActive } = latestRef.current;
+      const target = latestProfiles.find((p) => p.id === requested.id);
+      if (
+        seq !== fetchSeqRef.current ||
+        !target ||
+        target.baseUrl !== requested.baseUrl ||
+        target.wireFormat !== requested.wireFormat
+      ) {
+        return; // settings changed meanwhile: discard the stale response
+      }
       if (models.length === 0) {
         showToast({ body: '接口未返回模型列表，你仍可手动填写模型 ID', uniqueID: 'models-empty' });
       } else {
-        updateCurrent({
-          availableModels: models,
-          model: models.some((m) => m.id === current.model) ? current.model : models[0]!.id,
-        });
+        const now = new Date().toISOString();
+        onSaveProfiles(
+          latestProfiles.map((p) =>
+            p.id === requested.id
+              ? {
+                  ...p,
+                  availableModels: models,
+                  model: models.some((m) => m.id === p.model) ? p.model : models[0]!.id,
+                  updatedAt: now,
+                }
+              : p,
+          ),
+          latestActive,
+        );
         showToast({ body: `已拉取 ${models.length} 个可用模型`, uniqueID: 'models-ok' });
       }
     } catch (err) {

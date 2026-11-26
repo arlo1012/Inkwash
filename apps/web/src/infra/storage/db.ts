@@ -106,12 +106,108 @@ export async function saveProjectMeta(meta: ProjectMeta): Promise<void> {
   await db.put('projectMetas', validated);
 }
 
-export async function loadDocumentVcs(docKey: string): Promise<WorkspaceProject | null> {
+export type DocumentLoadResult =
+  | { status: 'missing' }
+  | { status: 'ok'; doc: WorkspaceProject }
+  | { status: 'invalid'; backupKey: string; issues: string };
+
+/**
+ * Loads a document VCS record. An existing but invalid/unmigratable record is copied to a
+ * backup key first so that the caller can safely initialise a fresh document without ever
+ * destroying the original history (W06).
+ */
+export async function loadDocumentVcsDetailed(docKey: string): Promise<DocumentLoadResult> {
   const db = await getDb();
-  const raw = await db.get('projects', docKey);
-  if (!raw) return null;
+  const raw = (await db.get('projects', docKey)) as unknown;
+  if (!raw) return { status: 'missing' };
   const parsed = WorkspaceProjectSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
+  if (parsed.success) return { status: 'ok', doc: parsed.data };
+  const backupKey = `${docKey}::__invalid-backup-${Date.now()}`;
+  try {
+    await db.put('projects', { ...(raw as WorkspaceProject), id: backupKey });
+  } catch {
+    // keep going: the original record stays untouched until the caller overwrites it
+  }
+  return {
+    status: 'invalid',
+    backupKey,
+    issues: parsed.error.issues
+      .slice(0, 3)
+      .map((i) => `${i.path.join('.')}: ${i.message}`)
+      .join('; '),
+  };
+}
+
+export async function loadDocumentVcs(docKey: string): Promise<WorkspaceProject | null> {
+  const res = await loadDocumentVcsDetailed(docKey);
+  return res.status === 'ok' ? res.doc : null;
+}
+
+function mergeConcurrentDocs(stored: WorkspaceProject, mine: WorkspaceProject): WorkspaceProject {
+  // Revisions are immutable and keyed by unique ids, so a union never loses work.
+  const revisions = { ...stored.revisions, ...mine.revisions };
+  const branches = [...mine.branches];
+  for (const b of stored.branches) {
+    const same = branches.find((x) => x.name === b.name);
+    if (!same) {
+      branches.push(b);
+    } else if (same.headRevisionId !== b.headRevisionId && revisions[b.headRevisionId]) {
+      let name = `${b.name}-另一标签页`;
+      let i = 2;
+      while (branches.some((x) => x.name === name)) name = `${b.name}-另一标签页-${i++}`;
+      branches.push({ ...b, name });
+    }
+  }
+  const notesById = new Map(stored.notes.map((n) => [n.id, n]));
+  for (const n of mine.notes) {
+    const prev = notesById.get(n.id);
+    if (!prev || prev.updatedAt <= n.updatedAt) notesById.set(n.id, n);
+  }
+  return {
+    ...mine,
+    revisions,
+    branches,
+    notes: [...notesById.values()],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export interface SaveDocumentResult {
+  doc: WorkspaceProject;
+  merged: boolean;
+}
+
+/**
+ * Persists a document with optimistic concurrency (W04). When the stored record changed since
+ * `expectedUpdatedAt` (another tab or window wrote it), both histories are merged in the same
+ * transaction instead of one overwriting the other.
+ */
+export async function saveDocumentVcsChecked(
+  doc: WorkspaceProject,
+  expectedUpdatedAt: string | null,
+): Promise<SaveDocumentResult> {
+  const validated = WorkspaceProjectSchema.parse(doc);
+  const db = await getDb();
+  const tx = db.transaction('projects', 'readwrite');
+  const store = tx.objectStore('projects');
+  const currentRaw = (await store.get(validated.id)) as unknown;
+  let toWrite = validated;
+  let merged = false;
+  if (currentRaw && expectedUpdatedAt !== null) {
+    const current = WorkspaceProjectSchema.safeParse(currentRaw);
+    if (current.success && current.data.updatedAt !== expectedUpdatedAt) {
+      const hasForeign =
+        Object.keys(current.data.revisions).some((id) => !validated.revisions[id]) ||
+        current.data.notes.some((n) => !validated.notes.some((m) => m.id === n.id));
+      if (hasForeign) {
+        toWrite = mergeConcurrentDocs(current.data, validated);
+        merged = true;
+      }
+    }
+  }
+  await store.put(toWrite);
+  await tx.done;
+  return { doc: toWrite, merged };
 }
 
 export async function saveDocumentVcs(doc: WorkspaceProject): Promise<void> {
@@ -126,6 +222,7 @@ export async function listAllDocumentsForProject(projectId: string): Promise<Wor
   const prefix = `${projectId}::`;
   const result: WorkspaceProject[] = [];
   for (const item of all) {
+    if (item.id.includes('::__invalid-backup-')) continue;
     if (item.id === projectId || item.id.startsWith(prefix) || item.projectId === projectId) {
       const parsed = WorkspaceProjectSchema.safeParse(item);
       if (parsed.success) result.push(parsed.data);
@@ -170,12 +267,26 @@ export async function loadProjectSession(docKey: string): Promise<ChatTurn[]> {
   return parsed.success ? parsed.data : [];
 }
 
-export async function saveProjectSession(docKey: string, turns: ChatTurn[]): Promise<void> {
+export async function loadProjectSessionRecord(
+  docKey: string,
+): Promise<{ turns: ChatTurn[]; updatedAt: string } | null> {
+  const db = await getDb();
+  const rec = await db.get('sessions', docKey);
+  if (!rec) return null;
+  const parsed = z.array(ChatTurnSchema).safeParse(rec.turns);
+  return parsed.success ? { turns: parsed.data, updatedAt: rec.updatedAt } : null;
+}
+
+export async function saveProjectSession(
+  docKey: string,
+  turns: ChatTurn[],
+  updatedAt: string = new Date().toISOString(),
+): Promise<void> {
   const db = await getDb();
   await db.put('sessions', {
     projectId: docKey,
     turns,
-    updatedAt: new Date().toISOString(),
+    updatedAt,
   });
 }
 
@@ -195,6 +306,23 @@ export async function loadAppPreferences(): Promise<AppPreferences> {
 export async function saveAppPreferences(prefs: AppPreferences): Promise<void> {
   const db = await getDb();
   await db.put('preferences', prefs);
+}
+
+/** Read-modify-write inside one transaction so concurrent preference updates never clobber (W16). */
+export async function patchAppPreferences(patch: Partial<Omit<AppPreferences, 'id'>>): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction('preferences', 'readwrite');
+  const store = tx.objectStore('preferences');
+  const existing = await store.get('app');
+  const base: AppPreferences = existing ?? {
+    id: 'app',
+    activeProjectId: null,
+    themeMode: 'light',
+    executionMode: 'auto',
+    maxLoopSteps: 8,
+  };
+  await store.put({ ...base, ...patch, id: 'app' });
+  await tx.done;
 }
 
 /**
