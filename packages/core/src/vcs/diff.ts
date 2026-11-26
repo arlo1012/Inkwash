@@ -1,7 +1,7 @@
 import { diffArrays, diffChars } from 'diff';
 import type { FidelityDiff, ScanReport } from '../schemas/deai.js';
 import type { RevisionNode } from '../schemas/vcs.js';
-import { parseParagraphs } from '../deai/paragraphs.js';
+import { parseParagraphs, type ParagraphBlock } from '../deai/paragraphs.js';
 import { computeFidelityDiff, computeTextSimilarity } from '../deai/quality.js';
 
 export interface InlineDiffToken {
@@ -27,6 +27,9 @@ export interface ParagraphDiffHunk {
 export interface ArticleDiffResult {
   baseRevisionId: string;
   targetRevisionId: string;
+  /** Raw sources let hunk restores preserve every untouched character. */
+  baseContent?: string;
+  targetContent?: string;
   hunks: ParagraphDiffHunk[];
   stats: {
     totalHunks: number;
@@ -47,7 +50,9 @@ export interface ArticleDiffResult {
   fidelityDiff: FidelityDiff;
 }
 
-function paragraphScoreMap(report: ScanReport | null): Map<number, { aiProb: number; categories: string[] }> {
+function paragraphScoreMap(
+  report: ScanReport | null,
+): Map<number, { aiProb: number; categories: string[] }> {
   const map = new Map<number, { aiProb: number; categories: string[] }>();
   if (!report) return map;
 
@@ -280,6 +285,8 @@ export function computeArticleDiff(
   return {
     baseRevisionId: base.id,
     targetRevisionId: target.id,
+    baseContent: base.content,
+    targetContent: target.content,
     hunks,
     stats: {
       totalHunks: hunks.length,
@@ -307,17 +314,113 @@ export function computeArticleDiff(
  */
 export function applyHunkRevert(diff: ArticleDiffResult, revertHunkIds: string[]): string {
   const revertSet = new Set(revertHunkIds);
-  const paragraphs: string[] = [];
+  if (diff.baseContent === undefined || diff.targetContent === undefined) {
+    // Compatibility with previously serialized diffs that have no raw sources.
+    return diff.hunks
+      .map((hunk) => (revertSet.has(hunk.id) ? hunk.baseText : hunk.targetText))
+      .filter((text) => text.trim())
+      .join('\n\n');
+  }
 
+  const base = diff.baseContent;
+  const target = diff.targetContent;
+  const baseBlocks = parseParagraphs(base);
+  const targetBlocks = parseParagraphs(target);
+  const baseRanges = baseBlocks.map((block) => paragraphSourceRange(base, block));
+  const targetRanges = targetBlocks.map((block) => paragraphSourceRange(target, block));
+  const newline = target.match(/\r\n|\n/u)?.[0] ?? '\n';
+  const separator = /\n[ \t\r]*\n/u.test(target) ? newline + newline : newline;
+  const edits: Array<{ start: number; end: number; text: string }> = [];
+  const removedTargets = new Set<number>();
   for (const hunk of diff.hunks) {
-    if (revertSet.has(hunk.id)) {
-      if (hunk.baseText.trim()) {
-        paragraphs.push(hunk.baseText.trim());
-      }
-    } else if (hunk.targetText.trim()) {
-      paragraphs.push(hunk.targetText.trim());
+    if (!revertSet.has(hunk.id)) continue;
+    if (hunk.status === 'added' && hunk.targetParagraphNumber !== null) {
+      removedTargets.add(hunk.targetParagraphNumber);
+    } else if (
+      hunk.status === 'modified' &&
+      hunk.targetParagraphNumber !== null &&
+      hunk.baseParagraphNumber !== null
+    ) {
+      const range = targetRanges[hunk.targetParagraphNumber - 1]!;
+      const old = baseRanges[hunk.baseParagraphNumber - 1]!;
+      edits.push({ ...range, text: base.slice(old.start, old.end) });
     }
   }
 
-  return paragraphs.join('\n\n').trim();
+  const deleted = [...removedTargets].sort((a, b) => a - b);
+  for (let i = 0; i < deleted.length; i += 1) {
+    const first = deleted[i]!;
+    let last = first;
+    while (deleted[i + 1] === last + 1) {
+      i += 1;
+      last += 1;
+    }
+    const start = first === 1 ? targetRanges[0]!.start : targetRanges[first - 2]!.end;
+    const end =
+      first === 1 ? (targetRanges[last]?.start ?? target.length) : targetRanges[last - 1]!.end;
+    edits.push({ start, end, text: '' });
+  }
+
+  const previousTargets: Array<number | null> = [];
+  const followingTargets: Array<number | null> = [];
+  let previousTarget: number | null = null;
+  let followingTarget: number | null = null;
+  for (let i = 0; i < diff.hunks.length; i += 1) {
+    previousTargets[i] = previousTarget;
+    const number = diff.hunks[i]!.targetParagraphNumber;
+    if (number !== null && !removedTargets.has(number)) previousTarget = number;
+  }
+  for (let i = diff.hunks.length - 1; i >= 0; i -= 1) {
+    followingTargets[i] = followingTarget;
+    const number = diff.hunks[i]!.targetParagraphNumber;
+    if (number !== null && !removedTargets.has(number)) followingTarget = number;
+  }
+
+  for (let i = 0; i < diff.hunks.length; i += 1) {
+    const hunk = diff.hunks[i]!;
+    if (!revertSet.has(hunk.id) || hunk.status !== 'removed' || hunk.baseParagraphNumber === null)
+      continue;
+    const baseIndex = hunk.baseParagraphNumber - 1;
+    const old = baseRanges[baseIndex]!;
+    const rawText = base.slice(old.start, old.end);
+    const next = followingTargets[i];
+    if (next !== null && next !== undefined) {
+      const position = targetRanges[next - 1]!.start;
+      const gap = baseRanges[baseIndex + 1]
+        ? base.slice(old.end, baseRanges[baseIndex + 1]!.start)
+        : separator;
+      edits.push({ start: position, end: position, text: rawText + gap });
+      continue;
+    }
+    const previous = previousTargets[i];
+    const position = previous ? targetRanges[previous - 1]!.end : 0;
+    const gap =
+      baseIndex > 0
+        ? base.slice(baseRanges[baseIndex - 1]!.end, old.start)
+        : previous
+          ? separator
+          : base.slice(0, old.start);
+    const suffix = target === '' && baseIndex === baseBlocks.length - 1 ? base.slice(old.end) : '';
+    edits.push({ start: position, end: position, text: gap + rawText + suffix });
+  }
+
+  edits.sort((a, b) => a.start - b.start || a.end - b.end);
+  const chunks: string[] = [];
+  let cursor = 0;
+  for (const edit of edits) {
+    if (edit.start < cursor) throw new Error('恢复区间重叠，无法安全应用差异');
+    chunks.push(target.slice(cursor, edit.start), edit.text);
+    cursor = edit.end;
+  }
+  chunks.push(target.slice(cursor));
+  return chunks.join('');
+}
+
+function paragraphSourceRange(
+  content: string,
+  block: ParagraphBlock,
+): { start: number; end: number } {
+  const textStart = block.sourceStart ?? block.start;
+  const lineStart = content.lastIndexOf('\n', textStart - 1) + 1;
+  return { start: lineStart, end: block.sourceEnd ?? block.end };
 }

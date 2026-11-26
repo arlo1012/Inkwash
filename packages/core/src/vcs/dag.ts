@@ -37,7 +37,7 @@ export function createWorkspaceProject(params: {
   const now = new Date().toISOString();
   const projectId = params.id ?? createId('proj');
   const revId = createId('rev');
-  const content = params.initialContent.replace(/\r\n/g, '\n').trim();
+  const content = params.initialContent;
   const paragraphs = parseParagraphs(content);
   const policy = params.policy ?? defaultDeaiPolicy('all-green', 'llm-first');
 
@@ -94,6 +94,49 @@ export function createWorkspaceProject(params: {
   };
 }
 
+/** Checks references and topology before imported history can replace stored data. */
+export function validateProjectDag(project: WorkspaceProject): { ok: boolean; errors: string[] } {
+  const errors: string[] = [];
+  const entries = Object.entries(project.revisions);
+  const hasRevision = (id: string) => Object.hasOwn(project.revisions, id);
+  let roots = 0;
+  for (const [key, revision] of entries) {
+    if (key !== revision.id) errors.push(`版本键与节点 ID 不一致：${key} / ${revision.id}`);
+    if (revision.parentId === null) roots += 1;
+    else if (!hasRevision(revision.parentId))
+      errors.push(`版本 ${key} 的父节点不存在：${revision.parentId}`);
+  }
+  if (roots !== 1) errors.push(`历史必须恰好包含一个根节点，当前为 ${roots} 个`);
+  if (!hasRevision(project.headRevisionId))
+    errors.push(`当前 HEAD 不存在：${project.headRevisionId}`);
+
+  const branchNames = new Set<string>();
+  for (const branch of project.branches) {
+    if (branchNames.has(branch.name)) errors.push(`分支名重复：${branch.name}`);
+    branchNames.add(branch.name);
+    if (!hasRevision(branch.headRevisionId))
+      errors.push(`分支 ${branch.name} 的尖端不存在：${branch.headRevisionId}`);
+  }
+  if (!branchNames.has(project.currentBranch))
+    errors.push(`当前分支不存在：${project.currentBranch}`);
+
+  const colors = new Map<string, 'visiting' | 'done'>();
+  for (const [key] of entries) {
+    if (colors.has(key)) continue;
+    const path: string[] = [];
+    let cursor: string | null = key;
+    while (cursor !== null && hasRevision(cursor) && !colors.has(cursor)) {
+      colors.set(cursor, 'visiting');
+      path.push(cursor);
+      cursor = project.revisions[cursor]!.parentId;
+    }
+    if (cursor !== null && colors.get(cursor) === 'visiting')
+      errors.push(`历史存在循环父引用：${cursor}`);
+    for (const id of path) colors.set(id, 'done');
+  }
+  return { ok: errors.length === 0, errors };
+}
+
 export function getHeadRevision(project: WorkspaceProject): RevisionNode {
   const head = project.revisions[project.headRevisionId];
   if (!head) {
@@ -114,23 +157,49 @@ export function commitRevision(
     warnings?: string[];
     attempt?: number;
   },
-): { project: WorkspaceProject; revision: RevisionNode } {
+): { project: WorkspaceProject; revision: RevisionNode; forkedBranch?: string } {
   const now = new Date().toISOString();
   const parent = getHeadRevision(project);
-  const normalizedContent = params.content.replace(/\r\n/g, '\n').trim();
+  const activeBranch = project.branches.find((branch) => branch.name === project.currentBranch);
+  if (!activeBranch) {
+    throw new Error(`当前分支不存在：${project.currentBranch}`);
+  }
+  let forkedBranch: string | undefined;
+  if (activeBranch.headRevisionId !== parent.id) {
+    let suffix = 1;
+    do {
+      const ending = `-分叉-${suffix}`;
+      forkedBranch = `${activeBranch.name.slice(0, 60 - ending.length)}${ending}`;
+      suffix += 1;
+    } while (project.branches.some((branch) => branch.name === forkedBranch));
+    project = {
+      ...project,
+      currentBranch: forkedBranch,
+      branches: [
+        ...project.branches,
+        {
+          name: forkedBranch,
+          headRevisionId: parent.id,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+    };
+  }
+  const content = params.content;
   const revId = createId('rev');
-  const paragraphs = parseParagraphs(normalizedContent);
-  const similarity = computeTextSimilarity(parent.content, normalizedContent);
+  const paragraphs = parseParagraphs(content);
+  const similarity = computeTextSimilarity(parent.content, content);
 
   const revision: RevisionNode = {
     id: revId,
-    shortHash: shortHashFromSeed(`${parent.id}:${revId}:${normalizedContent.slice(0, 64)}`),
+    shortHash: shortHashFromSeed(`${parent.id}:${revId}:${content.slice(0, 64)}`),
     parentId: parent.id,
     branch: project.currentBranch,
     actor: params.actor,
     message: params.message.slice(0, 300),
-    content: normalizedContent,
-    charCount: normalizedContent.length,
+    content,
+    charCount: content.length,
     paragraphCount: paragraphs.length,
     modeSnapshot: {
       deaiMode: project.policy.deaiMode,
@@ -151,6 +220,7 @@ export function commitRevision(
 
   return {
     revision,
+    ...(forkedBranch ? { forkedBranch } : {}),
     project: {
       ...project,
       headRevisionId: revId,
@@ -208,7 +278,10 @@ export function checkoutRevision(project: WorkspaceProject, revisionId: string):
     throw new Error(`版本节点不存在：${revisionId}`);
   }
   // If checking out a branch head, switch to that branch; otherwise stay on its branch and move HEAD
-  const matchingBranch = project.branches.find((b) => b.headRevisionId === revisionId);
+  const matchingBranch =
+    project.branches.find(
+      (b) => b.name === project.currentBranch && b.headRevisionId === revisionId,
+    ) ?? project.branches.find((b) => b.headRevisionId === revisionId);
   return {
     ...project,
     currentBranch: matchingBranch ? matchingBranch.name : rev.branch,
@@ -223,8 +296,8 @@ export function createBranchFromRevision(
   branchName: string,
 ): WorkspaceProject {
   const cleanName = branchName.trim().replace(/[^\w\u4e00-\u9fa5\-/]/gu, '-');
-  if (!cleanName) {
-    throw new Error('分支名称不能为空');
+  if (!cleanName || cleanName.length > 60) {
+    throw new Error('分支名称须为 1–60 个字符');
   }
   if (project.branches.some((b) => b.name === cleanName)) {
     throw new Error(`分支名已存在：${cleanName}`);

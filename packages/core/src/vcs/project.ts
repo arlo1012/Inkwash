@@ -27,12 +27,15 @@ export function computeContentFingerprint(content: string): string {
   return `${normalized.length}_${fnv1aHex(normalized)}`;
 }
 
+export function computeLosslessFingerprint(text: string): string {
+  return `raw1_${text.length}_${fnv1aHex(text)}`;
+}
+
 /**
  * Globally unique per-document key guaranteeing strict isolation between files.
  */
 export function buildDocumentKey(projectId: string, relativePath?: string | null): string {
-  const clean = relativePath?.replace(/\\/g, '/').replace(/^\/+/, '').trim();
-  return clean ? `${projectId}::${clean}` : projectId;
+  return relativePath ? `${projectId}::${relativePath}` : projectId;
 }
 
 /**
@@ -40,12 +43,12 @@ export function buildDocumentKey(projectId: string, relativePath?: string | null
  * supporting arbitrary Unicode filenames and nested subdirectories without collisions.
  */
 export function hiddenDocStorageId(relativePath: string): string {
-  const normalized = relativePath.replace(/\\/g, '/').replace(/^\/+/, '').trim() || 'default';
-  const asciiSlug = normalized
+  const sourcePath = relativePath || 'default';
+  const asciiSlug = sourcePath
     .replace(/[^a-zA-Z0-9._-]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 48);
-  const hash = fnv1aHex(normalized);
+  const hash = fnv1aHex(sourcePath);
   return asciiSlug ? `${asciiSlug}_${hash}` : `doc_${hash}`;
 }
 
@@ -61,7 +64,11 @@ export function normalizeExtensions(raw: string[]): string[] {
 }
 
 export function matchesAllowedExtension(fileName: string, allowedExtensions: string[]): boolean {
-  if (!allowedExtensions.length || allowedExtensions.includes('*') || allowedExtensions.includes('.*')) {
+  if (
+    !allowedExtensions.length ||
+    allowedExtensions.includes('*') ||
+    allowedExtensions.includes('.*')
+  ) {
     return true;
   }
   const lower = fileName.toLowerCase();
@@ -118,8 +125,11 @@ export const DISK_VIRTUAL_REVISION_ID = '__disk_working_file__';
  * Builds an ephemeral RevisionNode from the live disk file content so the standard
  * Chinese char-level diff engine can compare Working Disk ↔ Workspace HEAD directly.
  */
-export function createVirtualDiskRevision(content: string, label = '本地磁盘当前文件'): RevisionNode {
-  const normalized = content.replace(/\r\n/g, '\n').trim();
+export function createVirtualDiskRevision(
+  content: string,
+  label = '本地磁盘当前文件',
+): RevisionNode {
+  const normalized = content;
   const paragraphs = parseParagraphs(normalized);
   return {
     id: DISK_VIRTUAL_REVISION_ID,

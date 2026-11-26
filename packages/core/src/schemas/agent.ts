@@ -31,7 +31,12 @@ export const ParagraphPatchItemSchema = z
   .object({
     from: z.number().int().min(1),
     to: z.number().int().min(1).optional(),
-    newText: z.string().min(1),
+    newText: z
+      .string()
+      .min(1)
+      .refine((text) => text.trim().length > 0, {
+        message: '修改内容不能为空或仅包含空白',
+      }),
   })
   .refine((v) => v.to === undefined || v.to >= v.from, {
     message: 'to must be >= from',
@@ -46,7 +51,13 @@ export const PatchParagraphsArgsSchema = z.object({
 export type PatchParagraphsArgs = z.infer<typeof PatchParagraphsArgsSchema>;
 
 export const ReplaceArticleArgsSchema = z.object({
-  content: z.string().min(10).max(30000),
+  content: z
+    .string()
+    .min(10)
+    .max(30000)
+    .refine((text) => text.trim().length > 0, {
+      message: '正文不能为空或仅包含空白',
+    }),
   summary: z.string().min(1).max(200),
   kind: z.enum(['trim', 'self-fix', 'verify-fix']).default('trim'),
 });
