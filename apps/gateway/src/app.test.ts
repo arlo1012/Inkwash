@@ -96,7 +96,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
     const redirectLocation = new URL(String(loginRes.headers.location));
     expect(redirectLocation.origin).toBe('https://connect.linux.do');
     const stateParam = redirectLocation.searchParams.get('state')!;
-    const stateCookie = loginRes.cookies.find((c) => c.name === '__Host-deai_oauth_state');
+    const stateCookie = loginRes.cookies.find((c) => c.name.startsWith('__Host-deai_oauth_state_'));
     expect(stateCookie?.httpOnly).toBe(true);
     expect(stateCookie?.secure).toBe(true);
 
@@ -130,7 +130,10 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
       cookies: { [sessionCookie!.name]: sessionCookie!.value },
     });
     expect(logoutRes.statusCode).toBe(200);
-    expect(logoutRes.headers['clear-site-data']).toBe('"cookies"');
+    expect(logoutRes.headers['clear-site-data']).toBeUndefined();
+    expect(logoutRes.cookies.find((cookie) => cookie.name === '__Host-deai_session')?.value).toBe(
+      '',
+    );
     await app.close();
   });
 
@@ -186,7 +189,9 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
     expect(authorizeUrl.origin).toBe('https://sso.corp.example');
     expect(authorizeUrl.searchParams.get('code_challenge_method')).toBe('S256');
     const state = authorizeUrl.searchParams.get('state')!;
-    const stateCookie = loginRes.cookies.find((c) => c.name === '__Host-deai_oauth_state')!;
+    const stateCookie = loginRes.cookies.find((c) =>
+      c.name.startsWith('__Host-deai_oauth_state_'),
+    )!;
 
     const cbRes = await app.inject({
       method: 'GET',
@@ -235,7 +240,9 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
 
     const loginRes = await app.inject({ method: 'GET', url: '/api/auth/login/linuxdo' });
     const state = new URL(String(loginRes.headers.location)).searchParams.get('state')!;
-    const stateCookie = loginRes.cookies.find((c) => c.name === '__Host-deai_oauth_state')!;
+    const stateCookie = loginRes.cookies.find((c) =>
+      c.name.startsWith('__Host-deai_oauth_state_'),
+    )!;
 
     const cbRes = await app.inject({
       method: 'GET',
@@ -287,7 +294,9 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
         );
       }
       return Promise.resolve(
-        new Response('internal GPU-0 v1 super-secret-upstream-key-999 stacktrace', { status: 500 }),
+        new Response('internal GPU-0 v1 super-secret-upstream-key-999 stacktrace', {
+          status: 500,
+        }),
       );
     }) as unknown as typeof fetch;
 
@@ -302,16 +311,23 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
     expect(scanRes.statusCode).toBe(200);
     expect(scanRes.json<{ data: { segment_ai_prob: number } }>().data.segment_ai_prob).toBe(0.87);
 
+    const actorCookie = scanRes.cookies.find((cookie) => cookie.name === '__Host-deai_actor')!;
+    const actorCookies = { [actorCookie.name]: actorCookie.value };
     const jobStart = await app.inject({
       method: 'POST',
       url: '/api/deai/jobs/rewrite',
+      cookies: actorCookies,
       payload: { text: '这是一段长度足够用于测试整章去味的中文正文内容。' },
     });
     expect(jobStart.statusCode).toBe(202);
     const { jobId } = jobStart.json<{ jobId: string }>();
 
     await new Promise((r) => setTimeout(r, 30));
-    const jobPoll = await app.inject({ method: 'GET', url: `/api/deai/jobs/${jobId}` });
+    const jobPoll = await app.inject({
+      method: 'GET',
+      url: `/api/deai/jobs/${jobId}`,
+      cookies: actorCookies,
+    });
     expect(jobPoll.statusCode).toBe(200);
     expect(jobPoll.json<{ status: string }>().status).toBe('completed');
 

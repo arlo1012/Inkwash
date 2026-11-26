@@ -49,7 +49,9 @@ Nginx 根据实际连接地址重建转发头。Compose 为 Web 容器保留固�
 
 浏览器直连额外的局域网供应商时，可在 `DEAI_CSP_CONNECT_SRC` 中填写可信 Origin，以空格分隔。Web 容器启动时将其加入 Nginx 的 `connect-src`。HTTPS 页面宜使用 HTTPS 供应商端点，浏览器仍会执行混合内容检查。
 
-每个网关进程独立维护任务与预算。`DEAI_MAX_CONCURRENCY` 和 `DEAI_MAX_QUEUE_DEPTH` 控制全局运行数与等待位，`DEAI_ACTOR_MAX_CONCURRENT` 和 `DEAI_ACTOR_MAX_QUEUED` 控制单个用户或匿名会话的运行数与等待位。`DEAI_GLOBAL_REQUESTS_PER_MINUTE` 限制每分钟发往上游的工作量，远端预热也受调度约束。默认全局只执行一项上游工作。扫描、精修、整章改写分别使用 `DEAI_SCAN_TIMEOUT_MS`、`DEAI_SURGICAL_TIMEOUT_MS`、`DEAI_REWRITE_TIMEOUT_MS`。
+每个网关进程独立维护任务与预算。`DEAI_MAX_CONCURRENCY` 和 `DEAI_MAX_QUEUE_DEPTH` 控制全局运行数与等待位，`DEAI_ACTOR_MAX_CONCURRENT` 和 `DEAI_ACTOR_MAX_QUEUED` 控制单个用户或匿名会话的运行数与等待位。`DEAI_GLOBAL_REQUESTS_PER_MINUTE` 限制每分钟启动的上游请求数，远端预热也受调度约束。默认全局只执行一项上游工作。扫描、精修、整章改写分别使用 `DEAI_SCAN_TIMEOUT_MS`、`DEAI_SURGICAL_TIMEOUT_MS`、`DEAI_REWRITE_TIMEOUT_MS`。
+
+改写任务、客户端操作编号和待完成的 OAuth 登录事务都保存在进程内。已完成任务可在 30 分钟内按原编号查询。网关重启后，已有任务和幂等记录无法恢复，登录中的用户需要重新发起授权。
 
 登录会话使用签名 Cookie，默认有效期为 7 天，可用 `SESSION_TTL_SEC` 调整。退出会清除本浏览器的工作台会话。已复制到别处的 Cookie 仍可使用到过期，当前没有按设备吊销会话的机制。轮换 `SESSION_SECRET` 会使旧签名的所有会话失效。
 

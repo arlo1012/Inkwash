@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   GatewayRewriteJobRequestSchema,
   GatewayScanRequestSchema,
@@ -7,7 +7,8 @@ import {
   GatewaySurgicalRequestSchema,
 } from '@deai-studio/core';
 import type { GatewayConfig } from '../config.js';
-import { TaskQueueFullError } from '../deai/task-queue.js';
+import { TaskCancelledError, TaskQueueFullError } from '../deai/task-queue.js';
+import { ensureDeaiActor, getDeaiActor } from '../deai/actor.js';
 import type { RewriteJobManager } from '../deai/jobs.js';
 import { UpstreamError, type DeaiUpstreamClient } from '../deai/upstream.js';
 import {
@@ -15,6 +16,29 @@ import {
   requireDeaiSession,
   type SlidingWindowLimiter,
 } from '../security/middleware.js';
+
+const OPERATION_ID = /^[A-Za-z0-9_-]{8,64}$/;
+
+export async function withClientSignal<T>(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  run: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const onClose = () => {
+    if (!reply.raw.writableFinished) controller.abort();
+  };
+  request.raw.once('aborted', abort);
+  reply.raw.once('close', onClose);
+  if (request.raw.aborted || reply.raw.destroyed) controller.abort();
+  try {
+    return await run(controller.signal);
+  } finally {
+    request.raw.removeListener('aborted', abort);
+    reply.raw.removeListener('close', onClose);
+  }
+}
 
 export function registerDeaiRoutes(
   app: FastifyInstance,
@@ -27,7 +51,7 @@ export function registerDeaiRoutes(
     err: unknown,
     reply: { code: (s: number) => { send: (b: unknown) => unknown } },
   ) => {
-    if (err instanceof TaskQueueFullError) {
+    if (err instanceof TaskQueueFullError || err instanceof TaskCancelledError) {
       return reply.code(err.status).send({ error: err.message, code: err.code });
     }
     if (err instanceof UpstreamError) {
@@ -40,10 +64,11 @@ export function registerDeaiRoutes(
   app.get('/api/deai/health', async (req, reply) => {
     if (!enforceRateLimit(limiter, req, reply, 'scan', config.rateLimits.scanPerMin)) return;
     if (!requireDeaiSession(config, req, reply)) return;
+    const actorId = ensureDeaiActor(config, req, reply);
     const query = req.query as { async?: string };
     const asyncTrigger = query.async === 'true' || query.async === '1';
     try {
-      return await upstream.health(asyncTrigger);
+      return await upstream.health(asyncTrigger, actorId);
     } catch (err) {
       return handleError(err, reply);
     }
@@ -62,8 +87,11 @@ export function registerDeaiRoutes(
     }
 
     try {
-      const taskId = `scan_${randomUUID().slice(0, 8)}`;
-      const res = await upstream.scan(taskId, parsed.data);
+      const taskId = `scan_${randomUUID()}`;
+      const actorId = ensureDeaiActor(config, req, reply);
+      const res = await withClientSignal(req, reply, (signal) =>
+        upstream.scan(taskId, parsed.data, signal, { actorId }),
+      );
       return {
         data: res.data,
         elapsedMs: res.elapsedMs,
@@ -75,25 +103,56 @@ export function registerDeaiRoutes(
   });
 
   app.post('/api/deai/jobs/rewrite', async (req, reply) => {
-    if (!enforceRateLimit(limiter, req, reply, 'rewrite', config.rateLimits.rewritePerMin)) return;
     if (!requireDeaiSession(config, req, reply)) return;
-
+    const operationId = req.headers['x-client-op-id'];
+    if (
+      operationId !== undefined &&
+      (typeof operationId !== 'string' || !OPERATION_ID.test(operationId))
+    ) {
+      return reply.code(400).send({ error: '操作编号无效', code: 'VALIDATION_ERROR' });
+    }
+    const actorId = getDeaiActor(config, req);
+    if (actorId && operationId) {
+      const existing = jobs.getByOperation(operationId, actorId);
+      if (existing) return reply.code(202).send(existing);
+    }
     const parsed = GatewayRewriteJobRequestSchema.safeParse(req.body);
     if (!parsed.success) {
-      return reply.code(400).send({
-        error: '整章去味请求参数无效',
-        code: 'VALIDATION_ERROR',
-      });
+      return reply.code(400).send({ error: '整章去味请求参数无效', code: 'VALIDATION_ERROR' });
     }
+    if (!actorId) {
+      ensureDeaiActor(config, req, reply);
+      return reply
+        .code(428)
+        .send({ error: '请在建立会话后重试', code: 'ANONYMOUS_SESSION_REQUIRED' });
+    }
+    if (!enforceRateLimit(limiter, req, reply, 'rewrite', config.rateLimits.rewritePerMin)) return;
+    try {
+      const job = jobs.start(parsed.data, actorId, operationId);
+      return reply.code(202).send(job);
+    } catch (err) {
+      return handleError(err, reply);
+    }
+  });
 
-    const job = jobs.start(parsed.data, req.authUser?.id ?? null);
-    return reply.code(202).send(job);
+  app.delete('/api/deai/jobs/by-op/:opId', async (req, reply) => {
+    if (!enforceRateLimit(limiter, req, reply, 'job-cancel', 60)) return;
+    if (!requireDeaiSession(config, req, reply)) return;
+    const { opId } = req.params as { opId: string };
+    if (!OPERATION_ID.test(opId)) {
+      return reply.code(400).send({ error: '操作编号无效', code: 'VALIDATION_ERROR' });
+    }
+    const actorId = getDeaiActor(config, req);
+    if (actorId) jobs.cancelByOperation(opId, actorId);
+    return { ok: true };
   });
 
   app.get('/api/deai/jobs/:jobId', async (req, reply) => {
+    if (!enforceRateLimit(limiter, req, reply, 'job-poll', 120)) return;
     if (!requireDeaiSession(config, req, reply)) return;
     const { jobId } = req.params as { jobId: string };
-    const job = jobs.get(jobId, req.authUser?.id ?? null);
+    const actorId = getDeaiActor(config, req);
+    const job = actorId ? jobs.get(jobId, actorId) : null;
     if (!job) {
       return reply.code(404).send({ error: '任务不存在或已过期', code: 'JOB_NOT_FOUND' });
     }
@@ -101,9 +160,11 @@ export function registerDeaiRoutes(
   });
 
   app.delete('/api/deai/jobs/:jobId', async (req, reply) => {
+    if (!enforceRateLimit(limiter, req, reply, 'job-cancel', 60)) return;
     if (!requireDeaiSession(config, req, reply)) return;
     const { jobId } = req.params as { jobId: string };
-    const cancelled = jobs.cancel(jobId, req.authUser?.id ?? null);
+    const actorId = getDeaiActor(config, req);
+    const cancelled = actorId ? jobs.cancel(jobId, actorId) : false;
     if (!cancelled) {
       return reply.code(404).send({ error: '任务不可取消或不存在', code: 'JOB_NOT_FOUND' });
     }
@@ -125,8 +186,11 @@ export function registerDeaiRoutes(
     }
 
     try {
-      const taskId = `surg_${randomUUID().slice(0, 8)}`;
-      return await upstream.surgical(taskId, parsed.data);
+      const taskId = `surg_${randomUUID()}`;
+      const actorId = ensureDeaiActor(config, req, reply);
+      return await withClientSignal(req, reply, (signal) =>
+        upstream.surgical(taskId, parsed.data, signal, { actorId }),
+      );
     } catch (err) {
       return handleError(err, reply);
     }
@@ -147,8 +211,11 @@ export function registerDeaiRoutes(
     }
 
     try {
-      const taskId = `batch_${randomUUID().slice(0, 8)}`;
-      const res = await upstream.surgicalBatch(taskId, parsed.data);
+      const taskId = `batch_${randomUUID()}`;
+      const actorId = ensureDeaiActor(config, req, reply);
+      const res = await withClientSignal(req, reply, (signal) =>
+        upstream.surgicalBatch(taskId, parsed.data, signal, { actorId }),
+      );
       return {
         data: res.data,
         elapsedMs: res.elapsedMs,
