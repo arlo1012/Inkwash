@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { AuthUser, OAuthProviderDescriptor } from '@deai-studio/core';
 import {
   OAuthFlowError,
+  OAUTH_RESERVED_AUTHORIZE_PARAMS,
   type OAuthAuthorizeParams,
   type OAuthExchangeParams,
   type OAuthProviderMeta,
@@ -38,6 +39,11 @@ export abstract class BaseOAuth2Provider implements OAuthProviderStrategy {
   protected readonly cfg: BaseOAuth2Config;
 
   constructor(cfg: BaseOAuth2Config) {
+    for (const key of Object.keys(cfg.extraAuthorizeParams ?? {})) {
+      if (OAUTH_RESERVED_AUTHORIZE_PARAMS.has(key)) {
+        throw new Error(`OAuth parameter ${key} is reserved`);
+      }
+    }
     this.cfg = cfg;
   }
 
@@ -126,7 +132,11 @@ export abstract class BaseOAuth2Provider implements OAuthProviderStrategy {
       signal: AbortSignal.timeout(this.cfg.timeoutMs ?? 15_000),
     });
     if (!res.ok) {
-      throw new OAuthFlowError(`${this.meta.label} 授权验证失败，请重试登录`, 'OAUTH_TOKEN_FAILED', 502);
+      throw new OAuthFlowError(
+        `${this.meta.label} 授权验证失败，请重试登录`,
+        'OAUTH_TOKEN_FAILED',
+        502,
+      );
     }
 
     const rawText = await res.text();
@@ -139,7 +149,11 @@ export abstract class BaseOAuth2Provider implements OAuthProviderStrategy {
 
     const parsed = TokenResponseSchema.safeParse(payload);
     if (!parsed.success) {
-      throw new OAuthFlowError(`${this.meta.label} 令牌响应异常，请重试登录`, 'OAUTH_TOKEN_INVALID', 502);
+      throw new OAuthFlowError(
+        `${this.meta.label} 令牌响应异常，请重试登录`,
+        'OAUTH_TOKEN_INVALID',
+        502,
+      );
     }
     return parsed.data.access_token;
   }
@@ -155,7 +169,11 @@ export abstract class BaseOAuth2Provider implements OAuthProviderStrategy {
       signal: AbortSignal.timeout(this.cfg.timeoutMs ?? 15_000),
     });
     if (!res.ok) {
-      throw new OAuthFlowError(`获取 ${this.meta.label} 账号信息失败，请重试`, 'OAUTH_USERINFO_FAILED', 502);
+      throw new OAuthFlowError(
+        `获取 ${this.meta.label} 账号信息失败，请重试`,
+        'OAUTH_USERINFO_FAILED',
+        502,
+      );
     }
     return await res.json();
   }

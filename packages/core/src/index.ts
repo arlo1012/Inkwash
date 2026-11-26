@@ -2,6 +2,7 @@ export * from './schemas/deai.js';
 export * from './schemas/provider.js';
 export * from './schemas/vcs.js';
 export * from './schemas/agent.js';
+export * from './schemas/auth.js';
 export * from './schemas/annotations.js';
 
 export * from './deai/presets.js';

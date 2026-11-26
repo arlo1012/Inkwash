@@ -71,8 +71,9 @@ export function sessionCookieName(isHttps: boolean): string {
   return isHttps ? '__Host-deai_session' : 'deai_session';
 }
 
-export function oauthStateCookieName(isHttps: boolean): string {
-  return isHttps ? '__Host-deai_oauth_state' : 'deai_oauth_state';
+export function oauthStateCookieName(isHttps: boolean, state?: string): string {
+  const baseName = isHttps ? '__Host-deai_oauth_state' : 'deai_oauth_state';
+  return state ? `${baseName}_${state}` : baseName;
 }
 
 export function createSessionToken(user: AuthUser, secret: string, ttlSec: number): string {

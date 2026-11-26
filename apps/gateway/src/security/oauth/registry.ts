@@ -14,6 +14,9 @@ export class OAuthProviderRegistry {
   private readonly strategies = new Map<string, OAuthProviderStrategy>();
 
   register(strategy: OAuthProviderStrategy): this {
+    if (this.strategies.has(strategy.meta.id)) {
+      throw new Error(`Duplicate OAuth provider ID: ${strategy.meta.id}`);
+    }
     this.strategies.set(strategy.meta.id, strategy);
     return this;
   }

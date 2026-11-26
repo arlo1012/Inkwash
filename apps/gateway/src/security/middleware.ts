@@ -51,8 +51,11 @@ export function registerSecurityHooks(app: FastifyInstance, config: GatewayConfi
       'Content-Security-Policy',
       "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
     );
-    if (config.isHttps) {
-      reply.header('Strict-Transport-Security', 'max-age=300; includeSubDomains');
+    if (config.isHttps && config.hstsMaxAgeSec > 0) {
+      reply.header(
+        'Strict-Transport-Security',
+        `max-age=${config.hstsMaxAgeSec}; includeSubDomains`,
+      );
     }
     return payload;
   });
@@ -66,7 +69,7 @@ export function registerSecurityHooks(app: FastifyInstance, config: GatewayConfi
       reply.header('Access-Control-Allow-Origin', origin);
       reply.header('Access-Control-Allow-Credentials', 'true');
       reply.header('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-      reply.header('Access-Control-Allow-Headers', 'Content-Type');
+      reply.header('Access-Control-Allow-Headers', 'Content-Type, X-Client-Op-Id');
       reply.header('Access-Control-Max-Age', '600');
     }
 

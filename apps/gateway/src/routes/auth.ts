@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { AuthProviderIdSchema } from '@deai-studio/core';
+import { AuthProviderIdSchema, type AuthErrorCode } from '@deai-studio/core';
 import type { GatewayConfig } from '../config.js';
 import { OAuthFlowError, type OAuthProviderRegistry } from '../security/oauth/index.js';
 import { enforceRateLimit, type SlidingWindowLimiter } from '../security/middleware.js';
@@ -38,7 +38,23 @@ export function registerAuthRoutes(
   oauthFetch?: typeof fetch,
 ): void {
   const sCookie = sessionCookieName(config.isHttps);
-  const oCookie = oauthStateCookieName(config.isHttps);
+  const stateCookiePrefix = `${oauthStateCookieName(config.isHttps)}_`;
+  const pendingStates = new Map<
+    string,
+    { expiresAt: number; codeVerifier?: string; returnTo: string }
+  >();
+  const cookieOptions = {
+    httpOnly: true,
+    secure: config.isHttps,
+    sameSite: 'lax' as const,
+    path: '/',
+  };
+  const collectExpiredStates = () => {
+    const now = Date.now();
+    for (const [state, transaction] of pendingStates) {
+      if (transaction.expiresAt <= now) pendingStates.delete(state);
+    }
+  };
 
   app.get('/api/auth/me', (req, reply) => {
     void reply.send({
@@ -68,7 +84,15 @@ export function registerAuthRoutes(
     }
 
     const query = LoginQuerySchema.safeParse(req.query);
-    const returnTo = sanitizeReturnTo(query.success ? query.data.returnTo : '/');
+    const requestedReturnTo = sanitizeReturnTo(query.success ? query.data.returnTo : '/');
+    const returnTo = Buffer.byteLength(requestedReturnTo, 'utf8') <= 1024 ? requestedReturnTo : '/';
+    collectExpiredStates();
+    const browserStateCount = Object.keys(req.cookies).filter((name) =>
+      name.startsWith(stateCookiePrefix),
+    ).length;
+    if (browserStateCount >= 5 || pendingStates.size >= 10000) {
+      return reply.redirect(`${config.publicBaseUrl}/?authError=too_many_logins`);
+    }
     const state = generateRandomState();
 
     let codeVerifier: string | undefined;
@@ -81,15 +105,13 @@ export function registerAuthRoutes(
 
     const authorizeUrl = strategy.buildAuthorizeUrl({ state, codeChallenge });
     const stateToken = createOAuthStateToken(
-      { provider: strategy.meta.id, state, codeVerifier, returnTo },
+      { provider: strategy.meta.id, state, returnTo: '/' },
       config.sessionSecret,
     );
 
-    reply.setCookie(oCookie, stateToken, {
-      httpOnly: true,
-      secure: config.isHttps,
-      sameSite: 'lax',
-      path: '/',
+    pendingStates.set(state, { expiresAt: Date.now() + 600_000, codeVerifier, returnTo });
+    reply.setCookie(oauthStateCookieName(config.isHttps, state), stateToken, {
+      ...cookieOptions,
       maxAge: 600,
     });
 
@@ -110,42 +132,40 @@ export function registerAuthRoutes(
     }
 
     const query = CallbackQuerySchema.safeParse(req.query);
-
-    const clearStateCookie = () => {
-      reply.clearCookie(oCookie, {
-        httpOnly: true,
-        secure: config.isHttps,
-        sameSite: 'lax',
-        path: '/',
-      });
-    };
-
-    if (!query.success || query.data.error) {
-      clearStateCookie();
-      const errCode = encodeURIComponent(
-        query.success ? (query.data.error ?? 'oauth_denied') : 'invalid_query',
-      );
-      return reply.redirect(`${config.publicBaseUrl}/?authError=${errCode}`);
-    }
-
-    const rawStateCookie = req.cookies[oCookie];
-    const savedState = readOAuthStateToken(rawStateCookie, config.sessionSecret);
-    clearStateCookie();
+    const state = query.success ? query.data.state : undefined;
+    const validStateFormat = Boolean(state && /^[A-Za-z0-9_-]{32}$/.test(state));
+    const stateCookie = validStateFormat ? oauthStateCookieName(config.isHttps, state) : undefined;
+    const savedState = readOAuthStateToken(
+      stateCookie ? req.cookies[stateCookie] : undefined,
+      config.sessionSecret,
+    );
+    collectExpiredStates();
+    const transaction = state ? pendingStates.get(state) : undefined;
 
     if (
+      !query.success ||
+      !state ||
       !savedState ||
       savedState.provider !== strategy.meta.id ||
-      !query.data.state ||
-      savedState.state !== query.data.state ||
-      !query.data.code
+      savedState.state !== state ||
+      !transaction
     ) {
       return reply.redirect(`${config.publicBaseUrl}/?authError=state_mismatch`);
+    }
+
+    pendingStates.delete(state);
+    if (stateCookie) reply.clearCookie(stateCookie, cookieOptions);
+    if (query.data.error) {
+      return reply.redirect(`${config.publicBaseUrl}/?authError=oauth_denied`);
+    }
+    if (!query.data.code) {
+      return reply.redirect(`${config.publicBaseUrl}/?authError=invalid_query`);
     }
 
     try {
       const user = await strategy.exchangeCode({
         code: query.data.code,
-        codeVerifier: savedState.codeVerifier,
+        codeVerifier: transaction.codeVerifier,
         fetchImpl: oauthFetch,
       });
 
@@ -158,24 +178,33 @@ export function registerAuthRoutes(
         maxAge: config.sessionTtlSec,
       });
 
-      const dest = sanitizeReturnTo(savedState.returnTo);
+      const dest = sanitizeReturnTo(transaction.returnTo);
       return reply.redirect(`${config.publicBaseUrl}${dest}`);
     } catch (err) {
-      app.log.warn({ err, provider: strategy.meta.id }, 'OAuth callback failed');
-      const reason = err instanceof OAuthFlowError ? err.message : '第三方登录失败，请重试';
-      return reply.redirect(`${config.publicBaseUrl}/?authError=${encodeURIComponent(reason)}`);
+      const reason: AuthErrorCode =
+        err instanceof OAuthFlowError ? (err.code.toLowerCase() as AuthErrorCode) : 'oauth_failed';
+      app.log.warn(
+        { code: reason, provider: strategy.meta.id, requestId: req.id },
+        'OAuth callback failed',
+      );
+      return reply.redirect(`${config.publicBaseUrl}/?authError=${reason}`);
     }
   });
 
-  app.post('/api/auth/logout', async (_req, reply) => {
+  app.post('/api/auth/logout', async (req, reply) => {
     reply.clearCookie(sCookie, {
       httpOnly: true,
       secure: config.isHttps,
       sameSite: 'lax',
       path: '/',
     });
-    // Clear cookies only so local browser drafts and user LLM configs remain intact.
-    reply.header('Clear-Site-Data', '"cookies"');
+    reply.clearCookie(oauthStateCookieName(config.isHttps), cookieOptions);
+    for (const name of Object.keys(req.cookies)) {
+      if (!name.startsWith(stateCookiePrefix)) continue;
+      const state = readOAuthStateToken(req.cookies[name], config.sessionSecret);
+      if (state) pendingStates.delete(state.state);
+      reply.clearCookie(name, cookieOptions);
+    }
     return { ok: true };
   });
 }

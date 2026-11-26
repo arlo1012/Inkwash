@@ -1,15 +1,16 @@
 import { z } from 'zod';
 import {
   AuthProviderIdSchema,
+  type AuthErrorCode,
   type AuthUser,
   type OAuthProviderDescriptor,
 } from '@deai-studio/core';
 
 export class OAuthFlowError extends Error {
-  readonly code: string;
+  readonly code: Uppercase<AuthErrorCode>;
   readonly status: number;
 
-  constructor(message: string, code: string, status = 400) {
+  constructor(message: string, code: Uppercase<AuthErrorCode>, status = 400) {
     super(message);
     this.name = 'OAuthFlowError';
     this.code = code;
@@ -50,12 +51,20 @@ export interface OAuthProviderStrategy {
   exchangeCode(params: OAuthExchangeParams): Promise<AuthUser>;
 }
 
-export const TokenAuthMethodSchema = z.enum([
-  'client_secret_post',
-  'client_secret_basic',
-  'both',
-]);
+export const TokenAuthMethodSchema = z.enum(['client_secret_post', 'client_secret_basic', 'both']);
 export type TokenAuthMethod = z.infer<typeof TokenAuthMethodSchema>;
+
+export const OAUTH_RESERVED_AUTHORIZE_PARAMS = new Set([
+  'client_id',
+  'client_secret',
+  'redirect_uri',
+  'response_type',
+  'scope',
+  'state',
+  'code_challenge',
+  'code_challenge_method',
+  'code_verifier',
+]);
 
 export const CustomOAuthProviderConfigSchema = z.object({
   id: AuthProviderIdSchema,
@@ -72,7 +81,20 @@ export const CustomOAuthProviderConfigSchema = z.object({
   scopes: z.array(z.string().min(1)).default(['openid', 'profile', 'email']),
   pkce: z.boolean().default(true),
   tokenAuthMethod: TokenAuthMethodSchema.default('client_secret_post'),
-  extraAuthorizeParams: z.record(z.string(), z.string()).default({}),
+  extraAuthorizeParams: z
+    .record(z.string(), z.string())
+    .default({})
+    .superRefine((params, ctx) => {
+      for (const key of Object.keys(params)) {
+        if (OAUTH_RESERVED_AUTHORIZE_PARAMS.has(key)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: `OAuth parameter ${key} is reserved`,
+          });
+        }
+      }
+    }),
   claimMap: z
     .object({
       id: z.string().default('sub'),

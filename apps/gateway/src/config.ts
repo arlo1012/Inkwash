@@ -1,21 +1,48 @@
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
+import { isIP } from 'node:net';
 import { z } from 'zod';
 import {
   CustomOAuthProviderConfigSchema,
   type CustomOAuthProviderConfig,
 } from './security/oauth/types.js';
 
-const DEFAULT_DEAI_UPSTREAM =
-  'https://engine.example.com';
+const BoolEnv = z.union([z.boolean(), z.string()]).transform((value, ctx) => {
+  if (typeof value === 'boolean') return value;
+  const normalized = value.trim().toLowerCase();
+  if (['1', 'true', 'yes'].includes(normalized)) return true;
+  if (['0', 'false', 'no'].includes(normalized)) return false;
+  ctx.addIssue({ code: 'custom', message: 'Expected true/false, yes/no, or 1/0' });
+  return z.NEVER;
+});
 
-const BoolEnv = z
-  .union([z.boolean(), z.string()])
-  .transform((v) => {
-    if (typeof v === 'boolean') return v;
-    const normalized = v.trim().toLowerCase();
-    return normalized === '1' || normalized === 'true' || normalized === 'yes';
+const TrustProxyEnv = z
+  .string()
+  .default('false')
+  .transform((value, ctx): false | string[] => {
+    if (['false', '0', 'no'].includes(value.trim().toLowerCase())) return false;
+    // Legacy true remains usable while trusting only direct loopback proxies.
+    if (['true', '1', 'yes'].includes(value.trim().toLowerCase())) return ['loopback'];
+    const proxies = value.split(',').map((item) => item.trim());
+    const namedRanges = new Set(['loopback', 'linklocal', 'uniquelocal']);
+    const valid = proxies.every((item) => {
+      if (namedRanges.has(item)) return true;
+      const [address, prefix, extra] = item.split('/');
+      const version = isIP(address ?? '');
+      if (!version || extra !== undefined) return false;
+      if (prefix === undefined) return true;
+      return /^\d+$/.test(prefix) && Number(prefix) <= (version === 4 ? 32 : 128);
+    });
+    if (!valid) {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'TRUST_PROXY must be false or an explicit comma-separated IP/CIDR or named range list',
+      });
+      return z.NEVER;
+    }
+    return proxies;
   });
 
 const IntEnv = (fallback: number, min: number, max: number) =>
@@ -24,7 +51,7 @@ const IntEnv = (fallback: number, min: number, max: number) =>
     .optional()
     .transform((v) => {
       if (v === undefined || v === '') return fallback;
-      const n = typeof v === 'number' ? v : Number.parseInt(v, 10);
+      const n = typeof v === 'number' ? v : Number(v);
       if (!Number.isSafeInteger(n) || n < min || n > max) {
         throw new Error(`Expected integer in [${min}, ${max}], got ${String(v)}`);
       }
@@ -35,12 +62,14 @@ const RawEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   HOST: z.string().default('0.0.0.0'),
   PORT: IntEnv(18381, 1, 65535),
-  TRUST_PROXY: BoolEnv.default(true),
+  TRUST_PROXY: TrustProxyEnv,
+  HSTS_MAX_AGE_SEC: IntEnv(300, 0, 63072000),
   PUBLIC_BASE_URL: z.string().default('http://127.0.0.1:18380'),
   ALLOWED_ORIGINS: z.string().default('http://127.0.0.1:18380,http://localhost:18380'),
 
-  // Auth: no static API key gate! Open by default until OAuth is enforced via AUTH_REQUIRED=true.
+  // Production must explicitly choose authenticated or anonymous access.
   AUTH_REQUIRED: BoolEnv.default(false),
+  ALLOW_ANONYMOUS: BoolEnv.default(false),
   SESSION_SECRET: z.string().optional(),
   SESSION_TTL_SEC: IntEnv(604800, 300, 2592000),
 
@@ -62,12 +91,17 @@ const RawEnvSchema = z.object({
   OAUTH_PROVIDERS_JSON: z.string().optional(),
 
   // Deployed De-AI backend service relay
-  DEAI_UPSTREAM_BASE_URL: z.string().url().default(DEFAULT_DEAI_UPSTREAM),
+  DEAI_UPSTREAM_BASE_URL: z.union([z.literal(''), z.string().url()]).default(''),
   DEAI_API_KEY: z.string().optional(),
   DEAI_API_KEY_FILE: z.string().optional(),
   DEAI_SCAN_TIMEOUT_MS: IntEnv(120000, 5000, 600000),
   DEAI_REWRITE_TIMEOUT_MS: IntEnv(480000, 10000, 900000),
   DEAI_MAX_QUEUE_DEPTH: IntEnv(8, 1, 64),
+  DEAI_MAX_CONCURRENCY: IntEnv(1, 1, 16),
+  DEAI_ACTOR_MAX_CONCURRENT: IntEnv(1, 1, 16),
+  DEAI_ACTOR_MAX_QUEUED: IntEnv(1, 0, 64),
+  DEAI_GLOBAL_REQUESTS_PER_MINUTE: IntEnv(30, 1, 6000),
+  DEAI_SURGICAL_TIMEOUT_MS: IntEnv(240000, 5000, 900000),
 
   // Tiered rate limiting
   RATE_LIMIT_SCAN_PER_MIN: IntEnv(30, 1, 600),
@@ -79,7 +113,8 @@ export interface GatewayConfig {
   nodeEnv: 'development' | 'production' | 'test';
   host: string;
   port: number;
-  trustProxy: boolean;
+  trustProxy: false | string[];
+  hstsMaxAgeSec: number;
   publicBaseUrl: string;
   isHttps: boolean;
   allowedOrigins: Set<string>;
@@ -114,6 +149,11 @@ export interface GatewayConfig {
     scanTimeoutMs: number;
     rewriteTimeoutMs: number;
     maxQueueDepth: number;
+    globalMaxConcurrent: number;
+    actorMaxConcurrent: number;
+    actorMaxQueued: number;
+    globalRequestsPerMinute: number;
+    surgicalTimeoutMs: number;
   };
   rateLimits: {
     scanPerMin: number;
@@ -128,17 +168,23 @@ function readRegularKeyFile(filePath: string): string | null {
   if (!path.isAbsolute(trimmed)) {
     throw new Error(`DEAI_API_KEY_FILE must be an absolute path: ${trimmed}`);
   }
-  if (!existsSync(trimmed)) return null;
+  if (!existsSync(trimmed)) {
+    throw new Error(`DEAI_API_KEY_FILE does not exist: ${trimmed}`);
+  }
   const stat = lstatSync(trimmed);
   if (stat.isSymbolicLink() || !stat.isFile()) {
     throw new Error(`DEAI_API_KEY_FILE must be a regular file (not symlink): ${trimmed}`);
   }
   const content = readFileSync(trimmed, 'utf8').trim();
-  return content || null;
+  if (!content) throw new Error(`DEAI_API_KEY_FILE is empty: ${trimmed}`);
+  return content;
 }
 
 export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig {
   const parsed = RawEnvSchema.parse(env);
+  if (parsed.NODE_ENV === 'production' && !parsed.AUTH_REQUIRED && !parsed.ALLOW_ANONYMOUS) {
+    throw new Error('Production requires AUTH_REQUIRED=true or an explicit ALLOW_ANONYMOUS=true.');
+  }
   const publicBaseUrl = parsed.PUBLIC_BASE_URL.trim().replace(/\/+$/, '');
   const publicUrl = new URL(publicBaseUrl);
   const isHttps = publicUrl.protocol === 'https:';
@@ -175,6 +221,13 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
       throw new Error('OAUTH_PROVIDERS_JSON must be valid JSON.');
     }
     customProviders = z.array(CustomOAuthProviderConfigSchema).parse(rawJson);
+    const providerIds = new Set(['google', 'linuxdo', 'github']);
+    for (const provider of customProviders) {
+      if (providerIds.has(provider.id)) {
+        throw new Error(`Duplicate or reserved OAuth provider ID: ${provider.id}`);
+      }
+      providerIds.add(provider.id);
+    }
   }
 
   const anyOAuthEnabled =
@@ -202,6 +255,7 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
     host: parsed.HOST,
     port: parsed.PORT,
     trustProxy: parsed.TRUST_PROXY,
+    hstsMaxAgeSec: parsed.HSTS_MAX_AGE_SEC,
     publicBaseUrl,
     isHttps,
     allowedOrigins,
@@ -239,6 +293,11 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
       scanTimeoutMs: parsed.DEAI_SCAN_TIMEOUT_MS,
       rewriteTimeoutMs: parsed.DEAI_REWRITE_TIMEOUT_MS,
       maxQueueDepth: parsed.DEAI_MAX_QUEUE_DEPTH,
+      globalMaxConcurrent: parsed.DEAI_MAX_CONCURRENCY,
+      actorMaxConcurrent: parsed.DEAI_ACTOR_MAX_CONCURRENT,
+      actorMaxQueued: parsed.DEAI_ACTOR_MAX_QUEUED,
+      globalRequestsPerMinute: parsed.DEAI_GLOBAL_REQUESTS_PER_MINUTE,
+      surgicalTimeoutMs: parsed.DEAI_SURGICAL_TIMEOUT_MS,
     },
     rateLimits: {
       scanPerMin: parsed.RATE_LIMIT_SCAN_PER_MIN,
