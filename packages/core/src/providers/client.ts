@@ -1,0 +1,148 @@
+import type { ModelDescriptor, ProviderProfile } from '../schemas/provider.js';
+import { streamAnthropicMessages } from './adapters/anthropic-messages.js';
+import { streamGoogleGemini } from './adapters/google-gemini.js';
+import { streamOpenAiChat } from './adapters/openai-chat.js';
+import { streamOpenAiResponses } from './adapters/openai-responses.js';
+import { streamPromptFallback } from './adapters/prompt-fallback.js';
+import {
+  applyCustomHeaders,
+  mapHttpError,
+  normalizeBaseUrl,
+  ProviderError,
+  redactSecret,
+  type LlmStreamEvent,
+  type LlmStreamRequest,
+} from './types.js';
+
+export function streamLlmCompletion(req: LlmStreamRequest): AsyncGenerator<LlmStreamEvent> {
+  switch (req.profile.wireFormat) {
+    case 'openai-chat':
+      return streamOpenAiChat(req);
+    case 'openai-responses':
+      return streamOpenAiResponses(req);
+    case 'anthropic-messages':
+      return streamAnthropicMessages(req);
+    case 'google-gemini':
+      return streamGoogleGemini(req);
+    case 'prompt-fallback':
+      return streamPromptFallback(req);
+  }
+}
+
+interface RawModelsListResponse {
+  data?: Array<{ id?: string; name?: string }>;
+  models?: Array<{ name?: string; displayName?: string }>;
+}
+
+/**
+ * Fetches live model catalog from the user's configured provider endpoint (自定义代理, OpenAI,
+ * OpenRouter, Gemini, DeepSeek, Ollama, etc.) directly from the browser.
+ */
+export async function fetchProviderModels(
+  profile: ProviderProfile,
+  signal?: AbortSignal,
+): Promise<ModelDescriptor[]> {
+  const baseUrl = normalizeBaseUrl(profile.baseUrl);
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  let endpoint: string;
+
+  if (profile.wireFormat === 'google-gemini') {
+    const apiPrefix =
+      baseUrl.endsWith('/v1beta') || baseUrl.endsWith('/v1') ? baseUrl : `${baseUrl}/v1beta`;
+    endpoint = `${apiPrefix}/models`;
+    if (profile.apiKey.trim()) {
+      headers['x-goog-api-key'] = profile.apiKey.trim();
+    }
+  } else if (profile.wireFormat === 'anthropic-messages') {
+    const apiPrefix = baseUrl.endsWith('/v1') ? baseUrl : `${baseUrl}/v1`;
+    endpoint = `${apiPrefix}/models`;
+    if (profile.apiKey.trim()) {
+      headers['x-api-key'] = profile.apiKey.trim();
+    }
+    headers['anthropic-version'] = '2023-06-01';
+    if (profile.anthropicDirectBrowserAccess) {
+      headers['anthropic-dangerous-direct-browser-access'] = 'true';
+    }
+  } else {
+    endpoint = baseUrl.endsWith('/models') ? baseUrl : `${baseUrl}/models`;
+    if (profile.apiKey.trim()) {
+      headers.Authorization = `Bearer ${profile.apiKey.trim()}`;
+    }
+  }
+  applyCustomHeaders(headers, profile);
+
+  let response: Response;
+  try {
+    response = await fetch(endpoint, { method: 'GET', headers, signal });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new ProviderError(
+      `拉取模型列表失败（网络或 CORS 拦截）：${redactSecret(msg, profile.apiKey)}`,
+      'CORS_OR_NETWORK',
+    );
+  }
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    throw mapHttpError(response.status, text, profile.apiKey);
+  }
+
+  const json = (await response.json()) as RawModelsListResponse;
+  const list: ModelDescriptor[] = [];
+  const seen = new Set<string>();
+
+  for (const item of json.data ?? []) {
+    const id = item.id?.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    list.push({
+      id,
+      label: item.name?.trim() || id,
+      supportsTools: profile.wireFormat !== 'prompt-fallback',
+      supportsReasoning: /reasoner|o1|o3|o4|r1|thinking|opus|sonnet-4|gemini-2\.5|gpt-5/i.test(id),
+      supportsStreaming: true,
+    });
+  }
+
+  for (const item of json.models ?? []) {
+    const rawId = item.name?.trim().replace(/^models\//, '');
+    if (!rawId || seen.has(rawId)) continue;
+    seen.add(rawId);
+    list.push({
+      id: rawId,
+      label: item.displayName?.trim() || rawId,
+      supportsTools: true,
+      supportsReasoning: /2\.5|thinking|pro/i.test(rawId),
+      supportsStreaming: true,
+    });
+  }
+
+  return list.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+export async function testProviderConnection(
+  profile: ProviderProfile,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; latencyMs: number; sample: string }> {
+  const t0 = performance.now();
+  let sample = '';
+  for await (const ev of streamLlmCompletion({
+    profile: {
+      ...profile,
+      supportsTools: false,
+      parameters: { ...profile.parameters, maxTokens: 32, temperature: 0 },
+    },
+    messages: [{ role: 'user', content: 'Reply with OK only.' }],
+    signal,
+  })) {
+    if (ev.type === 'text_delta') {
+      sample += ev.delta;
+      if (sample.length >= 24) break;
+    }
+  }
+  return {
+    ok: true,
+    latencyMs: Math.round(performance.now() - t0),
+    sample: sample.trim() || 'OK',
+  };
+}

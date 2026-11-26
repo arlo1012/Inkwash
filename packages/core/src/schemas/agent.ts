@@ -1,0 +1,98 @@
+import { z } from 'zod';
+import { ParagraphRangeSchema } from './deai.js';
+
+export const AgentExecutionModeSchema = z.enum(['auto', 'step']);
+export type AgentExecutionMode = z.infer<typeof AgentExecutionModeSchema>;
+
+export const AgentToolNameSchema = z.enum([
+  'get_article_state',
+  'scan_article',
+  'patch_paragraphs',
+  'replace_article',
+  'run_deai_rewrite',
+  'run_deai_patch',
+]);
+export type AgentToolName = z.infer<typeof AgentToolNameSchema>;
+
+export const GetArticleStateArgsSchema = z.object({
+  fromParagraph: z.number().int().min(1).optional(),
+  toParagraph: z.number().int().min(1).optional(),
+});
+export type GetArticleStateArgs = z.infer<typeof GetArticleStateArgsSchema>;
+
+export const ScanArticleArgsSchema = z.object({
+  attempt: z.number().int().min(0).max(10).optional(),
+  includeParagraphs: z.boolean().default(true),
+  reason: z.string().max(160).optional(),
+});
+export type ScanArticleArgs = z.infer<typeof ScanArticleArgsSchema>;
+
+export const ParagraphPatchItemSchema = z
+  .object({
+    from: z.number().int().min(1),
+    to: z.number().int().min(1).optional(),
+    newText: z.string().min(1),
+  })
+  .refine((v) => v.to === undefined || v.to >= v.from, {
+    message: 'to must be >= from',
+  });
+export type ParagraphPatchItem = z.infer<typeof ParagraphPatchItemSchema>;
+
+export const PatchParagraphsArgsSchema = z.object({
+  patches: z.array(ParagraphPatchItemSchema).min(1).max(30),
+  summary: z.string().min(1).max(200),
+  kind: z.enum(['self-fix', 'verify-fix', 'trim']).default('self-fix'),
+});
+export type PatchParagraphsArgs = z.infer<typeof PatchParagraphsArgsSchema>;
+
+export const ReplaceArticleArgsSchema = z.object({
+  content: z.string().min(10).max(30000),
+  summary: z.string().min(1).max(200),
+  kind: z.enum(['trim', 'self-fix', 'verify-fix']).default('trim'),
+});
+export type ReplaceArticleArgs = z.infer<typeof ReplaceArticleArgsSchema>;
+
+export const RunDeaiRewriteArgsSchema = z.object({
+  force: z.boolean().default(false),
+  reason: z.string().max(200).optional(),
+});
+export type RunDeaiRewriteArgs = z.infer<typeof RunDeaiRewriteArgsSchema>;
+
+export const RunDeaiPatchArgsSchema = z.object({
+  segments: z.array(ParagraphRangeSchema).min(1).max(12),
+  aggressive: z.boolean().default(true),
+  bestOf: z.number().int().min(1).max(4).optional(),
+  reason: z.string().max(200).optional(),
+});
+export type RunDeaiPatchArgs = z.infer<typeof RunDeaiPatchArgsSchema>;
+
+export const ToolCallRecordSchema = z.object({
+  id: z.string(),
+  name: AgentToolNameSchema,
+  argsJson: z.string(),
+  status: z.enum(['pending', 'awaiting_approval', 'running', 'succeeded', 'rejected', 'failed']),
+  summary: z.string().optional(),
+  resultJson: z.string().optional(),
+  createdRevisionId: z.string().nullable().optional(),
+  error: z.string().optional(),
+  durationMs: z.number().int().optional(),
+});
+export type ToolCallRecord = z.infer<typeof ToolCallRecordSchema>;
+
+export const ChatTurnSchema = z.object({
+  id: z.string(),
+  role: z.enum(['user', 'assistant', 'system']),
+  content: z.string(),
+  reasoning: z.string().optional(),
+  toolCalls: z.array(ToolCallRecordSchema).default([]),
+  linkedRevisionIds: z.array(z.string()).default([]),
+  usage: z
+    .object({
+      inputTokens: z.number().int().optional(),
+      outputTokens: z.number().int().optional(),
+    })
+    .optional(),
+  error: z.string().optional(),
+  createdAt: z.string(),
+});
+export type ChatTurn = z.infer<typeof ChatTurnSchema>;

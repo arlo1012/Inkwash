@@ -1,0 +1,152 @@
+import { z } from 'zod';
+import { RawScanResponseSchema } from './scan.js';
+
+export const GatewayScanRequestSchema = z.object({
+  text: z.string().min(10).max(30000),
+  include_windows: z.boolean().default(true),
+  include_paragraphs: z.boolean().default(true),
+  window_chars: z.number().int().min(120).max(600).default(265),
+  top_k_paragraphs: z.number().int().min(1).max(30).default(12),
+  temp: z.number().min(0.1).max(2.0).default(0.9),
+});
+export type GatewayScanRequest = z.infer<typeof GatewayScanRequestSchema>;
+
+export const GatewayRewriteJobRequestSchema = z.object({
+  text: z.string().min(10).max(30000),
+  prev_context: z.string().max(1000).default(''),
+  chunk_chars: z.number().int().min(400).max(2200).default(1200),
+  temperature: z.number().min(0).max(1.2).default(0.65),
+  top_p: z.number().min(0.1).max(1.0).default(0.92),
+  repetition_penalty: z.number().min(1.0).max(1.3).default(1.04),
+  surgical_second_pass: z.boolean().default(true),
+  surgical_threshold: z.number().min(0.2).max(0.95).default(0.38),
+  surgical_temperature: z.number().min(0).max(1.2).default(0.78),
+  surgical_max_rounds: z.number().int().min(1).max(3).default(3),
+  surgical_best_of: z.number().int().min(1).max(4).default(4),
+  surgical_max_blocks: z.number().int().min(1).max(20).default(12),
+  max_elapsed_sec: z.number().int().min(30).max(540).default(240),
+  coalesce_micro_paragraphs: z.boolean().default(true),
+  return_jev_scores: z.boolean().default(true),
+  preserve_frontmatter: z.boolean().default(false),
+});
+export type GatewayRewriteJobRequest = z.infer<typeof GatewayRewriteJobRequestSchema>;
+
+export const RawRewriteResponseSchema = z.object({
+  rewritten_text: z.string(),
+  n_chunks: z.number().int().optional(),
+  pass1_retried_chunks: z.number().int().optional(),
+  surgical_patched_blocks: z.number().int().optional(),
+  surgical_total_blocks: z.number().int().optional(),
+  surgical_rounds_used: z.number().int().optional(),
+  surgical_budget_stopped: z.boolean().optional(),
+  char_similarity: z.number().optional(),
+  elapsed_sec: z.number().optional(),
+  jev_before: RawScanResponseSchema.nullable().optional(),
+  jev_after: RawScanResponseSchema.nullable().optional(),
+});
+export type RawRewriteResponse = z.infer<typeof RawRewriteResponseSchema>;
+
+export const GatewaySurgicalRequestSchema = z.object({
+  text: z.string().min(10).max(4000),
+  prev_context: z.string().max(1000).default(''),
+  temperature: z.number().min(0).max(1.2).default(0.78),
+  top_p: z.number().min(0.1).max(1.0).default(0.92),
+  repetition_penalty: z.number().min(1.0).max(1.3).default(1.04),
+  best_of: z.number().int().min(1).max(4).default(4),
+  aggressive: z.boolean().default(true),
+  return_jev_scores: z.boolean().default(true),
+});
+export type GatewaySurgicalRequest = z.infer<typeof GatewaySurgicalRequestSchema>;
+
+export const GatewaySurgicalBatchRequestSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        text: z.string().min(10).max(4000),
+        prev_context: z.string().max(1000).default(''),
+      }),
+    )
+    .min(1)
+    .max(12),
+  temperature: z.number().min(0).max(1.2).default(0.78),
+  top_p: z.number().min(0.1).max(1.0).default(0.92),
+  repetition_penalty: z.number().min(1.0).max(1.3).default(1.04),
+  best_of: z.number().int().min(1).max(4).default(4),
+  aggressive: z.boolean().default(true),
+  return_jev_scores: z.boolean().default(true),
+});
+export type GatewaySurgicalBatchRequest = z.infer<typeof GatewaySurgicalBatchRequestSchema>;
+
+export const RawSurgicalBatchResponseSchema = z.object({
+  results: z.array(
+    z.object({
+      index: z.number().int(),
+      rewritten_text: z.string(),
+      char_similarity: z.number().nullable().optional(),
+      jev_before_ai: z.number().nullable().optional(),
+      jev_after_ai: z.number().nullable().optional(),
+      jev_before_sp: z.number().nullable().optional(),
+      jev_after_sp: z.number().nullable().optional(),
+    }),
+  ),
+  count: z.number().int(),
+  elapsed_sec: z.number().optional(),
+});
+export type RawSurgicalBatchResponse = z.infer<typeof RawSurgicalBatchResponseSchema>;
+
+export const RewriteJobStateSchema = z.object({
+  jobId: z.string(),
+  status: z.enum(['queued', 'running', 'completed', 'failed', 'cancelled']),
+  queuePosition: z.number().int().min(0).default(0),
+  createdAt: z.string(),
+  startedAt: z.string().nullable().default(null),
+  finishedAt: z.string().nullable().default(null),
+  elapsedMs: z.number().int().default(0),
+  error: z.string().nullable().default(null),
+  errorCode: z.string().nullable().default(null),
+  result: RawRewriteResponseSchema.nullable().default(null),
+});
+export type RewriteJobState = z.infer<typeof RewriteJobStateSchema>;
+
+export const GatewayHealthResponseSchema = z.object({
+  ok: z.boolean(),
+  status: z.enum(['ready', 'initializing']).default('ready'),
+  configured: z.boolean().default(false),
+});
+export type GatewayHealthResponse = z.infer<typeof GatewayHealthResponseSchema>;
+
+export const AuthProviderIdSchema = z
+  .string()
+  .min(1)
+  .max(40)
+  .regex(/^[a-z0-9][a-z0-9_-]*$/, 'Invalid auth provider identifier');
+export type AuthProviderId = z.infer<typeof AuthProviderIdSchema>;
+
+export const OAuthProviderDescriptorSchema = z.object({
+  id: AuthProviderIdSchema,
+  label: z.string(),
+  buttonLabel: z.string(),
+  icon: z.string().default('oauth'),
+  enabled: z.boolean(),
+  badge: z.string().optional(),
+});
+export type OAuthProviderDescriptor = z.infer<typeof OAuthProviderDescriptorSchema>;
+
+export const AuthUserSchema = z.object({
+  id: z.string(),
+  provider: AuthProviderIdSchema,
+  name: z.string(),
+  username: z.string().optional(),
+  email: z.string().optional(),
+  avatarUrl: z.string().optional(),
+  trustLevel: z.number().int().optional(),
+});
+export type AuthUser = z.infer<typeof AuthUserSchema>;
+
+export const GatewayCapabilitiesSchema = z.object({
+  authRequired: z.boolean(),
+  oauthProviders: z.array(OAuthProviderDescriptorSchema),
+  deaiConfigured: z.boolean(),
+  user: AuthUserSchema.nullable(),
+});
+export type GatewayCapabilities = z.infer<typeof GatewayCapabilitiesSchema>;

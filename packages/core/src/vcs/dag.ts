@@ -1,0 +1,325 @@
+import type { DeaiPolicyConfig, FidelityDiff, ScanReport } from '../schemas/deai.js';
+import type { RevisionActor, RevisionNode, WorkspaceProject } from '../schemas/vcs.js';
+import { parseParagraphs } from '../deai/paragraphs.js';
+import { defaultDeaiPolicy } from '../deai/presets.js';
+import { computeTextSimilarity } from '../deai/quality.js';
+
+function shortHashFromSeed(seed: string): string {
+  // Deterministic 7-char hex hash (FNV-1a 32-bit) suitable for compact Git-like commit IDs
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i += 1) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0').slice(0, 7);
+}
+
+export function createId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  }
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function createWorkspaceProject(params: {
+  id?: string;
+  projectId?: string;
+  relativePath?: string | null;
+  title: string;
+  initialContent: string;
+  policy?: DeaiPolicyConfig;
+  hasPolicyOverride?: boolean;
+  knownEntities?: string[];
+  fileEntities?: string[];
+  lastSyncedContentHash?: string | null;
+  lastSyncedAt?: string | null;
+}): WorkspaceProject {
+  const now = new Date().toISOString();
+  const projectId = params.id ?? createId('proj');
+  const revId = createId('rev');
+  const content = params.initialContent.replace(/\r\n/g, '\n').trim();
+  const paragraphs = parseParagraphs(content);
+  const policy = params.policy ?? defaultDeaiPolicy('all-green', 'llm-first');
+
+  const rootRev: RevisionNode = {
+    id: revId,
+    shortHash: shortHashFromSeed(`${projectId}:${revId}:${content.length}`),
+    parentId: null,
+    branch: 'main',
+    actor: 'user',
+    message: '初始原稿',
+    content,
+    charCount: content.length,
+    paragraphCount: paragraphs.length,
+    modeSnapshot: {
+      deaiMode: policy.deaiMode,
+      targetLevel: policy.targetLevel,
+      attempt: 0,
+    },
+    linkedTurnId: null,
+    scanReport: null,
+    fidelityDiff: null,
+    similarityFromParent: null,
+    warnings: [],
+    createdAt: now,
+  };
+
+  return {
+    id: projectId,
+    title: params.title.trim() || '未命名文章',
+    ...(params.projectId ? { projectId: params.projectId } : {}),
+    ...(params.relativePath !== undefined ? { relativePath: params.relativePath } : {}),
+    currentBranch: 'main',
+    headRevisionId: revId,
+    branches: [
+      {
+        name: 'main',
+        headRevisionId: revId,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+    revisions: { [revId]: rootRev },
+    policy,
+    hasPolicyOverride: params.hasPolicyOverride ?? false,
+    knownEntities: params.knownEntities ?? [],
+    fileEntities: params.fileEntities ?? [],
+    ...(params.lastSyncedContentHash !== undefined
+      ? { lastSyncedContentHash: params.lastSyncedContentHash }
+      : {}),
+    ...(params.lastSyncedAt !== undefined ? { lastSyncedAt: params.lastSyncedAt } : {}),
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function getHeadRevision(project: WorkspaceProject): RevisionNode {
+  const head = project.revisions[project.headRevisionId];
+  if (!head) {
+    throw new Error(`找不到当前工作节点 ${project.headRevisionId}`);
+  }
+  return head;
+}
+
+export function commitRevision(
+  project: WorkspaceProject,
+  params: {
+    content: string;
+    actor: RevisionActor;
+    message: string;
+    linkedTurnId?: string | null;
+    scanReport?: ScanReport | null;
+    fidelityDiff?: FidelityDiff | null;
+    warnings?: string[];
+    attempt?: number;
+  },
+): { project: WorkspaceProject; revision: RevisionNode } {
+  const now = new Date().toISOString();
+  const parent = getHeadRevision(project);
+  const normalizedContent = params.content.replace(/\r\n/g, '\n').trim();
+  const revId = createId('rev');
+  const paragraphs = parseParagraphs(normalizedContent);
+  const similarity = computeTextSimilarity(parent.content, normalizedContent);
+
+  const revision: RevisionNode = {
+    id: revId,
+    shortHash: shortHashFromSeed(`${parent.id}:${revId}:${normalizedContent.slice(0, 64)}`),
+    parentId: parent.id,
+    branch: project.currentBranch,
+    actor: params.actor,
+    message: params.message.slice(0, 300),
+    content: normalizedContent,
+    charCount: normalizedContent.length,
+    paragraphCount: paragraphs.length,
+    modeSnapshot: {
+      deaiMode: project.policy.deaiMode,
+      targetLevel: project.policy.targetLevel,
+      attempt: params.attempt ?? parent.modeSnapshot?.attempt ?? 0,
+    },
+    linkedTurnId: params.linkedTurnId ?? null,
+    scanReport: params.scanReport ?? null,
+    fidelityDiff: params.fidelityDiff ?? null,
+    similarityFromParent: similarity,
+    warnings: params.warnings ?? [],
+    createdAt: now,
+  };
+
+  const branches = project.branches.map((b) =>
+    b.name === project.currentBranch ? { ...b, headRevisionId: revId, updatedAt: now } : b,
+  );
+
+  return {
+    revision,
+    project: {
+      ...project,
+      headRevisionId: revId,
+      branches,
+      revisions: {
+        ...project.revisions,
+        [revId]: revision,
+      },
+      updatedAt: now,
+    },
+  };
+}
+
+export function attachScanToRevision(
+  project: WorkspaceProject,
+  revisionId: string,
+  scanReport: ScanReport,
+): WorkspaceProject {
+  const target = project.revisions[revisionId];
+  if (!target) return project;
+  return {
+    ...project,
+    revisions: {
+      ...project.revisions,
+      [revisionId]: {
+        ...target,
+        scanReport,
+        modeSnapshot: {
+          deaiMode: scanReport.routing.policy.deaiMode,
+          targetLevel: scanReport.routing.policy.targetLevel,
+          attempt: scanReport.routing.policy.attempt,
+        },
+      },
+    },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function checkoutBranch(project: WorkspaceProject, branchName: string): WorkspaceProject {
+  const branch = project.branches.find((b) => b.name === branchName);
+  if (!branch) {
+    throw new Error(`分支不存在：${branchName}`);
+  }
+  return {
+    ...project,
+    currentBranch: branch.name,
+    headRevisionId: branch.headRevisionId,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function checkoutRevision(project: WorkspaceProject, revisionId: string): WorkspaceProject {
+  const rev = project.revisions[revisionId];
+  if (!rev) {
+    throw new Error(`版本节点不存在：${revisionId}`);
+  }
+  // If checking out a branch head, switch to that branch; otherwise stay on its branch and move HEAD
+  const matchingBranch = project.branches.find((b) => b.headRevisionId === revisionId);
+  return {
+    ...project,
+    currentBranch: matchingBranch ? matchingBranch.name : rev.branch,
+    headRevisionId: revisionId,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function createBranchFromRevision(
+  project: WorkspaceProject,
+  fromRevisionId: string,
+  branchName: string,
+): WorkspaceProject {
+  const cleanName = branchName.trim().replace(/[^\w\u4e00-\u9fa5\-/]/gu, '-');
+  if (!cleanName) {
+    throw new Error('分支名称不能为空');
+  }
+  if (project.branches.some((b) => b.name === cleanName)) {
+    throw new Error(`分支名已存在：${cleanName}`);
+  }
+  if (!project.revisions[fromRevisionId]) {
+    throw new Error(`基线版本不存在：${fromRevisionId}`);
+  }
+  const now = new Date().toISOString();
+  return {
+    ...project,
+    currentBranch: cleanName,
+    headRevisionId: fromRevisionId,
+    branches: [
+      ...project.branches,
+      {
+        name: cleanName,
+        headRevisionId: fromRevisionId,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+    updatedAt: now,
+  };
+}
+
+export function getRootRevision(project: WorkspaceProject): RevisionNode {
+  const all = Object.values(project.revisions);
+  const root = all.find((r) => r.parentId === null);
+  return root ?? getHeadRevision(project);
+}
+
+/**
+ * Returns chronological ancestor chain from root v0 to target revisionId (inclusive).
+ */
+export function getRevisionLineage(project: WorkspaceProject, revisionId: string): RevisionNode[] {
+  const chain: RevisionNode[] = [];
+  const visited = new Set<string>();
+  let cursor: RevisionNode | undefined = project.revisions[revisionId];
+  while (cursor && !visited.has(cursor.id)) {
+    visited.add(cursor.id);
+    chain.push(cursor);
+    cursor = cursor.parentId ? project.revisions[cursor.parentId] : undefined;
+  }
+  return chain.reverse();
+}
+
+export interface CommitGraphRow {
+  revision: RevisionNode;
+  lane: number;
+  parentLane: number | null;
+  branchHeads: string[];
+  isHead: boolean;
+}
+
+/**
+ * Computes deterministic swimlane coordinates (newest first) for rendering a Git-like
+ * commit graph SVG alongside the revision history list.
+ */
+export function computeCommitGraphLayout(project: WorkspaceProject): CommitGraphRow[] {
+  const all = Object.values(project.revisions).sort(
+    (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+  );
+
+  const branchOrder = new Map<string, number>();
+  branchOrder.set('main', 0);
+  let nextLane = 1;
+  for (const b of project.branches) {
+    if (!branchOrder.has(b.name)) {
+      branchOrder.set(b.name, nextLane);
+      nextLane += 1;
+    }
+  }
+  for (const r of all) {
+    if (!branchOrder.has(r.branch)) {
+      branchOrder.set(r.branch, nextLane);
+      nextLane += 1;
+    }
+  }
+
+  const headsByRev = new Map<string, string[]>();
+  for (const b of project.branches) {
+    const list = headsByRev.get(b.headRevisionId) ?? [];
+    list.push(b.name);
+    headsByRev.set(b.headRevisionId, list);
+  }
+
+  return all.map((revision) => {
+    const lane = branchOrder.get(revision.branch) ?? 0;
+    const parent = revision.parentId ? project.revisions[revision.parentId] : undefined;
+    const parentLane = parent ? (branchOrder.get(parent.branch) ?? 0) : null;
+    return {
+      revision,
+      lane,
+      parentLane,
+      branchHeads: headsByRev.get(revision.id) ?? [],
+      isHead: revision.id === project.headRevisionId,
+    };
+  });
+}

@@ -1,0 +1,29 @@
+{
+  "name": "deai-studio-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @deai-studio/gateway --filter @deai-studio/web dev",
+    "start:lan": "pnpm --parallel --filter @deai-studio/gateway start --filter @deai-studio/web preview",
+    "dev:gateway": "pnpm --filter @deai-studio/gateway dev",
+    "dev:web": "pnpm --filter @deai-studio/web dev",
+    "build": "pnpm --filter @deai-studio/core build && pnpm --filter @deai-studio/gateway build && pnpm --filter @deai-studio/web build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint .",
+    "format:check": "prettier --check .",
+    "test": "pnpm --filter @deai-studio/core test && pnpm --filter @deai-studio/gateway test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.2",
+    "eslint": "^9.39.2",
+    "prettier": "^3.6.2",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.49.0",
+    "vitest": "^4.0.14"
+  }
+}

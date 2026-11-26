@@ -1,0 +1,277 @@
+import { z } from 'zod';
+import {
+  DeaiModeSchema,
+  ParagraphRangeSchema,
+  RoutingRouteSchema,
+  TargetLevelSchema,
+} from './policy.js';
+
+export const RawWindowItemSchema = z.object({
+  index: z.number().int(),
+  chars: z.number().int(),
+  start_char: z.number().int().optional(),
+  end_char: z.number().int().optional(),
+  ai_prob: z.number(),
+  preview: z.string().default(''),
+});
+
+export const RawParagraphItemSchema = z.object({
+  para_index: z.number().int(),
+  start_char: z.number().int().optional(),
+  end_char: z.number().int().optional(),
+  ai_prob: z.number(),
+  top_category: z.string(),
+  top_category_label: z.string().optional(),
+  top_category_prob: z.number().optional(),
+  preview: z.string().default(''),
+});
+
+export const RawSpeakerHotspotSchema = z.object({
+  index: z.number().int(),
+  chars: z.number().int(),
+  start_char: z.number().int().optional(),
+  end_char: z.number().int().optional(),
+  speaker_error_prob: z.number(),
+  preview: z.string().default(''),
+});
+
+export const RawDefectSummarySchema = z.object({
+  evaluated_paragraphs: z.number().int().default(0),
+  flagged_paragraphs: z.number().int().default(0),
+  macro_bloat_paragraphs: z.number().int().default(0),
+  style_ai_paragraphs: z.number().int().default(0),
+  macro_bloat_ratio: z.number().default(0),
+  macro_bloat_share_of_flagged: z.number().default(0),
+  category_counts: z.record(z.string(), z.number()).default({}),
+  macro_bloat_spans: z.array(RawParagraphItemSchema).default([]),
+});
+
+export const RawScanResponseSchema = z.object({
+  chars: z.number().int(),
+  segment_ai_prob: z.number(),
+  segment_ai_max: z.number().optional(),
+  speaker_error_prob: z.number().optional(),
+  speaker_hotspots: z.array(RawSpeakerHotspotSchema).optional(),
+  sent_len_median: z.number().optional(),
+  sent_len_std: z.number().optional(),
+  elapsed_sec: z.number().optional(),
+  window_265: z
+    .object({
+      count: z.number().int(),
+      avg_ai_prob: z.number().nullable().optional(),
+      max_ai_prob: z.number().nullable().optional(),
+      pass_rate_lt05: z.number().nullable().optional(),
+      windows: z.array(RawWindowItemSchema).default([]),
+    })
+    .optional(),
+  paragraphs: z.array(RawParagraphItemSchema).optional(),
+  defect_summary: RawDefectSummarySchema.optional(),
+});
+export type RawScanResponse = z.infer<typeof RawScanResponseSchema>;
+
+export const AlignedWindowSchema = z.object({
+  index: z.number().int(),
+  chars: z.number().int(),
+  aiProb: z.number(),
+  startChar: z.number().int().optional(),
+  endChar: z.number().int().optional(),
+  aligned: z.boolean(),
+  paragraphs: z.array(z.number().int()),
+  range: ParagraphRangeSchema.nullable(),
+  preview: z.string(),
+});
+export type AlignedWindow = z.infer<typeof AlignedWindowSchema>;
+
+export const AlignedParagraphSchema = z.object({
+  paraIndex: z.number().int(),
+  aiProb: z.number(),
+  topCategory: z.string(),
+  topCategoryLabel: z.string(),
+  topCategoryProb: z.number().nullable(),
+  startChar: z.number().int().optional(),
+  endChar: z.number().int().optional(),
+  aligned: z.boolean(),
+  paragraphs: z.array(z.number().int()),
+  range: ParagraphRangeSchema.nullable(),
+  preview: z.string(),
+});
+export type AlignedParagraph = z.infer<typeof AlignedParagraphSchema>;
+
+export const AlignedSpeakerHotspotSchema = z.object({
+  index: z.number().int(),
+  chars: z.number().int(),
+  speakerErrorProb: z.number(),
+  startChar: z.number().int().optional(),
+  endChar: z.number().int().optional(),
+  aligned: z.boolean(),
+  paragraphs: z.array(z.number().int()),
+  range: ParagraphRangeSchema.nullable(),
+  preview: z.string(),
+});
+export type AlignedSpeakerHotspot = z.infer<typeof AlignedSpeakerHotspotSchema>;
+
+export const DefectSummarySchema = z.object({
+  evaluatedParagraphs: z.number().int(),
+  flaggedParagraphs: z.number().int(),
+  macroBloatParagraphs: z.number().int(),
+  styleAiParagraphs: z.number().int(),
+  macroBloatRatio: z.number(),
+  macroBloatShareOfFlagged: z.number(),
+  categoryCounts: z.record(z.string(), z.number()),
+  macroBloatSpans: z.array(AlignedParagraphSchema),
+});
+export type DefectSummary = z.infer<typeof DefectSummarySchema>;
+
+export const ScanSummarySchema = z.object({
+  chars: z.number().int(),
+  segmentAiProb: z.number(),
+  segmentAiMax: z.number().nullable(),
+  speakerErrorProb: z.number().nullable(),
+  sentLenMedian: z.number().nullable(),
+  sentLenStd: z.number().nullable(),
+  windowCount: z.number().int(),
+  windowAvgAiProb: z.number().nullable(),
+  windowMaxAiProb: z.number().nullable(),
+  windowPassRateLt05: z.number().nullable(),
+});
+export type ScanSummary = z.infer<typeof ScanSummarySchema>;
+
+export const ProblemSpotSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('window'),
+    windowIndex: z.number().int(),
+    range: ParagraphRangeSchema.nullable(),
+    aiProb: z.number(),
+    label: z.string(),
+    preview: z.string(),
+  }),
+  z.object({
+    kind: z.literal('paragraph'),
+    paraIndex: z.number().int(),
+    range: ParagraphRangeSchema.nullable(),
+    aiProb: z.number(),
+    category: z.string(),
+    label: z.string(),
+    categoryProb: z.number().nullable(),
+    preview: z.string(),
+  }),
+]);
+export type ProblemSpot = z.infer<typeof ProblemSpotSchema>;
+
+export const RoutingRecommendationSchema = z.object({
+  route: RoutingRouteSchema,
+  targetMet: z.boolean(),
+  policy: z.object({
+    targetLevel: TargetLevelSchema,
+    targetLevelLabel: z.string(),
+    deaiMode: DeaiModeSchema,
+    deaiModeLabel: z.string(),
+    maxLlmAttempts: z.number().int(),
+    attempt: z.number().int(),
+    thresholds: z.object({
+      skipThresholdSegment: z.number(),
+      skipThresholdWindowMax: z.number(),
+      targetWindowPassRate: z.number(),
+    }),
+  }),
+  problemSpots: z.array(ProblemSpotSchema),
+  suggestedParagraphs: z.array(ParagraphRangeSchema).optional(),
+  macroBloatParagraphs: z.array(ParagraphRangeSchema).optional(),
+  nextAttempt: z.number().int().optional(),
+  remainingLlmAttempts: z.number().int().optional(),
+  label: z.string(),
+  reason: z.string(),
+  nextStep: z.string(),
+  metrics: z.object({
+    segProb: z.number(),
+    winMax: z.number(),
+    hotWindowCount: z.number().int(),
+    windowPassRateAtTarget: z.number().nullable(),
+    macroBloatRatio: z.number(),
+    macroBloatParagraphs: z.number().int(),
+  }),
+});
+export type RoutingRecommendation = z.infer<typeof RoutingRecommendationSchema>;
+
+export const ScanReportSchema = z.object({
+  scannedAt: z.string(),
+  elapsedMs: z.number().optional(),
+  serviceElapsedSec: z.number().nullable().optional(),
+  totalParagraphs: z.number().int(),
+  summary: ScanSummarySchema,
+  windows: z.array(AlignedWindowSchema),
+  paragraphs: z.array(AlignedParagraphSchema),
+  speakerHotspots: z.array(AlignedSpeakerHotspotSchema),
+  defectSummary: DefectSummarySchema.nullable().optional(),
+  routing: RoutingRecommendationSchema,
+});
+export type ScanReport = z.infer<typeof ScanReportSchema>;
+
+export const FidelityDiffSchema = z.object({
+  missingEntities: z.array(z.object({ name: z.string(), before: z.number(), after: z.number() })),
+  droppedEntities: z.array(z.object({ name: z.string(), before: z.number(), after: z.number() })),
+  missingNumbers: z.array(z.object({ token: z.string(), before: z.number() })),
+  timeShift: z
+    .object({
+      dropped: z.array(z.string()),
+      added: z.array(z.string()),
+    })
+    .nullable(),
+  pronounLeak: z
+    .object({
+      count: z.number().int(),
+      snippets: z.array(z.string()),
+    })
+    .nullable(),
+  injectedCoarse: z.array(z.string()),
+  paragraphCollapse: z
+    .object({
+      origLines: z.number().int(),
+      outLines: z.number().int(),
+      maxOrigLine: z.number().int(),
+      maxOutLine: z.number().int(),
+      maxOutCommas: z.number().int(),
+    })
+    .nullable(),
+  dialogueShift: z
+    .object({
+      before: z.number().int(),
+      after: z.number().int(),
+    })
+    .nullable(),
+  summaryLines: z.array(z.string()),
+});
+export type FidelityDiff = z.infer<typeof FidelityDiffSchema>;
+
+export const DegenerationIssueSchema = z.object({
+  code: z.string(),
+  severe: z.boolean().optional(),
+  message: z.string(),
+});
+
+export const DegenerationResultSchema = z.object({
+  severe: z.boolean(),
+  issues: z.array(DegenerationIssueSchema),
+});
+export type DegenerationResult = z.infer<typeof DegenerationResultSchema>;
+
+export const RewriteEffectivenessSchema = z.object({
+  effective: z.boolean(),
+  grade: z.enum([
+    'clean_pass',
+    'improved_with_fidelity_warnings',
+    'improved',
+    'ineffective',
+    'fidelity_degraded',
+    'unscored',
+  ]),
+  segBefore: z.number().nullable(),
+  segAfter: z.number().nullable(),
+  segDrop: z.number().nullable(),
+  winPassBefore: z.number().nullable(),
+  winPassAfter: z.number().nullable(),
+  winPassGain: z.number().nullable(),
+  similarity: z.number().nullable(),
+  reason: z.string(),
+});
+export type RewriteEffectiveness = z.infer<typeof RewriteEffectivenessSchema>;

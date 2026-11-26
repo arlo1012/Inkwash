@@ -1,0 +1,111 @@
+import {
+  createId,
+  createProfileFromPreset,
+  ProviderProfileSchema,
+  type ProviderProfile,
+} from '@deai-studio/core';
+import { z } from 'zod';
+
+const PROFILES_STORAGE_KEY = 'deai-studio:llm-profiles:v1';
+const ACTIVE_PROFILE_KEY = 'deai-studio:active-llm-profile:v1';
+const SESSION_KEYS_STORAGE_KEY = 'deai-studio:llm-session-keys:v1';
+
+interface StoredSessionKeys {
+  [profileId: string]: string;
+}
+
+function readSessionKeyMap(): StoredSessionKeys {
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_KEYS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as StoredSessionKeys)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSessionKeyMap(map: StoredSessionKeys): void {
+  try {
+    window.sessionStorage.setItem(SESSION_KEYS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore private-mode storage quota failures
+  }
+}
+
+/**
+ * Loads all client-side LLM provider profiles.
+ * Security boundary: these profiles and API keys exist strictly in the browser
+ * and are NEVER transmitted to our backend gateway.
+ */
+export function loadProviderProfiles(): {
+  profiles: ProviderProfile[];
+  activeProfileId: string;
+} {
+  const sessionKeys = readSessionKeyMap();
+  let profiles: ProviderProfile[] = [];
+
+  try {
+    const raw = window.localStorage.getItem(PROFILES_STORAGE_KEY);
+    if (raw) {
+      const parsed = z.array(ProviderProfileSchema).safeParse(JSON.parse(raw));
+      if (parsed.success) {
+        profiles = parsed.data.map((p) =>
+          p.keyStorage === 'session' ? { ...p, apiKey: sessionKeys[p.id] ?? '' } : p,
+        );
+      }
+    }
+  } catch {
+    profiles = [];
+  }
+
+  if (profiles.length === 0) {
+    const defaultCpa = createProfileFromPreset('custom-proxy', createId('llm'));
+    const host = window.location.hostname;
+    if (host && host !== 'localhost' && host !== '127.0.0.1') {
+      defaultCpa.baseUrl = `${window.location.protocol}//${host}:8317/v1`;
+    }
+    profiles = [defaultCpa];
+    saveProviderProfiles(profiles, defaultCpa.id);
+  }
+
+  const savedActive = window.localStorage.getItem(ACTIVE_PROFILE_KEY);
+  const activeProfileId = profiles.some((p) => p.id === savedActive)
+    ? savedActive!
+    : profiles[0]!.id;
+
+  return { profiles, activeProfileId };
+}
+
+export function saveProviderProfiles(profiles: ProviderProfile[], activeProfileId: string): void {
+  const sessionKeys: StoredSessionKeys = {};
+  const persisted = profiles.map((p) => {
+    const valid = ProviderProfileSchema.parse(p);
+    if (valid.keyStorage === 'session') {
+      if (valid.apiKey) sessionKeys[valid.id] = valid.apiKey;
+      return { ...valid, apiKey: '' };
+    }
+    return valid;
+  });
+
+  writeSessionKeyMap(sessionKeys);
+  try {
+    window.localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(persisted));
+    window.localStorage.setItem(ACTIVE_PROFILE_KEY, activeProfileId);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearAllLocalCredentials(): void {
+  try {
+    window.sessionStorage.removeItem(SESSION_KEYS_STORAGE_KEY);
+    const { profiles, activeProfileId } = loadProviderProfiles();
+    const stripped = profiles.map((p) => ({ ...p, apiKey: '' }));
+    saveProviderProfiles(stripped, activeProfileId);
+  } catch {
+    // Ignore
+  }
+}
