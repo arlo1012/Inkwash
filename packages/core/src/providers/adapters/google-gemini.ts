@@ -107,6 +107,8 @@ function toGeminiTools(tools?: LlmToolSpec[]): Array<Record<string, unknown>> | 
 }
 
 interface GeminiStreamChunk {
+  error?: { message?: string };
+  promptFeedback?: { blockReason?: string };
   candidates?: Array<{
     content?: {
       parts?: Array<{
@@ -126,14 +128,10 @@ interface GeminiStreamChunk {
   };
 }
 
-export async function* streamGoogleGemini(
-  req: LlmStreamRequest,
-): AsyncGenerator<LlmStreamEvent> {
+export async function* streamGoogleGemini(req: LlmStreamRequest): AsyncGenerator<LlmStreamEvent> {
   const { profile, messages, tools, signal } = req;
   const baseUrl = normalizeBaseUrl(profile.baseUrl);
-  const modelPath = profile.model.startsWith('models/')
-    ? profile.model
-    : `models/${profile.model}`;
+  const modelPath = profile.model.startsWith('models/') ? profile.model : `models/${profile.model}`;
   const apiPrefix =
     baseUrl.endsWith('/v1beta') || baseUrl.endsWith('/v1') ? baseUrl : `${baseUrl}/v1beta`;
   const endpoint = `${apiPrefix}/${modelPath}:streamGenerateContent?alt=sse`;
@@ -203,6 +201,7 @@ export async function* streamGoogleGemini(
   }
 
   let callSeq = 0;
+  const pendingCalls: Array<{ id: string; name: string; argumentsJson: string }> = [];
   let finishReason: string | undefined;
 
   for await (const frame of iterateSseFrames(response.body, signal)) {
@@ -210,7 +209,16 @@ export async function* streamGoogleGemini(
     try {
       chunk = JSON.parse(frame.data) as GeminiStreamChunk;
     } catch {
-      continue;
+      throw new ProviderError('Gemini 响应包含无效 JSON', 'INVALID_RESPONSE');
+    }
+    if (chunk.error || chunk.promptFeedback?.blockReason) {
+      throw new ProviderError(
+        redactSecret(
+          chunk.error?.message ?? `Gemini 拒绝生成（${chunk.promptFeedback?.blockReason}）`,
+          profile.apiKey,
+        ),
+        'INVALID_RESPONSE',
+      );
     }
 
     if (chunk.usageMetadata) {
@@ -239,17 +247,22 @@ export async function* streamGoogleGemini(
       }
       if (part.functionCall?.name) {
         callSeq += 1;
-        yield {
-          type: 'tool_call',
-          call: {
-            id: `gemini_call_${callSeq}_${Date.now()}`,
-            name: part.functionCall.name,
-            argumentsJson: JSON.stringify(part.functionCall.args ?? {}),
-          },
-        };
+        pendingCalls.push({
+          id: `gemini_call_${callSeq}_${Date.now()}`,
+          name: part.functionCall.name,
+          argumentsJson: JSON.stringify(part.functionCall.args ?? {}),
+        });
       }
     }
   }
 
+  if (signal?.aborted) throw new ProviderError('请求已取消', 'ABORTED');
+  if (finishReason !== 'STOP') {
+    throw new ProviderError(
+      `Gemini 响应未正常完成（${finishReason ?? '缺少 finishReason'}）`,
+      'INVALID_RESPONSE',
+    );
+  }
+  for (const call of pendingCalls) yield { type: 'tool_call', call };
   yield { type: 'done', finishReason };
 }

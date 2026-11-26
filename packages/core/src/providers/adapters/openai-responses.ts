@@ -1,3 +1,4 @@
+import { openAiParameters } from '../parameters.js';
 import { iterateSseFrames } from '../sse.js';
 import {
   applyCustomHeaders,
@@ -79,6 +80,8 @@ function toResponsesTools(tools?: LlmToolSpec[]): Array<Record<string, unknown>>
 interface ResponsesEventPayload {
   type?: string;
   delta?: string;
+  message?: string;
+  error?: { message?: string };
   item_id?: string;
   output_index?: number;
   call_id?: string;
@@ -92,6 +95,8 @@ interface ResponsesEventPayload {
     arguments?: string;
   };
   response?: {
+    status?: string;
+    error?: { message?: string };
     usage?: {
       input_tokens?: number;
       output_tokens?: number;
@@ -120,19 +125,12 @@ export async function* streamOpenAiResponses(
     model: profile.model,
     input,
     stream: true,
-    max_output_tokens: profile.parameters.maxTokens,
-    temperature: profile.parameters.temperature,
+    ...openAiParameters(profile, 'responses'),
   };
   if (instructions) {
     body.instructions = instructions;
   }
-  if (profile.parameters.topP !== undefined) {
-    body.top_p = profile.parameters.topP;
-  }
-  if (
-    profile.parameters.reasoningEffort &&
-    profile.parameters.reasoningEffort !== 'none'
-  ) {
+  if (profile.parameters.reasoningEffort && profile.parameters.reasoningEffort !== 'none') {
     body.reasoning = { effort: profile.parameters.reasoningEffort, summary: 'auto' };
   }
   const formattedTools = profile.supportsTools ? toResponsesTools(tools) : undefined;
@@ -169,6 +167,8 @@ export async function* streamOpenAiResponses(
 
   const pendingCalls = new Map<string, { callId: string; name: string; args: string }>();
   const emittedCallIds = new Set<string>();
+  const completedCalls: Array<{ id: string; name: string; argumentsJson: string }> = [];
+  let completed = false;
 
   for await (const frame of iterateSseFrames(response.body, signal)) {
     if (frame.data === '[DONE]') break;
@@ -176,10 +176,18 @@ export async function* streamOpenAiResponses(
     try {
       payload = JSON.parse(frame.data) as ResponsesEventPayload;
     } catch {
-      continue;
+      throw new ProviderError('Responses 流包含无效 JSON', 'INVALID_RESPONSE');
     }
 
     const evType = payload.type ?? frame.event;
+    if (evType === 'error' || evType === 'response.failed' || evType === 'response.incomplete') {
+      const message =
+        payload.response?.error?.message ??
+        payload.error?.message ??
+        payload.message ??
+        `Responses 响应失败（${evType}）`;
+      throw new ProviderError(redactSecret(message, profile.apiKey), 'INVALID_RESPONSE');
+    }
     if (evType === 'response.output_text.delta' && payload.delta) {
       yield { type: 'text_delta', delta: payload.delta };
     } else if (
@@ -206,31 +214,34 @@ export async function* streamOpenAiResponses(
       const callId = payload.item.call_id ?? prev?.callId ?? key;
       const name = payload.item.name ?? prev?.name ?? '';
       const argumentsJson = payload.item.arguments ?? prev?.args ?? '{}';
-      if (name && !emittedCallIds.has(callId)) {
+      if (!name) throw new ProviderError('Responses 工具调用缺少名称', 'INVALID_RESPONSE');
+      if (!emittedCallIds.has(callId)) {
         emittedCallIds.add(callId);
-        yield { type: 'tool_call', call: { id: callId, name, argumentsJson } };
+        completedCalls.push({ id: callId, name, argumentsJson });
       }
       pendingCalls.delete(key);
-    } else if (evType === 'response.completed' && payload.response?.usage) {
-      yield {
-        type: 'usage',
-        usage: {
-          inputTokens: payload.response.usage.input_tokens,
-          outputTokens: payload.response.usage.output_tokens,
-        },
-      };
+    } else if (evType === 'response.completed') {
+      if (payload.response?.status && payload.response.status !== 'completed') {
+        throw new ProviderError('Responses 返回非完成状态', 'INVALID_RESPONSE');
+      }
+      completed = true;
+      if (payload.response?.usage)
+        yield {
+          type: 'usage',
+          usage: {
+            inputTokens: payload.response.usage.input_tokens,
+            outputTokens: payload.response.usage.output_tokens,
+          },
+        };
+      break;
     }
   }
 
-  for (const [, entry] of pendingCalls) {
-    if (entry.name && !emittedCallIds.has(entry.callId)) {
-      emittedCallIds.add(entry.callId);
-      yield {
-        type: 'tool_call',
-        call: { id: entry.callId, name: entry.name, argumentsJson: entry.args || '{}' },
-      };
-    }
+  if (signal?.aborted) throw new ProviderError('请求已取消', 'ABORTED');
+  if (!completed || pendingCalls.size > 0) {
+    throw new ProviderError('Responses 响应被截断或工具调用尚未完成', 'INVALID_RESPONSE');
   }
+  for (const call of completedCalls) yield { type: 'tool_call', call };
 
   yield { type: 'done' };
 }

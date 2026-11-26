@@ -130,19 +130,24 @@ export async function testProviderConnection(
     profile: {
       ...profile,
       supportsTools: false,
-      parameters: { ...profile.parameters, maxTokens: 32, temperature: 0 },
+      parameters: { ...profile.parameters, maxTokens: 1024, temperature: 0, thinkingBudget: 0 },
     },
     messages: [{ role: 'user', content: 'Reply with OK only.' }],
     signal,
   })) {
     if (ev.type === 'text_delta') {
       sample += ev.delta;
-      if (sample.length >= 24) break;
     }
+  }
+  if (!sample.trim()) {
+    throw new ProviderError(
+      '供应商已结束响应，但没有返回可见文本，连接测试未通过',
+      'INVALID_RESPONSE',
+    );
   }
   return {
     ok: true,
     latencyMs: Math.round(performance.now() - t0),
-    sample: sample.trim() || 'OK',
+    sample: sample.trim().slice(0, 120),
   };
 }

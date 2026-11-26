@@ -28,6 +28,10 @@ function toAnthropicPayload(messages: LlmMessage[]): {
       continue;
     }
     if (msg.role === 'assistant') {
+      if (msg.providerContent?.wireFormat === 'anthropic-messages') {
+        out.push({ role: 'assistant', content: msg.providerContent.blocks });
+        continue;
+      }
       const blocks: Array<Record<string, unknown>> = [];
       if (msg.content) {
         blocks.push({ type: 'text', text: msg.content });
@@ -84,24 +88,18 @@ function toAnthropicTools(tools?: LlmToolSpec[]): Array<Record<string, unknown>>
 interface AnthropicEventPayload {
   type?: string;
   index?: number;
-  message?: {
-    usage?: { input_tokens?: number; output_tokens?: number };
-  };
-  content_block?: {
-    type?: string;
-    id?: string;
-    name?: string;
-  };
+  error?: { message?: string };
+  message?: { usage?: { input_tokens?: number; output_tokens?: number } };
+  content_block?: Record<string, unknown> & { type?: string; id?: string; name?: string };
   delta?: {
     type?: string;
     text?: string;
     thinking?: string;
+    signature?: string;
     partial_json?: string;
     stop_reason?: string;
   };
-  usage?: {
-    output_tokens?: number;
-  };
+  usage?: { output_tokens?: number };
 }
 
 export async function* streamAnthropicMessages(
@@ -140,6 +138,9 @@ export async function* streamAnthropicMessages(
   }
   const thinkingBudget = profile.parameters.thinkingBudget ?? 0;
   if (thinkingBudget >= 1024) {
+    if (thinkingBudget >= profile.parameters.maxTokens) {
+      throw new ProviderError('Claude 思考预算必须小于最大输出 Token 数', 'BAD_REQUEST');
+    }
     body.thinking = { type: 'enabled', budget_tokens: thinkingBudget };
     // Anthropic requires temperature=1 when thinking is enabled
     body.temperature = 1;
@@ -182,66 +183,134 @@ export async function* streamAnthropicMessages(
     throw new ProviderError('Anthropic 响应体为空', 'INVALID_RESPONSE');
   }
 
-  const toolBlocks = new Map<number, { id: string; name: string; jsonBuf: string }>();
+  const blocks = new Map<number, Record<string, unknown>>();
+  const activeBlocks = new Set<number>();
+  const toolJson = new Map<number, string>();
   let inputTokens: number | undefined;
   let outputTokens: number | undefined;
   let finishReason: string | undefined;
+  let completed = false;
 
   for await (const frame of iterateSseFrames(response.body, signal)) {
     let payload: AnthropicEventPayload;
     try {
       payload = JSON.parse(frame.data) as AnthropicEventPayload;
     } catch {
-      continue;
+      throw new ProviderError('Claude 响应包含无效 JSON', 'INVALID_RESPONSE');
     }
-
     const evType = payload.type ?? frame.event;
-    if (evType === 'message_start' && payload.message?.usage) {
-      inputTokens = payload.message.usage.input_tokens;
-      outputTokens = payload.message.usage.output_tokens;
-    } else if (evType === 'content_block_start' && payload.content_block?.type === 'tool_use') {
-      const idx = payload.index ?? 0;
-      toolBlocks.set(idx, {
-        id: payload.content_block.id ?? `toolu_${idx}_${Date.now()}`,
-        name: payload.content_block.name ?? '',
-        jsonBuf: '',
-      });
+    if (evType === 'error') {
+      throw new ProviderError(
+        redactSecret(payload.error?.message ?? 'Claude 流内错误', profile.apiKey),
+        'SERVER_ERROR',
+      );
+    }
+    if (evType === 'message_start') {
+      inputTokens = payload.message?.usage?.input_tokens;
+      outputTokens = payload.message?.usage?.output_tokens;
+    } else if (evType === 'content_block_start' && payload.content_block) {
+      const index = payload.index ?? 0;
+      if (blocks.has(index)) throw new ProviderError('Claude 内容块索引重复', 'INVALID_RESPONSE');
+      blocks.set(index, { ...payload.content_block });
+      activeBlocks.add(index);
+      if (
+        payload.content_block.type === 'text' &&
+        typeof payload.content_block.text === 'string' &&
+        payload.content_block.text
+      ) {
+        yield { type: 'text_delta', delta: payload.content_block.text };
+      }
+      if (
+        payload.content_block.type === 'thinking' &&
+        typeof payload.content_block.thinking === 'string' &&
+        payload.content_block.thinking
+      ) {
+        yield { type: 'reasoning_delta', delta: payload.content_block.thinking };
+      }
     } else if (evType === 'content_block_delta' && payload.delta) {
-      if (payload.delta.type === 'text_delta' && payload.delta.text) {
-        yield { type: 'text_delta', delta: payload.delta.text };
-      } else if (payload.delta.type === 'thinking_delta' && payload.delta.thinking) {
-        yield { type: 'reasoning_delta', delta: payload.delta.thinking };
-      } else if (payload.delta.type === 'input_json_delta' && payload.delta.partial_json) {
-        const idx = payload.index ?? 0;
-        const block = toolBlocks.get(idx);
-        if (block) {
-          block.jsonBuf += payload.delta.partial_json;
-        }
+      const index = payload.index ?? 0;
+      const block = blocks.get(index);
+      if (!block || !activeBlocks.has(index))
+        throw new ProviderError('Claude 内容块不完整', 'INVALID_RESPONSE');
+      const delta = payload.delta;
+      if (delta.type === 'text_delta' && delta.text) {
+        block.text = (typeof block.text === 'string' ? block.text : '') + delta.text;
+        yield { type: 'text_delta', delta: delta.text };
+      } else if (delta.type === 'thinking_delta' && delta.thinking) {
+        block.thinking =
+          (typeof block.thinking === 'string' ? block.thinking : '') + delta.thinking;
+        yield { type: 'reasoning_delta', delta: delta.thinking };
+      } else if (delta.type === 'signature_delta' && delta.signature) {
+        block.signature =
+          (typeof block.signature === 'string' ? block.signature : '') + delta.signature;
+      } else if (delta.type === 'input_json_delta') {
+        toolJson.set(index, (toolJson.get(index) ?? '') + (delta.partial_json ?? ''));
       }
     } else if (evType === 'content_block_stop') {
-      const idx = payload.index ?? 0;
-      const block = toolBlocks.get(idx);
-      if (block && block.name) {
-        yield {
-          type: 'tool_call',
-          call: {
-            id: block.id,
-            name: block.name,
-            argumentsJson: block.jsonBuf || '{}',
-          },
-        };
-        toolBlocks.delete(idx);
+      const index = payload.index ?? 0;
+      const block = blocks.get(index);
+      if (!block || !activeBlocks.delete(index))
+        throw new ProviderError('Claude 内容块终止无效', 'INVALID_RESPONSE');
+      if (block.type === 'tool_use' && toolJson.has(index)) {
+        try {
+          block.input = JSON.parse(toolJson.get(index)!);
+        } catch {
+          throw new ProviderError('Claude 工具参数 JSON 不完整', 'INVALID_RESPONSE');
+        }
       }
     } else if (evType === 'message_delta') {
-      if (payload.delta?.stop_reason) {
-        finishReason = payload.delta.stop_reason;
-      }
-      if (payload.usage?.output_tokens !== undefined) {
-        outputTokens = payload.usage.output_tokens;
-      }
+      if (payload.delta?.stop_reason) finishReason = payload.delta.stop_reason;
+      if (payload.usage?.output_tokens !== undefined) outputTokens = payload.usage.output_tokens;
+    } else if (evType === 'message_stop') {
+      completed = true;
+      break;
     }
   }
 
+  if (signal?.aborted) throw new ProviderError('请求已取消', 'ABORTED');
+  if (
+    !completed ||
+    activeBlocks.size ||
+    !['end_turn', 'tool_use', 'stop_sequence'].includes(finishReason ?? '')
+  ) {
+    throw new ProviderError(
+      `Claude 响应未正常完成（${finishReason ?? '缺少 message_stop 或 stop_reason'}）`,
+      'INVALID_RESPONSE',
+    );
+  }
+  const content = [...blocks.entries()].sort((a, b) => a[0] - b[0]).map(([, block]) => block);
+  for (const block of content) {
+    if (block.type === 'thinking' && !block.signature) {
+      throw new ProviderError('Claude 思考块缺少签名，无法安全续轮', 'INVALID_RESPONSE');
+    }
+    if (
+      block.type === 'tool_use' &&
+      (typeof block.id !== 'string' ||
+        typeof block.name !== 'string' ||
+        !block.name ||
+        !block.input ||
+        typeof block.input !== 'object' ||
+        Array.isArray(block.input))
+    ) {
+      throw new ProviderError('Claude 工具块不完整', 'INVALID_RESPONSE');
+    }
+  }
+  yield {
+    type: 'provider_content',
+    content: { wireFormat: 'anthropic-messages', blocks: content },
+  };
+  for (const block of content) {
+    if (block.type === 'tool_use') {
+      yield {
+        type: 'tool_call',
+        call: {
+          id: block.id as string,
+          name: block.name as string,
+          argumentsJson: JSON.stringify(block.input),
+        },
+      };
+    }
+  }
   if (inputTokens !== undefined || outputTokens !== undefined) {
     yield { type: 'usage', usage: { inputTokens, outputTokens } };
   }

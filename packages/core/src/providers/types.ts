@@ -6,10 +6,16 @@ export interface LlmToolCall {
   argumentsJson: string;
 }
 
+export interface LlmProviderContent {
+  wireFormat: 'anthropic-messages';
+  blocks: Array<Record<string, unknown>>;
+}
+
 export interface LlmMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
   reasoning?: string;
+  providerContent?: LlmProviderContent;
   toolCalls?: LlmToolCall[];
   toolCallId?: string;
   toolName?: string;
@@ -30,6 +36,7 @@ export type LlmStreamEvent =
   | { type: 'text_delta'; delta: string }
   | { type: 'reasoning_delta'; delta: string }
   | { type: 'tool_call'; call: LlmToolCall }
+  | { type: 'provider_content'; content: LlmProviderContent }
   | { type: 'usage'; usage: LlmUsage }
   | { type: 'done'; finishReason?: string };
 
@@ -101,7 +108,11 @@ export function mapHttpError(status: number, body: string, secret?: string): Pro
     );
   }
   if (status >= 500) {
-    return new ProviderError(`供应商服务端异常 (HTTP ${status})：${safeBody}`, 'SERVER_ERROR', status);
+    return new ProviderError(
+      `供应商服务端异常 (HTTP ${status})：${safeBody}`,
+      'SERVER_ERROR',
+      status,
+    );
   }
   return new ProviderError(`模型请求被拒绝 (HTTP ${status})：${safeBody}`, 'BAD_REQUEST', status);
 }

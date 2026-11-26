@@ -1,3 +1,4 @@
+import { openAiParameters } from '../parameters.js';
 import { iterateSseFrames } from '../sse.js';
 import {
   applyCustomHeaders,
@@ -55,6 +56,7 @@ function toOpenAiTools(tools?: LlmToolSpec[]): Array<Record<string, unknown>> | 
 }
 
 interface OpenAiChatStreamChunk {
+  error?: { message?: string };
   choices?: Array<{
     delta?: {
       content?: string | null;
@@ -77,14 +79,10 @@ interface OpenAiChatStreamChunk {
   };
 }
 
-export async function* streamOpenAiChat(
-  req: LlmStreamRequest,
-): AsyncGenerator<LlmStreamEvent> {
+export async function* streamOpenAiChat(req: LlmStreamRequest): AsyncGenerator<LlmStreamEvent> {
   const { profile, messages, tools, signal } = req;
   const baseUrl = normalizeBaseUrl(profile.baseUrl);
-  const endpoint = baseUrl.endsWith('/chat/completions')
-    ? baseUrl
-    : `${baseUrl}/chat/completions`;
+  const endpoint = baseUrl.endsWith('/chat/completions') ? baseUrl : `${baseUrl}/chat/completions`;
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -100,16 +98,9 @@ export async function* streamOpenAiChat(
     messages: toOpenAiMessages(messages),
     stream: true,
     stream_options: { include_usage: true },
-    temperature: profile.parameters.temperature,
-    max_tokens: profile.parameters.maxTokens,
+    ...openAiParameters(profile, 'chat'),
   };
-  if (profile.parameters.topP !== undefined) {
-    body.top_p = profile.parameters.topP;
-  }
-  if (
-    profile.parameters.reasoningEffort &&
-    profile.parameters.reasoningEffort !== 'none'
-  ) {
+  if (profile.parameters.reasoningEffort && profile.parameters.reasoningEffort !== 'none') {
     body.reasoning_effort = profile.parameters.reasoningEffort;
   }
   const formattedTools = profile.supportsTools ? toOpenAiTools(tools) : undefined;
@@ -147,14 +138,24 @@ export async function* streamOpenAiChat(
 
   const pendingCalls = new Map<number, { id: string; name: string; args: string }>();
   let finishReason: string | undefined;
+  let receivedDoneMarker = false;
 
   for await (const frame of iterateSseFrames(response.body, signal)) {
-    if (frame.data === '[DONE]') break;
+    if (frame.data === '[DONE]') {
+      receivedDoneMarker = true;
+      break;
+    }
     let parsed: OpenAiChatStreamChunk;
     try {
       parsed = JSON.parse(frame.data) as OpenAiChatStreamChunk;
     } catch {
-      continue;
+      throw new ProviderError('Chat 响应包含无效 JSON', 'INVALID_RESPONSE');
+    }
+    if (parsed.error) {
+      throw new ProviderError(
+        redactSecret(parsed.error.message ?? 'Chat 流内错误', profile.apiKey),
+        'SERVER_ERROR',
+      );
     }
 
     if (parsed.usage) {
@@ -198,6 +199,18 @@ export async function* streamOpenAiChat(
         pendingCalls.set(idx, existing);
       }
     }
+  }
+
+  if (signal?.aborted) throw new ProviderError('请求已取消', 'ABORTED');
+  const complete =
+    pendingCalls.size > 0
+      ? finishReason === 'tool_calls' || finishReason === 'function_call'
+      : finishReason === 'stop' || (finishReason === undefined && receivedDoneMarker);
+  if (!complete) {
+    throw new ProviderError(
+      `Chat 响应未正常完成（${finishReason ?? '缺少 finish_reason'}）`,
+      'INVALID_RESPONSE',
+    );
   }
 
   for (const [, call] of [...pendingCalls.entries()].sort((a, b) => a[0] - b[0])) {

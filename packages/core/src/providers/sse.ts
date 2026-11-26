@@ -1,3 +1,5 @@
+import { ProviderError } from './types.js';
+
 export interface SseFrame {
   event?: string;
   data: string;
@@ -31,10 +33,15 @@ export async function* iterateSseFrames(
     return frame;
   };
 
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
   try {
     while (true) {
-      if (signal?.aborted) break;
+      if (signal?.aborted) throw new ProviderError('请求已取消', 'ABORTED');
       const { value, done } = await reader.read();
+      if (signal?.aborted) throw new ProviderError('请求已取消', 'ABORTED');
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
 
@@ -78,7 +85,12 @@ export async function* iterateSseFrames(
     }
     const last = flush();
     if (last) yield last;
+  } catch (error) {
+    if (signal?.aborted) throw new ProviderError('请求已取消', 'ABORTED');
+    if (error instanceof ProviderError) throw error;
+    throw new ProviderError('供应商响应流读取失败，响应未完成', 'INVALID_RESPONSE');
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     try {
       await reader.cancel();
     } catch {
