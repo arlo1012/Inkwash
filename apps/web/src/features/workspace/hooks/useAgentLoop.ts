@@ -33,6 +33,8 @@ export interface AgentSendOptions {
   contextNums?: number[];
   /** Extra per-paragraph notes to include as context. */
   contextNotes?: string[];
+  /** History to continue from instead of the full thread (edit / regenerate). */
+  baseTurns?: ChatTurn[];
 }
 
 /**
@@ -71,13 +73,20 @@ function mapRangesToHead(
 export function useAgentLoop(params: {
   projectRef: RefObject<WorkspaceProject | null>;
   turnsRef: RefObject<ChatTurn[]>;
+  /** Conversation the next message belongs to; a run keeps writing there even if the user switches. */
+  activeThreadIdRef: RefObject<string>;
   profiles: ProviderProfile[];
   activeProfileId: string;
   executionMode: AgentExecutionMode;
   executionModeRef: RefObject<AgentExecutionMode>;
   maxLoopSteps: number;
   persistProject: (next: WorkspaceProject) => Promise<boolean>;
-  persistTurns: (docKey: string, next: ChatTurn[], opts?: { live?: boolean }) => void;
+  persistTurns: (
+    docKey: string,
+    threadId: string,
+    next: ChatTurn[],
+    opts?: { live?: boolean },
+  ) => void;
   setCompareBaseId: (id: string) => void;
   setCompareTargetId: (id: string) => void;
   changeExecutionMode: (mode: AgentExecutionMode) => void;
@@ -102,6 +111,7 @@ export function useAgentLoop(params: {
   const {
     projectRef,
     turnsRef,
+    activeThreadIdRef,
     profiles,
     activeProfileId,
     executionMode,
@@ -168,9 +178,10 @@ export function useAgentLoop(params: {
         linkedRevisionIds: [],
         createdAt: new Date().toISOString(),
       };
-      const prevTurns = turnsRef.current ?? [];
+      const threadId = activeThreadIdRef.current;
+      const prevTurns = opts?.baseTurns ?? turnsRef.current ?? [];
       const baseTurns = [...prevTurns, userTurn];
-      persistTurns(docKey, baseTurns);
+      persistTurns(docKey, threadId, baseTurns);
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -413,10 +424,10 @@ export function useAgentLoop(params: {
           onTurnUpdate: (liveTurn) => {
             currentAssistantTurnId = liveTurn.id;
             lastLiveTurn = liveTurn;
-            persistTurns(docKey, [...baseTurns, liveTurn], { live: true });
+            persistTurns(docKey, threadId, [...baseTurns, liveTurn], { live: true });
           },
         });
-        persistTurns(docKey, [...baseTurns, finalTurn]);
+        persistTurns(docKey, threadId, [...baseTurns, finalTurn]);
       } catch (err) {
         // A05: keep everything that already happened in this turn; only mark it as failed.
         const aborted =
@@ -450,7 +461,7 @@ export function useAgentLoop(params: {
               linkedRevisionIds: [],
               createdAt: new Date().toISOString(),
             };
-        persistTurns(docKey, [...baseTurns, failedTurn]);
+        persistTurns(docKey, threadId, [...baseTurns, failedTurn]);
         if (!aborted) onErrorToast(msg);
       } finally {
         runningRef.current = false;
@@ -478,6 +489,7 @@ export function useAgentLoop(params: {
       setCompareBaseId,
       setCompareTargetId,
       turnsRef,
+      activeThreadIdRef,
     ],
   );
 

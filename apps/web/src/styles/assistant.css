@@ -1,0 +1,26 @@
+/* ============================================================================
+ * AI assistant pane. The thread itself is the official assistant-ui component set
+ * (src/components/assistant-ui, styled by the isolated Tailwind in tailwind.css);
+ * only the glue to the Astryx side pane lives here.
+ * ============================================================================ */
+
+/* The official Thread / ThreadList use h-full; give them a definite flex height. */
+.deai-chat-root > * {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Keep long thread titles from pushing the header icons out. */
+.deai-inspector-thread-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.deai-inspector-thread-title::before {
+  content: '·';
+  margin-right: 6px;
+}

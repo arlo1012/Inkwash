@@ -125,6 +125,18 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     icon: ShieldCheckIcon,
   },
   {
+    title: '单轮自动步数（默认不限）',
+    description: '让助手自行决定何时结束，或为单轮设置步数上限',
+    panel: 'policy',
+    icon: ShieldCheckIcon,
+  },
+  {
+    title: '修改后自动复检',
+    description: '手动编辑保存或引擎精修完成后自动重新检测',
+    panel: 'policy',
+    icon: ShieldCheckIcon,
+  },
+  {
     title: '检测达标阈值与精修轮次',
     description: '调整整段与短窗阈值、候选择优数、微段合并开关',
     panel: 'thresholds',

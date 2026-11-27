@@ -296,14 +296,8 @@ export function CommitGraphPanel({
           </HStack>
         </div>
 
-        <div className="deai-history-preview-scroll">
-          {!parentRev || !previewDiff ? (
-            <div className="deai-diff-empty">
-              <Text type="body" color="secondary">
-                {selectedTag} 为初始原稿，暂无前序版本对比；编辑正文或执行去味后将自动记录每次变化。
-              </Text>
-            </div>
-          ) : (
+        {parentRev && previewDiff && (
+          <div className="deai-history-preview-scroll">
             <IdeaDiffGrid
               baseRev={parentRev}
               targetRev={selectedRev}
@@ -329,8 +323,8 @@ export function CommitGraphPanel({
                   : undefined
               }
             />
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

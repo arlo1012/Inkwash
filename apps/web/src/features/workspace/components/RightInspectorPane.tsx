@@ -1,5 +1,10 @@
 import type { ReactNode } from 'react';
-import { SparklesIcon, TrashIcon, XMarkIcon } from '@heroicons/react/24/outline';
+import {
+  ChatBubbleLeftRightIcon,
+  PencilSquareIcon,
+  SparklesIcon,
+  XMarkIcon,
+} from '@heroicons/react/24/outline';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { HStack } from '@astryxdesign/core/Layout';
@@ -7,8 +12,12 @@ import { Text } from '@astryxdesign/core/Text';
 
 export interface RightInspectorPaneProps {
   isAgentRunning: boolean;
-  hasChatTurns: boolean;
-  onClearChat: () => void;
+  /** Title of the open conversation. */
+  threadTitle: string;
+  threadCount: number;
+  isHistoryOpen: boolean;
+  onToggleHistory: () => void;
+  onNewThread: () => void;
   onClose: () => void;
   children: ReactNode;
 }
@@ -19,34 +28,48 @@ export interface RightInspectorPaneProps {
  */
 export function RightInspectorPane({
   isAgentRunning,
-  hasChatTurns,
-  onClearChat,
+  threadTitle,
+  threadCount,
+  isHistoryOpen,
+  onToggleHistory,
+  onNewThread,
   onClose,
   children,
 }: RightInspectorPaneProps) {
   return (
     <div className="deai-inspector-shell">
       <div className="deai-pane-topbar deai-inspector-topbar">
-        <HStack gap={1.5} vAlign="center" style={{ minWidth: 0 }}>
+        <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
           <Icon icon={SparklesIcon} size="sm" />
-          <Text type="body" weight="semibold">
+          <Text type="body" weight="semibold" style={{ flexShrink: 0 }}>
             AI 助手
           </Text>
           {isAgentRunning && <span className="deai-running-dot" aria-label="执行中" />}
+          {!isHistoryOpen && (
+            <span className="deai-inspector-thread-title" title={threadTitle}>
+              {threadTitle}
+            </span>
+          )}
         </HStack>
 
         <HStack gap={0.5} vAlign="center" style={{ flexShrink: 0 }}>
-          {hasChatTurns && (
-            <IconButton
-              label="清空对话"
-              tooltip="清空对话"
-              size="sm"
-              variant="ghost"
-              icon={<Icon icon={TrashIcon} size="sm" />}
-              isDisabled={isAgentRunning}
-              onClick={onClearChat}
-            />
-          )}
+          <IconButton
+            label="新对话"
+            tooltip="新对话"
+            size="sm"
+            variant="ghost"
+            icon={<Icon icon={PencilSquareIcon} size="sm" />}
+            isDisabled={isAgentRunning}
+            onClick={onNewThread}
+          />
+          <IconButton
+            label={isHistoryOpen ? '返回当前对话' : `历史对话（${threadCount}）`}
+            tooltip={isHistoryOpen ? '返回当前对话' : `历史对话（${threadCount}）`}
+            size="sm"
+            variant={isHistoryOpen ? 'secondary' : 'ghost'}
+            icon={<Icon icon={ChatBubbleLeftRightIcon} size="sm" />}
+            onClick={onToggleHistory}
+          />
           <span className="deai-desktop-only">
             <IconButton
               label="收起助手"

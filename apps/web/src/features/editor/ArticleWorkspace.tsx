@@ -415,29 +415,29 @@ export function ArticleWorkspace({
                 onClick={review.selectAllProblems}
               />
             )}
-            {itemCount > 0 && (
-              <div className="deai-review-jumper">
-                <IconButton
-                  label="上一处"
-                  tooltip="上一处（Alt+↑）"
-                  size="sm"
-                  variant="ghost"
-                  icon={<Icon icon={ChevronUpIcon} size="sm" />}
-                  onClick={() => review.jumpItem(-1, marginItems)}
-                />
-                <span className="deai-strip-jump-count">
-                  {activeIdx >= 0 ? activeIdx + 1 : '–'}/{itemCount}
-                </span>
-                <IconButton
-                  label="下一处"
-                  tooltip="下一处（Alt+↓）"
-                  size="sm"
-                  variant="ghost"
-                  icon={<Icon icon={ChevronDownIcon} size="sm" />}
-                  onClick={() => review.jumpItem(1, marginItems)}
-                />
-              </div>
-            )}
+            <div className="deai-review-jumper">
+              <IconButton
+                label="上一处"
+                tooltip="上一处（Alt+↑）"
+                size="sm"
+                variant="ghost"
+                icon={<Icon icon={ChevronUpIcon} size="sm" />}
+                isDisabled={itemCount === 0}
+                onClick={() => review.jumpItem(-1, marginItems)}
+              />
+              <span className="deai-strip-jump-count">
+                {activeIdx >= 0 ? activeIdx + 1 : '–'}/{itemCount}
+              </span>
+              <IconButton
+                label="下一处"
+                tooltip="下一处（Alt+↓）"
+                size="sm"
+                variant="ghost"
+                icon={<Icon icon={ChevronDownIcon} size="sm" />}
+                isDisabled={itemCount === 0}
+                onClick={() => review.jumpItem(1, marginItems)}
+              />
+            </div>
           </div>
         </div>
       )}

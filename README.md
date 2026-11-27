@@ -37,6 +37,7 @@ pnpm dev
 # 中转网关：  http://127.0.0.1:18381
 ```
 
+
 开发网关随 `pnpm dev` 读取共享库源码。需要向局域网提供已构建的版本时，先执行 `pnpm build`，再用 `pnpm start:lan` 同时运行网关与 Web 预览。
 
 ### Compose 部署
@@ -65,7 +66,11 @@ Nginx 根据实际连接地址重建转发头。Compose 为 Web 容器保留固�
 - **编辑**：双击段落原地修改（Ctrl+S 保存、Esc 取消）；选中连续多段后点「编辑」可一起改；「全文编辑」用于大段重排。
 - **批注**：保存在文档上，跨版本自动重新定位；点开气泡可让助手按批注修改、标记解决、编辑、删除。
 - **阅读设置**：顶栏「Aa」调整字体、字号、行距、段距、首行缩进、版心宽度、背景（素纸/纯白/护眼/羊皮/夜间）、段号、AI 热区高亮与页边批注模式。
-- **AI 助手**：从正文「问助手」会附带所选段落并限定只能修改这些段落；步进模式下审批卡展示每段改前 / 改后全文。右栏收起后可从顶栏「AI 助手」重新打开。
+- **AI 助手**：使用 assistant-ui 官方组件（shadcn 注册表 `@assistant-ui/thread`、`thread-list`、`model-selector`、`markdown-text`、`reasoning`、`tool-fallback`，代码在 `apps/web/src/components/assistant-ui/` 与 `components/ui/`），由 `useExternalStoreRuntime` 接到本项目的工作台状态与助手循环。对话框内的模型选择器同时控制推理强度：OpenAI 系协议写 `reasoningEffort`，Claude / Gemini 写思考预算（2k/8k/16k，Claude 会同时把最大输出调到预算 + 4096）。支持重新生成、编辑后重发（截断其后的对话再运行）。每个文稿可有多段**历史对话**（右栏顶部「新对话」「历史对话」，支持搜索、切换、重命名、删除），保存在 IndexedDB `sessions` 记录的 `book` 字段与隐藏工作区 `chat.json`，旧的单段记录自动迁移为第一段对话。单轮自动步数默认**不限**（由助手决定何时结束，可随时停止），可在「业务设置 → 去味策略」开启上限。
+- **Tailwind 隔离**：Tailwind v4 只服务于上述组件（`src/styles/tailwind.css`）。所有工具类与主题变量带 `tw` 前缀（`tw:flex`、`--tw-*`），不加载 preflight（Astryx 的 `@layer reset` 已等效），shadcn 语义色映射到 Astryx token，深色模式跟随 `data-astryx-scheme`。`components.json` 已配置前缀，后续用 `npx shadcn@4.23.1 add @assistant-ui/<name>` 添加组件会自动加前缀；这些目录视为第三方代码，已排除在 ESLint / Prettier 之外。本地改动（中文文案、`FooterExtra` / `AssistantMessageFooter` 插槽、去掉附件与归档入口）需要在重新拉取组件时保留。
+- **修改后自动复检**：「业务设置 → 去味策略 → 修改后自动复检」可分别控制手动编辑保存后、正文中发起的引擎精修后是否自动重新检测（默认开启）。
+- **项目分组**：侧栏「我的项目」右侧可新建分组；项目菜单「分组」里移入/移出，分组菜单可重命名、排序、删除（删除分组不删项目）。分组只保存在本浏览器偏好中。
+- 从正文「问助手」会附带所选段落并限定只能修改这些段落；步进模式下审批卡展示每段改前 / 改后全文。右栏收起后可从顶栏「AI 助手」重新打开。
 
 ## 文档
 

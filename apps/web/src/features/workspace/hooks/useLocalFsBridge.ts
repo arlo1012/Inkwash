@@ -1,7 +1,7 @@
+import type { ChatBook } from '../../chat/chatThreads';
 import { useCallback, useRef, useState } from 'react';
 import {
   computeLosslessFingerprint,
-  type ChatTurn,
   type ProjectMeta,
   type WorkspaceProject,
 } from '@deai-studio/core';
@@ -374,11 +374,11 @@ export function useLocalFsBridge() {
   );
 
   const writeHiddenChat = useCallback(
-    async (meta: ProjectMeta, relativePath: string, turns: ChatTurn[]) => {
+    async (meta: ProjectMeta, relativePath: string, book: ChatBook) => {
       const dir = getWorkspaceDir(meta, bundleRef.current);
       if (!dir) return;
       await serialized(`chat:${meta.id}:${relativePath}`, () =>
-        saveHiddenDocumentChat(dir, relativePath, turns, meta.hiddenWorkspaceDirName),
+        saveHiddenDocumentChat(dir, relativePath, book, meta.hiddenWorkspaceDirName),
       );
     },
     [getWorkspaceDir, serialized],

@@ -1,25 +1,13 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, type FC } from 'react';
+import { AssistantRuntimeProvider, useAui, useAuiState } from '@assistant-ui/react';
 import {
+  ListChecksIcon,
   ShieldCheckIcon,
   SparklesIcon,
-  WrenchScrewdriverIcon,
-  XMarkIcon,
-} from '@heroicons/react/24/outline';
-import { Button } from '@astryxdesign/core/Button';
-import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
-import { Icon } from '@astryxdesign/core/Icon';
-import { HStack, VStack } from '@astryxdesign/core/Layout';
-import { Text } from '@astryxdesign/core/Text';
+  WandSparklesIcon,
+  XIcon,
+} from 'lucide-react';
 import {
-  ChatComposer,
-  ChatComposerInput,
-  ChatLayout,
-  ChatMessageList,
-  ChatSystemMessage,
-} from '@astryxdesign/core/Chat';
-import {
-  DEAI_MODES,
-  DEAI_TARGET_LEVELS,
   formatParagraphRanges,
   mergeParagraphNumbers,
   type AgentExecutionMode,
@@ -29,11 +17,26 @@ import {
   type ProviderProfile,
   type ToolCallRecord,
 } from '@deai-studio/core';
+import { Thread } from '@/components/assistant-ui/elements/thread.aui';
+import { ThreadList } from '@/components/assistant-ui/elements/thread-list.aui';
+import { Button } from '@/components/ui/button';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { ApprovalCard } from './ApprovalCard';
-import { ChatTurnItem } from './ChatTurnItem';
+import {
+  AssistantMessageFooter,
+  ChatTurnLookupContext,
+  DeaiToolFallback,
+  DeaiWelcome,
+  type ChatTurnLookup,
+} from './AssistantParts';
+import type { ChatBook } from './chatThreads';
+import { DeaiModelSelector } from './DeaiModelSelector';
+import { useDeaiChatRuntime } from './useDeaiChatRuntime';
 
 export interface AgentChatPanelProps {
   turns: ChatTurn[];
+  /** Every conversation for the open document. */
+  book: ChatBook;
   isRunning: boolean;
   isBusy: boolean;
   policy: DeaiPolicyConfig;
@@ -48,11 +51,18 @@ export interface AgentChatPanelProps {
   contextNums: number[];
   onClearContext: () => void;
   focusToken: number;
+  isHistoryOpen: boolean;
+  onCloseHistory: () => void;
   getOriginalText: (from: number, to: number) => string;
   onSendMessage: (message: string) => void;
+  onRerun: (baseTurns: ChatTurn[], userText: string) => void;
   onStop: () => void;
-  onSelectProfile: (profileId: string) => void;
-  onSelectModel: (modelId: string) => void;
+  onNewThread: () => void;
+  onSwitchThread: (threadId: string) => void;
+  onRenameThread: (threadId: string, title: string) => void;
+  onDeleteThread: (threadId: string) => void;
+  onSelectModel: (profileId: string, modelId: string) => void;
+  onChangeProfileParameters: (profileId: string, parameters: ProviderProfile['parameters']) => void;
   onOpenProviderSettings: () => void;
   onOpenPolicySettings: () => void;
   onToggleExecutionMode: (mode: AgentExecutionMode) => void;
@@ -60,32 +70,94 @@ export interface AgentChatPanelProps {
   onResolveApproval: (decision: ApprovalDecision) => void;
 }
 
-export function AgentChatPanel({
-  turns,
-  isRunning,
-  isBusy,
-  policy,
-  executionMode,
-  activeProfile,
-  profiles,
-  pendingApproval,
-  draft,
-  onDraftChange,
-  contextNums,
-  onClearContext,
-  focusToken,
-  getOriginalText,
-  onSendMessage,
-  onStop,
-  onSelectProfile,
-  onSelectModel,
-  onOpenProviderSettings,
-  onOpenPolicySettings,
-  onToggleExecutionMode,
-  onInspectRevisionDiff,
-  onResolveApproval,
-}: AgentChatPanelProps) {
+/**
+ * Keeps the assistant-ui composer and the parent's draft in sync: the parent can prefill
+ * (「问助手」) and focus it, and typed text survives the panel being unmounted.
+ */
+const ComposerBridge: FC<{
+  draft: string;
+  focusToken: number;
+  onDraftChange: (v: string) => void;
+}> = ({ draft, focusToken, onDraftChange }) => {
+  const aui = useAui();
+  const text = useAuiState((s) => s.composer.text);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  /** Text we pushed into the composer and are waiting to see reflected back; null = in sync. */
+  const pendingRef = useRef<string | null>(null);
+
+  // Parent → composer: only on mount (restore) and on an explicit prefill (focusToken).
+  useEffect(() => {
+    const want = draftRef.current;
+    if (want === aui.composer().getState().text) return;
+    pendingRef.current = want;
+    aui.composer().setText(want);
+  }, [aui, focusToken]);
+
+  // Composer → parent: ignore stale values until our own push has landed.
+  useEffect(() => {
+    if (pendingRef.current !== null) {
+      if (text !== pendingRef.current) return;
+      pendingRef.current = null;
+    }
+    if (text !== draftRef.current) onDraftChange(text);
+  }, [onDraftChange, text]);
+
+  return null;
+};
+
+export function AgentChatPanel(props: AgentChatPanelProps) {
+  const {
+    turns,
+    book,
+    isRunning,
+    isBusy,
+    policy,
+    draft,
+    onDraftChange,
+    contextNums,
+    focusToken,
+    isHistoryOpen,
+    onCloseHistory,
+    onSendMessage,
+    onStop,
+    onOpenPolicySettings,
+    onInspectRevisionDiff,
+  } = props;
   const rootRef = useRef<HTMLDivElement | null>(null);
+
+  const runtime = useDeaiChatRuntime({
+    turns,
+    book,
+    isRunning,
+    isSendDisabled: isRunning,
+    onSend: onSendMessage,
+    onRerun: props.onRerun,
+    onCancel: onStop,
+    onNewThread: props.onNewThread,
+    onSwitchThread: props.onSwitchThread,
+    onRenameThread: props.onRenameThread,
+    onDeleteThread: props.onDeleteThread,
+  });
+
+  const lookup = useMemo<ChatTurnLookup>(() => {
+    const turnsById = new Map<string, ChatTurn>();
+    const toolsById = new Map<string, ToolCallRecord>();
+    for (const t of turns) {
+      turnsById.set(t.id, t);
+      for (const tc of t.toolCalls) toolsById.set(tc.id, tc);
+    }
+    return { turnsById, toolsById, policy, onInspectRevisionDiff, onOpenPolicySettings };
+  }, [onInspectRevisionDiff, onOpenPolicySettings, policy, turns]);
+
+  // Picking or creating a conversation in the history list returns to the thread.
+  const activeThreadId = book.activeThreadId;
+  const lastThreadId = useRef(activeThreadId);
+  useEffect(() => {
+    if (lastThreadId.current === activeThreadId) return;
+    lastThreadId.current = activeThreadId;
+    if (isHistoryOpen) onCloseHistory();
+  }, [activeThreadId, isHistoryOpen, onCloseHistory]);
 
   useEffect(() => {
     if (!focusToken) return;
@@ -97,37 +169,73 @@ export function AgentChatPanel({
     });
   }, [focusToken]);
 
-  const submitPrompt = (text: string) => {
-    const clean = text.trim();
-    if (!clean || isRunning) return;
-    onDraftChange('');
-    onSendMessage(clean);
-  };
-
-  const shortProviderName =
-    activeProfile.name.length > 10 ? `${activeProfile.name.slice(0, 10)}…` : activeProfile.name;
-  const shortModelName =
-    activeProfile.model.length > 18 ? `${activeProfile.model.slice(0, 18)}…` : activeProfile.model;
-
-  const modelQuickItems =
-    activeProfile.availableModels.length > 1
-      ? [
-          { type: 'divider' as const },
-          ...activeProfile.availableModels.slice(0, 8).map((m) => ({
-            label: `${m.id === activeProfile.model ? '✓ ' : '　 '}${m.label}`,
-            onClick: () => onSelectModel(m.id),
-          })),
-        ]
-      : [];
-
   const hasContext = contextNums.length > 0;
   const contextLabel = hasContext ? formatParagraphRanges(mergeParagraphNumbers(contextNums)) : '';
+
+  // Slots for the official Thread; stable identities so the thread does not remount.
+  const latest = useRef({ props, hasContext, contextLabel });
+  latest.current = { props, hasContext, contextLabel };
+  const components = useMemo(
+    () => ({
+      Welcome: DeaiWelcome,
+      ToolFallback: DeaiToolFallback,
+      AssistantMessageFooter,
+      FooterExtra: () => <FooterExtra get={() => latest.current} />,
+      ComposerExtra: () => <ComposerExtra get={() => latest.current} />,
+    }),
+    [],
+  );
+
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <ChatTurnLookupContext.Provider value={lookup}>
+        <TooltipProvider delayDuration={300}>
+          <div ref={rootRef} className="aui-root deai-chat-root">
+            <ComposerBridge draft={draft} focusToken={focusToken} onDraftChange={onDraftChange} />
+            {isHistoryOpen ? (
+              <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto tw:p-3">
+                <ThreadList />
+              </div>
+            ) : (
+              <Thread
+                components={components}
+                autoFocus={false}
+                placeholder={
+                  hasContext
+                    ? `对 ${contextLabel} 提出要求…`
+                    : isBusy && !isRunning
+                      ? '引擎任务进行中…'
+                      : '输入优化要求，或点上方快捷指令（Enter 发送，Shift+Enter 换行）'
+                }
+              />
+            )}
+          </div>
+        </TooltipProvider>
+      </ChatTurnLookupContext.Provider>
+    </AssistantRuntimeProvider>
+  );
+}
+
+type SlotState = { props: AgentChatPanelProps; hasContext: boolean; contextLabel: string };
+
+/** Approval card, attached-paragraph chip and quick actions, docked above the composer. */
+const FooterExtra: FC<{ get: () => SlotState }> = ({ get }) => {
+  // Re-render with the thread so the latest props are read.
+  useAuiState((s) => s.thread.isRunning);
+  const { props, hasContext, contextLabel } = get();
+  const { pendingApproval, isRunning, isBusy, contextNums, policy } = props;
+
+  const submit = (prompt: string) => {
+    if (isRunning) return;
+    props.onDraftChange('');
+    props.onSendMessage(prompt);
+  };
 
   const quickActions = hasContext
     ? [
         {
           label: '精修所选',
-          icon: WrenchScrewdriverIcon,
+          icon: WandSparklesIcon,
           prompt: '请针对所选段落去除 AI 味：保留情节、人物、专名与数字，只改表达，改完后复检。',
         },
         {
@@ -145,7 +253,7 @@ export function AgentChatPanel({
         },
         {
           label: '自动优化',
-          icon: WrenchScrewdriverIcon,
+          icon: WandSparklesIcon,
           prompt: `请严格按照当前模式（${policy.deaiMode}）与档位（${policy.targetLevel}）执行多轮检测与去味优化，每轮反馈结果并复检直到达标。`,
         },
         {
@@ -157,123 +265,79 @@ export function AgentChatPanel({
       ];
 
   return (
-    <div ref={rootRef} className="deai-chat-root">
-      <ChatLayout
-        style={{ flex: 1, minHeight: 0 }}
-        composer={
-          <VStack gap={1.5} style={{ width: '100%' }}>
-            {pendingApproval && (
-              <ApprovalCard
-                pendingApproval={pendingApproval}
-                getOriginalText={getOriginalText}
-                onResolveApproval={onResolveApproval}
-              />
-            )}
-            {hasContext && (
-              <div
-                className="deai-chat-context-chip"
-                title="发送时会附带这些段落，并限制助手只修改它们"
-              >
-                <span>
-                  附带所选 {contextLabel}（{contextNums.length} 段）· 仅允许修改这些段落
-                </span>
-                <button type="button" aria-label="移除附带段落" onClick={onClearContext}>
-                  <Icon icon={XMarkIcon} size="sm" />
-                </button>
-              </div>
-            )}
-            <HStack gap={1} style={{ flexWrap: 'wrap', paddingInline: 4 }}>
-              {quickActions.map((a) => (
-                <Button
-                  key={a.label}
-                  label={a.label}
-                  size="sm"
-                  variant="secondary"
-                  icon={<Icon icon={a.icon} size="sm" />}
-                  isDisabled={isRunning || (isBusy && !hasContext)}
-                  onClick={() => submitPrompt(a.prompt)}
-                />
-              ))}
-            </HStack>
-            <ChatComposer
-              value={draft}
-              onChange={onDraftChange}
-              onSubmit={submitPrompt}
-              onStop={onStop}
-              isStopShown={isRunning}
-              placeholder={
-                hasContext ? `对 ${contextLabel} 提出要求…` : '输入优化要求，或点击上方快捷指令…'
-              }
-              input={<ChatComposerInput />}
-              footerActions={
-                <HStack gap={1} vAlign="center" style={{ flexWrap: 'wrap' }}>
-                  <DropdownMenu
-                    button={{
-                      label: `${shortProviderName} · ${shortModelName}`,
-                      variant: 'ghost',
-                      size: 'sm',
-                    }}
-                    items={[
-                      ...profiles.map((p) => ({
-                        label: `${p.id === activeProfile.id ? '✓ ' : '　 '}${p.name} · ${p.model}`,
-                        onClick: () => onSelectProfile(p.id),
-                      })),
-                      ...modelQuickItems,
-                      { type: 'divider' as const },
-                      {
-                        label: `管理模型供应商（当前 ${profiles.length} 个）…`,
-                        onClick: onOpenProviderSettings,
-                      },
-                    ]}
-                  />
-                  <Button
-                    label={executionMode === 'auto' ? '自动执行' : '逐步审批'}
-                    size="sm"
-                    variant="ghost"
-                    tooltip={
-                      executionMode === 'auto'
-                        ? '助手改稿无需确认；点击切换为逐步审批（立即生效）'
-                        : '每次改稿前都需你批准；点击切换为自动执行（立即生效）'
-                    }
-                    onClick={() =>
-                      onToggleExecutionMode(executionMode === 'auto' ? 'step' : 'auto')
-                    }
-                  />
-                </HStack>
-              }
-            />
-          </VStack>
-        }
-      >
-        {turns.length === 0 ? (
-          <div className="deai-chat-empty-state">
-            <Text type="body" weight="semibold">
-              我可以帮你检测并优化当前文稿
-            </Text>
-            <Text type="body" color="secondary">
-              在正文中选中文字或段落后点「问助手」，我会只针对这些段落工作；也可以直接用下方快捷指令处理全文。
-            </Text>
-            <button type="button" className="deai-subtle-link" onClick={onOpenPolicySettings}>
-              当前策略：{DEAI_MODES[policy.deaiMode].shortLabel} ·{' '}
-              {DEAI_TARGET_LEVELS[policy.targetLevel].shortLabel}（点击调整）
-            </button>
-          </div>
-        ) : (
-          <ChatMessageList>
-            <ChatSystemMessage variant="divider">
-              模型配置与密钥仅保存在本地浏览器
-            </ChatSystemMessage>
-            {turns.map((turn) => (
-              <ChatTurnItem
-                key={turn.id}
-                turn={turn}
-                modelName={`${activeProfile.name} · ${activeProfile.model}`}
-                onInspectRevisionDiff={onInspectRevisionDiff}
-              />
-            ))}
-          </ChatMessageList>
-        )}
-      </ChatLayout>
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      {pendingApproval && (
+        <ApprovalCard
+          pendingApproval={pendingApproval}
+          getOriginalText={props.getOriginalText}
+          onResolveApproval={props.onResolveApproval}
+        />
+      )}
+      {hasContext && (
+        <div className="tw:bg-muted tw:text-foreground tw:flex tw:items-center tw:justify-between tw:gap-2 tw:rounded-lg tw:px-3 tw:py-1.5 tw:text-xs">
+          <span
+            className="tw:min-w-0 tw:truncate"
+            title="发送时会附带这些段落，并限制助手只修改它们"
+          >
+            附带所选 {contextLabel}（{contextNums.length} 段）· 仅允许修改这些段落
+          </span>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="移除附带段落"
+            onClick={props.onClearContext}
+          >
+            <XIcon />
+          </Button>
+        </div>
+      )}
+      <div className="tw:flex tw:flex-wrap tw:gap-1.5">
+        {quickActions.map((a) => (
+          <Button
+            key={a.label}
+            variant="outline"
+            size="xs"
+            className="tw:rounded-full tw:px-2.5"
+            disabled={isRunning || (isBusy && !hasContext)}
+            onClick={() => submit(a.prompt)}
+          >
+            <a.icon />
+            {a.label}
+          </Button>
+        ))}
+      </div>
     </div>
   );
-}
+};
+
+/** Model + reasoning effort (official ModelSelector) and the approval-mode toggle. */
+const ComposerExtra: FC<{ get: () => SlotState }> = ({ get }) => {
+  useAuiState((s) => s.thread.isRunning);
+  const { props } = get();
+  const auto = props.executionMode === 'auto';
+  return (
+    <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-1">
+      <DeaiModelSelector
+        profiles={props.profiles}
+        activeProfile={props.activeProfile}
+        onSelect={props.onSelectModel}
+        onChangeEffort={props.onChangeProfileParameters}
+        onManageProviders={props.onOpenProviderSettings}
+      />
+      <Button
+        variant="ghost"
+        size="sm"
+        className="tw:text-muted-foreground tw:px-2"
+        title={
+          auto
+            ? '助手改稿无需确认；点击切换为逐步审批（立即生效）'
+            : '每次改稿前都需你批准；点击切换为自动执行（立即生效）'
+        }
+        onClick={() => props.onToggleExecutionMode(auto ? 'step' : 'auto')}
+      >
+        <ListChecksIcon />
+        {auto ? '自动执行' : '逐步审批'}
+      </Button>
+    </div>
+  );
+};

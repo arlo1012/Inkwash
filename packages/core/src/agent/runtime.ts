@@ -80,6 +80,7 @@ export interface AgentRunOptions {
   executionMode: AgentExecutionMode;
   getExecutionMode?: () => AgentExecutionMode;
   scope?: AgentToolContext['scope'];
+  /** Upper bound on model steps for this turn; 0 or omitted lets the model run until it stops calling tools. */
   maxLoopSteps?: number;
   executor: AgentToolExecutor;
   signal?: AbortSignal;
@@ -173,7 +174,7 @@ function historyToLlmMessages(history: ChatTurn[]): LlmMessage[] {
 /**
  * Multi-step frontend AI-Agent runtime: streams assistant output + reasoning, validates
  * and executes tools against the local Git document repository and gateway De-AI relay,
- * supports auto-loop (capped by maxLoopSteps) and step-by-step human approval.
+ * supports auto-loop (optionally capped by maxLoopSteps; 0 = uncapped) and step-by-step human approval.
  */
 export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> {
   const {
@@ -186,7 +187,12 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
     onTurnUpdate,
     requestApproval,
   } = options;
-  const maxSteps = Math.max(1, Math.min(12, options.maxLoopSteps ?? 8));
+  // 0 / undefined / non-finite → no step cap: the model decides when it is done (the user can stop).
+  const requestedSteps = options.maxLoopSteps ?? 0;
+  const maxSteps =
+    Number.isFinite(requestedSteps) && requestedSteps > 0
+      ? Math.floor(requestedSteps)
+      : Number.POSITIVE_INFINITY;
   let currentExecutionMode: AgentExecutionMode = options.executionMode;
   const scope = options.scope
     ? { ...options.scope, allowedParagraphs: [...options.scope.allowedParagraphs] }

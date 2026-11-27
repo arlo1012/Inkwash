@@ -3,12 +3,12 @@ import {
   HiddenWorkspaceConfigSchema,
   hiddenDocStorageId,
   WorkspaceProjectSchema,
-  type ChatTurn,
   type HiddenWorkspaceConfig,
   type WorkspaceProject,
 } from '@deai-studio/core';
 import { z } from 'zod';
 import { queryHandlePermission } from './localFs';
+import { getActiveThread, normalizeBook, type ChatBook } from '../../features/chat/chatThreads';
 import type { FsDirectoryHandle } from './types';
 
 async function readJsonFromDir(dir: FsDirectoryHandle, segments: string[]): Promise<unknown> {
@@ -111,7 +111,7 @@ export async function saveHiddenDocumentVcs(
 }
 
 export interface HiddenChatRecord {
-  turns: ChatTurn[];
+  book: ChatBook;
   updatedAt: string | null;
 }
 
@@ -123,15 +123,23 @@ export async function loadHiddenDocumentChat(
   try {
     const slug = hiddenDocStorageId(relativePath);
     const raw = await readJsonFromDir(rootDir, [hiddenDirName, 'docs', slug, 'chat.json']);
-    // v1 stored a bare array; v2 stores { updatedAt, turns } so recency can be compared (W15).
+    // v1 stored a bare array; v2 { updatedAt, turns } (W15); v3 adds `book` with every conversation.
     if (Array.isArray(raw)) {
       const parsed = z.array(ChatTurnSchema).safeParse(raw);
-      return parsed.success ? { turns: parsed.data, updatedAt: null } : null;
+      return parsed.success
+        ? { book: normalizeBook({ turns: parsed.data }), updatedAt: null }
+        : null;
     }
     const parsed = z
-      .object({ updatedAt: z.string(), turns: z.array(ChatTurnSchema) })
+      .object({
+        updatedAt: z.string(),
+        turns: z.array(ChatTurnSchema).optional(),
+        book: z.unknown(),
+      })
       .safeParse(raw);
-    return parsed.success ? parsed.data : null;
+    return parsed.success
+      ? { book: normalizeBook(parsed.data), updatedAt: parsed.data.updatedAt }
+      : null;
   } catch {
     return null;
   }
@@ -140,13 +148,17 @@ export async function loadHiddenDocumentChat(
 export async function saveHiddenDocumentChat(
   rootDir: FsDirectoryHandle,
   relativePath: string,
-  turns: ChatTurn[],
+  book: ChatBook,
   hiddenDirName = '.deai-studio',
   updatedAt: string = new Date().toISOString(),
 ): Promise<void> {
   try {
     const slug = hiddenDocStorageId(relativePath);
-    await writeJsonToDir(rootDir, [hiddenDirName, 'docs', slug, 'chat.json'], { updatedAt, turns });
+    await writeJsonToDir(rootDir, [hiddenDirName, 'docs', slug, 'chat.json'], {
+      updatedAt,
+      turns: getActiveThread(book).turns,
+      book,
+    });
   } catch {
     // Non-fatal fallback
   }

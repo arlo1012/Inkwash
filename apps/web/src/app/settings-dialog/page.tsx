@@ -28,6 +28,7 @@ import {
   settingsRowStyles,
 } from './SettingsPrimitives';
 import { SettingsSearchInput, SettingsSearchResults, useSettingsSearch } from './SettingsSearch';
+import type { AutoRescanPrefs } from '../../features/workspace/hooks/useWorkspaceStore';
 import { ProvidersPanel } from './panels/ProvidersPanel';
 import { DeaiPolicyPanel } from './panels/DeaiPolicyPanel';
 import { ThresholdsPanel } from './panels/ThresholdsPanel';
@@ -46,6 +47,7 @@ export interface BusinessSettingsDialogProps {
   hasWorkspaceDir: boolean;
   executionMode: AgentExecutionMode;
   maxLoopSteps: number;
+  autoRescan: AutoRescanPrefs;
   profiles: ProviderProfile[];
   activeProfileId: string;
   themeMode: 'light' | 'dark' | 'system';
@@ -56,6 +58,7 @@ export interface BusinessSettingsDialogProps {
   onResetFilePolicyOverride: () => void;
   onChangeExecutionMode: (mode: AgentExecutionMode) => void;
   onChangeMaxLoopSteps: (steps: number) => void;
+  onChangeAutoRescan: (next: AutoRescanPrefs) => void;
   onUpdateProjectMeta: (patch: Partial<ProjectMeta>) => Promise<void>;
   onGrantFsPermission: () => Promise<void>;
   onAttachCompanionDir: () => Promise<void>;
@@ -104,10 +107,12 @@ export default function BusinessSettingsDialog(props: BusinessSettingsDialogProp
             hasFileOverride={Boolean(activeDocument?.hasPolicyOverride)}
             executionMode={props.executionMode}
             maxLoopSteps={props.maxLoopSteps}
+            autoRescan={props.autoRescan}
             onChangePolicy={props.onChangePolicy}
             onResetFileOverride={props.onResetFilePolicyOverride}
             onChangeExecutionMode={props.onChangeExecutionMode}
             onChangeMaxLoopSteps={props.onChangeMaxLoopSteps}
+            onChangeAutoRescan={props.onChangeAutoRescan}
           />
         );
       case 'thresholds':

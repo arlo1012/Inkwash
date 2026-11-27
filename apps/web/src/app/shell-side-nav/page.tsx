@@ -26,6 +26,7 @@ import { CommitGraphPanel } from '../../features/history/CommitGraphPanel';
 import { DiagnosticsDashboard } from '../../features/history/DiagnosticsDashboard';
 import { buildVersionNumberMap, formatVersionTag } from '../../features/history/versionLabels';
 import { AgentChatPanel } from '../../features/chat/AgentChatPanel';
+import { getActiveThread, splitScopedUserText } from '../../features/chat/chatThreads';
 import { FolderFileTreePanel } from '../../features/file-tree/FolderFileTreePanel';
 import { useWorkspaceStore } from '../../features/workspace/hooks/useWorkspaceStore';
 import { useDeaiActions } from '../../features/workspace/hooks/useDeaiActions';
@@ -84,6 +85,7 @@ export default function ShellSideNavWorkbench({
   const [chatDraft, setChatDraft] = useState('');
   const [chatContextNums, setChatContextNums] = useState<number[]>([]);
   const [chatFocusToken, setChatFocusToken] = useState(0);
+  const [isChatHistoryOpen, setIsChatHistoryOpen] = useState(false);
 
   const isMobileViewport = viewportWidth <= 767;
 
@@ -140,6 +142,7 @@ export default function ShellSideNavWorkbench({
   const agent = useAgentLoop({
     projectRef: store.projectRef,
     turnsRef: store.turnsRef,
+    activeThreadIdRef: store.activeThreadIdRef,
     profiles: store.providerState.profiles,
     activeProfileId: store.providerState.activeProfileId,
     executionMode: store.executionMode,
@@ -170,6 +173,27 @@ export default function ShellSideNavWorkbench({
     if (isMobileViewport) setMobileTab('chat');
   }, [isMobileViewport]);
 
+  /** Re-runs detection on the new head after a hand edit / UI refine, when enabled in settings. */
+  const rescanAfterChange = useCallback(
+    (reason: string) => {
+      void deai
+        .executeScan()
+        .then((r) => {
+          showToast({
+            body: `${reason}，已重新检测：整段 ${r.summary.segmentAiProb.toFixed(2)}，${r.routing.label}`,
+            uniqueID: 'auto-rescan',
+          });
+        })
+        .catch((err) => {
+          showToast({
+            body: `${reason}，但自动复检失败：${handleGatewayError(err)}`,
+            uniqueID: 'auto-rescan-err',
+          });
+        });
+    },
+    [deai, handleGatewayError, showToast],
+  );
+
   const handleCommitEdit = useCallback(
     (content: string, msg: string) => {
       const res = store.commitUserEdit(content, msg, 'user');
@@ -177,13 +201,17 @@ export default function ShellSideNavWorkbench({
       // W07: only report success after the write is durable.
       void res.saved.then((ok) => {
         if (!ok) return;
-        showToast({
-          body: res.forkedBranch ? `已保存到新分支「${res.forkedBranch}」` : '已保存为新版本',
-          uniqueID: 'commit-user',
-        });
+        const savedLabel = res.forkedBranch
+          ? `已保存到新分支「${res.forkedBranch}」`
+          : '已保存为新版本';
+        if (store.autoRescan.afterManualEdit) {
+          rescanAfterChange(savedLabel);
+          return;
+        }
+        showToast({ body: savedLabel, uniqueID: 'commit-user' });
       });
     },
-    [showToast, store],
+    [rescanAfterChange, showToast, store],
   );
 
   const handlePatchSelectedViaEngine = useCallback(
@@ -191,13 +219,17 @@ export default function ShellSideNavWorkbench({
       void deai
         .executeEnginePatch(ranges)
         .then((res) => {
+          if (res.ok && res.revisionId && store.autoRescan.afterEnginePatch) {
+            rescanAfterChange(res.summary);
+            return;
+          }
           showToast({ body: res.summary, uniqueID: 'patch-ui' });
         })
         .catch((err) => {
           showToast({ body: handleGatewayError(err), uniqueID: 'patch-ui-err' });
         });
     },
-    [deai, handleGatewayError, showToast],
+    [deai, handleGatewayError, rescanAfterChange, showToast, store.autoRescan.afterEnginePatch],
   );
 
   const review = useArticleReviewState({
@@ -272,6 +304,7 @@ export default function ShellSideNavWorkbench({
   const activeProfile =
     store.providerState.profiles.find((p) => p.id === store.providerState.activeProfileId) ??
     store.providerState.profiles[0]!;
+  const activeThread = getActiveThread(store.chatBook);
   const isFolderProject = activeMeta.sourceType === 'folder';
   const isArticleView = section === 'article' && Boolean(activeDoc && headRevision);
   const activeResize = singleResize;
@@ -399,6 +432,13 @@ export default function ShellSideNavWorkbench({
   const chatPanelNode = (
     <AgentChatPanel
       turns={store.turns}
+      book={store.chatBook}
+      isHistoryOpen={isChatHistoryOpen}
+      onCloseHistory={() => setIsChatHistoryOpen(false)}
+      onNewThread={store.newChatThread}
+      onSwitchThread={store.switchChatThread}
+      onRenameThread={store.renameChatThread}
+      onDeleteThread={store.deleteChatThread}
       isRunning={agent.isAgentRunning}
       isBusy={deai.isDeaiBusy}
       policy={effectivePolicy}
@@ -414,14 +454,28 @@ export default function ShellSideNavWorkbench({
       getOriginalText={getOriginalText}
       onSendMessage={(msg) => sendChatMessage(msg, chatContextNums)}
       onStop={agent.stopAgent}
-      onSelectProfile={store.selectProfile}
-      onSelectModel={(modelId) => {
+      onSelectModel={(profileId, modelId) => {
+        const now = new Date().toISOString();
         const next = store.providerState.profiles.map((p) =>
-          p.id === activeProfile.id
-            ? { ...p, model: modelId, updatedAt: new Date().toISOString() }
-            : p,
+          p.id === profileId && p.model !== modelId ? { ...p, model: modelId, updatedAt: now } : p,
         );
-        store.saveProfiles(next, activeProfile.id);
+        store.saveProfiles(next, profileId);
+      }}
+      onChangeProfileParameters={(profileId, parameters) => {
+        const now = new Date().toISOString();
+        const next = store.providerState.profiles.map((p) =>
+          p.id === profileId ? { ...p, parameters, updatedAt: now } : p,
+        );
+        store.saveProfiles(next, store.providerState.activeProfileId);
+      }}
+      onRerun={(baseTurns, userText) => {
+        if (agent.isAgentRunning) return;
+        const { text, nums } = splitScopedUserText(userText);
+        void agent.sendAgentMessage(text, {
+          baseTurns,
+          contextNums: nums,
+          contextNotes: notesForNums(nums),
+        });
       }}
       onOpenProviderSettings={() => openSettings('providers')}
       onOpenPolicySettings={() => openSettings('policy')}
@@ -452,6 +506,14 @@ export default function ShellSideNavWorkbench({
             projects={store.projectMetas}
             activeProjectId={activeMeta.id}
             capabilities={capabilities}
+            groups={store.projectGroups}
+            groupMap={store.projectGroupMap}
+            onCreateGroup={(name, moveId) => void store.createProjectGroup(name, moveId)}
+            onRenameGroup={store.renameProjectGroup}
+            onDeleteGroup={store.deleteProjectGroup}
+            onMoveGroup={store.moveProjectGroup}
+            onToggleGroup={store.toggleProjectGroupCollapsed}
+            onMoveProjectToGroup={store.moveProjectToGroup}
             onSelectSection={(next) => {
               setSection(next);
               if (next === 'article' || next === 'diff' || next === 'history') {
@@ -652,9 +714,14 @@ export default function ShellSideNavWorkbench({
               >
                 <RightInspectorPane
                   isAgentRunning={agent.isAgentRunning}
-                  hasChatTurns={store.turns.length > 0}
-                  onClearChat={() => {
-                    if (activeDoc) store.persistTurns(activeDoc.id, []);
+                  threadTitle={activeThread.title}
+                  threadCount={store.chatBook.threads.length}
+                  isHistoryOpen={isChatHistoryOpen}
+                  onToggleHistory={() => setIsChatHistoryOpen((v) => !v)}
+                  onNewThread={() => {
+                    store.newChatThread();
+                    setIsChatHistoryOpen(false);
+                    setChatFocusToken((t) => t + 1);
                   }}
                   onClose={() => setIsInspectorOpen(false)}
                 >
@@ -699,6 +766,7 @@ export default function ShellSideNavWorkbench({
         hasWorkspaceDir={store.fs.hasWorkspaceDir}
         executionMode={store.executionMode}
         maxLoopSteps={store.maxLoopSteps}
+        autoRescan={store.autoRescan}
         profiles={store.providerState.profiles}
         activeProfileId={store.providerState.activeProfileId}
         themeMode={themeMode}
@@ -709,6 +777,7 @@ export default function ShellSideNavWorkbench({
         onResetFilePolicyOverride={store.resetFilePolicyOverride}
         onChangeExecutionMode={store.changeExecutionMode}
         onChangeMaxLoopSteps={store.changeMaxLoopSteps}
+        onChangeAutoRescan={store.changeAutoRescan}
         onUpdateProjectMeta={store.updateProjectMeta}
         onGrantFsPermission={async () => {
           const ok = await store.fs.grantPermission(activeMeta);

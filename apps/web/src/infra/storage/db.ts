@@ -1,6 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import {
-  ChatTurnSchema,
   createProjectMeta,
   createWorkspaceProject,
   defaultDeaiPolicy,
@@ -11,12 +10,15 @@ import {
   type ProjectMeta,
   type WorkspaceProject,
 } from '@deai-studio/core';
-import { z } from 'zod';
 import type { StoredHandleBundle } from '../fs/types';
+import { getActiveThread, normalizeBook, type ChatBook } from '../../features/chat/chatThreads';
 
 export interface ProjectChatSession {
   projectId: string;
+  /** Active conversation's turns (kept for older builds that only read this field). */
   turns: ChatTurn[];
+  /** All conversations for the document (v2). */
+  book?: ChatBook;
   updatedAt: string;
 }
 
@@ -25,7 +27,49 @@ export interface AppPreferences {
   activeProjectId: string | null;
   themeMode: 'light' | 'dark' | 'system';
   executionMode: AgentExecutionMode;
+  /** 0 = no cap: the assistant decides when a turn is finished. */
   maxLoopSteps: number;
+  /** Re-run detection automatically after the user edits or engine-refines text from the UI. */
+  autoRescanAfterManualEdit?: boolean;
+  autoRescanAfterEnginePatch?: boolean;
+  /** User-defined sidebar groups for projects, in display order. */
+  projectGroups?: ProjectGroup[];
+  /** projectId → groupId; projects not listed are ungrouped. */
+  projectGroupMap?: Record<string, string>;
+  /** Bumped when stored defaults must be migrated. */
+  prefsVersion?: number;
+}
+
+export interface ProjectGroup {
+  id: string;
+  name: string;
+  isCollapsed?: boolean;
+}
+
+const PREFS_VERSION = 2;
+
+function defaultPreferences(): AppPreferences {
+  return {
+    id: 'app',
+    activeProjectId: null,
+    themeMode: 'light',
+    executionMode: 'auto',
+    maxLoopSteps: 0,
+    autoRescanAfterManualEdit: true,
+    autoRescanAfterEnginePatch: true,
+    prefsVersion: PREFS_VERSION,
+  };
+}
+
+/** v1 capped agent turns at 1..12 steps (default 8); v2 leaves the cap off unless set again. */
+function migratePreferences(prefs: AppPreferences): AppPreferences {
+  if ((prefs.prefsVersion ?? 1) >= PREFS_VERSION) return prefs;
+  return {
+    ...defaultPreferences(),
+    ...prefs,
+    maxLoopSteps: 0,
+    prefsVersion: PREFS_VERSION,
+  };
 }
 
 interface DeaiStudioDbSchema extends DBSchema {
@@ -259,33 +303,25 @@ export async function saveHandleBundle(bundle: StoredHandleBundle): Promise<void
   await db.put('fsHandles', bundle);
 }
 
-export async function loadProjectSession(docKey: string): Promise<ChatTurn[]> {
-  const db = await getDb();
-  const rec = await db.get('sessions', docKey);
-  if (!rec) return [];
-  const parsed = z.array(ChatTurnSchema).safeParse(rec.turns);
-  return parsed.success ? parsed.data : [];
-}
-
 export async function loadProjectSessionRecord(
   docKey: string,
-): Promise<{ turns: ChatTurn[]; updatedAt: string } | null> {
+): Promise<{ book: ChatBook; updatedAt: string } | null> {
   const db = await getDb();
   const rec = await db.get('sessions', docKey);
   if (!rec) return null;
-  const parsed = z.array(ChatTurnSchema).safeParse(rec.turns);
-  return parsed.success ? { turns: parsed.data, updatedAt: rec.updatedAt } : null;
+  return { book: normalizeBook(rec), updatedAt: rec.updatedAt };
 }
 
 export async function saveProjectSession(
   docKey: string,
-  turns: ChatTurn[],
+  book: ChatBook,
   updatedAt: string = new Date().toISOString(),
 ): Promise<void> {
   const db = await getDb();
   await db.put('sessions', {
     projectId: docKey,
-    turns,
+    turns: getActiveThread(book).turns,
+    book,
     updatedAt,
   });
 }
@@ -293,14 +329,10 @@ export async function saveProjectSession(
 export async function loadAppPreferences(): Promise<AppPreferences> {
   const db = await getDb();
   const existing = await db.get('preferences', 'app');
-  if (existing) return existing;
-  return {
-    id: 'app',
-    activeProjectId: null,
-    themeMode: 'light',
-    executionMode: 'auto',
-    maxLoopSteps: 8,
-  };
+  if (!existing) return defaultPreferences();
+  const migrated = migratePreferences(existing);
+  if (migrated !== existing) await db.put('preferences', migrated);
+  return migrated;
 }
 
 export async function saveAppPreferences(prefs: AppPreferences): Promise<void> {
@@ -316,13 +348,7 @@ export async function patchAppPreferences(
   const tx = db.transaction('preferences', 'readwrite');
   const store = tx.objectStore('preferences');
   const existing = await store.get('app');
-  const base: AppPreferences = existing ?? {
-    id: 'app',
-    activeProjectId: null,
-    themeMode: 'light',
-    executionMode: 'auto',
-    maxLoopSteps: 8,
-  };
+  const base: AppPreferences = existing ? migratePreferences(existing) : defaultPreferences();
   await store.put({ ...base, ...patch, id: 'app' });
   await tx.done;
 }

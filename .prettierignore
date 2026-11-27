@@ -2,3 +2,7 @@ node_modules/
 dist/
 coverage/
 pnpm-lock.yaml
+# Vendored shadcn / assistant-ui registry code (managed with `npx shadcn add`)
+apps/web/src/components/ui/
+apps/web/src/components/assistant-ui/
+apps/web/src/hooks/

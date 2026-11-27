@@ -10,6 +10,10 @@ export default defineConfig(
       '**/.vite/**',
       '**/coverage/**',
       'apps/web/src/themes/**',
+      // Vendored shadcn / assistant-ui registry code (managed with `npx shadcn add`).
+      'apps/web/src/components/ui/**',
+      'apps/web/src/components/assistant-ui/**',
+      'apps/web/src/hooks/**',
     ],
   },
   js.configs.recommended,

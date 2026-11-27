@@ -31,6 +31,7 @@ import {
   loadDocumentVcsDetailed,
   loadProjectSessionRecord,
   patchAppPreferences,
+  type ProjectGroup,
   saveDocumentVcs,
   saveDocumentVcsChecked,
   saveHandleBundle,
@@ -43,6 +44,23 @@ import { loadHiddenDocumentVcs, loadHiddenProjectConfig } from '../../../infra/f
 import type { FsDirectoryHandle, FsFileHandle, StoredHandleBundle } from '../../../infra/fs/types';
 import { migrateLegacyNotes } from '../../editor/legacyNotes';
 import { useLocalFsBridge } from './useLocalFsBridge';
+import {
+  createBook,
+  getActiveThread,
+  withActiveThread,
+  withNewThread,
+  withoutThread,
+  withRenamedThread,
+  withThreadTurns,
+  type ChatBook,
+} from '../../chat/chatThreads';
+
+export interface AutoRescanPrefs {
+  /** After saving a hand edit (paragraph / multi-paragraph / full-document edit). */
+  afterManualEdit: boolean;
+  /** After an engine refine started from the document (not by the assistant). */
+  afterEnginePatch: boolean;
+}
 
 export type FileScanBadge = 'clean' | 'warn' | 'unscanned';
 
@@ -99,6 +117,11 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const turnsRef = useRef<ChatTurn[]>([]);
   const turnsDocRef = useRef<string | null>(null);
+  // All conversations of the open document; `turns` mirrors the active one (item: chat history).
+  const [chatBook, setChatBook] = useState<ChatBook>(() => createBook());
+  const chatBookRef = useRef<ChatBook>(chatBook);
+  /** Latest book per document key, so a run that outlives a switch still appends correctly. */
+  const bookByDocRef = useRef(new Map<string, ChatBook>());
 
   const [providerState, setProviderState] = useState<{
     profiles: ProviderProfile[];
@@ -110,7 +133,17 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
   const [executionMode, setExecutionMode] = useState<AgentExecutionMode>('auto');
   const executionModeRef = useRef<AgentExecutionMode>('auto');
   executionModeRef.current = executionMode;
-  const [maxLoopSteps, setMaxLoopSteps] = useState<number>(8);
+  const [maxLoopSteps, setMaxLoopSteps] = useState<number>(0);
+  const [projectGroups, setProjectGroups] = useState<ProjectGroup[]>([]);
+  const [projectGroupMap, setProjectGroupMap] = useState<Record<string, string>>({});
+  const groupsRef = useRef<{ groups: ProjectGroup[]; map: Record<string, string> }>({
+    groups: [],
+    map: {},
+  });
+  const [autoRescan, setAutoRescan] = useState<AutoRescanPrefs>({
+    afterManualEdit: true,
+    afterEnginePatch: true,
+  });
 
   const [notice, setNotice] = useState<StoreNotice | null>(null);
   const noticeSeq = useRef(0);
@@ -318,7 +351,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
   // Chat persistence (throttled while streaming, A04)
   // ------------------------------------------------------------------------------------------
 
-  const pendingTurnsRef = useRef(new Map<string, { turns: ChatTurn[]; timer: number | null }>());
+  const pendingTurnsRef = useRef(new Map<string, { book: ChatBook; timer: number | null }>());
 
   const flushTurns = useCallback(
     (docKey: string) => {
@@ -327,36 +360,97 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       if (pending.timer !== null) window.clearTimeout(pending.timer);
       pendingTurnsRef.current.delete(docKey);
       const updatedAt = new Date().toISOString();
-      void saveProjectSession(docKey, pending.turns, updatedAt);
+      void saveProjectSession(docKey, pending.book, updatedAt);
       const binding = docBindingRef.current.get(docKey);
       if (binding?.meta.useHiddenWorkspace) {
-        void fs.writeHiddenChat(binding.meta, binding.hiddenKey, pending.turns);
+        void fs.writeHiddenChat(binding.meta, binding.hiddenKey, pending.book);
       }
     },
     [fs],
   );
 
-  const persistTurns = useCallback(
-    (docKey: string, nextTurns: ChatTurn[], opts?: { live?: boolean }) => {
+  /** Publishes a document's book to state (when open) and schedules / performs its write. */
+  const commitBook = useCallback(
+    (docKey: string, book: ChatBook, opts?: { live?: boolean }) => {
+      bookByDocRef.current.set(docKey, book);
       if (turnsDocRef.current === docKey) {
-        turnsRef.current = nextTurns;
-        setTurns(nextTurns);
+        chatBookRef.current = book;
+        setChatBook(book);
+        const active = getActiveThread(book).turns;
+        if (turnsRef.current !== active) {
+          turnsRef.current = active;
+          setTurns(active);
+        }
       }
       const map = pendingTurnsRef.current;
       const prev = map.get(docKey);
       if (opts?.live) {
-        if (prev) prev.turns = nextTurns;
+        if (prev) prev.book = book;
         else {
           const timer = window.setTimeout(() => flushTurns(docKey), TURN_PERSIST_THROTTLE_MS);
-          map.set(docKey, { turns: nextTurns, timer });
+          map.set(docKey, { book, timer });
         }
         return;
       }
-      map.set(docKey, { turns: nextTurns, timer: prev?.timer ?? null });
+      map.set(docKey, { book, timer: prev?.timer ?? null });
       flushTurns(docKey);
     },
     [flushTurns],
   );
+
+  const bookFor = useCallback(
+    (docKey: string): ChatBook =>
+      bookByDocRef.current.get(docKey) ??
+      (turnsDocRef.current === docKey ? chatBookRef.current : createBook()),
+    [],
+  );
+
+  /** Writes one conversation's turns (the agent passes the thread it started in). */
+  const persistTurns = useCallback(
+    (docKey: string, threadId: string, nextTurns: ChatTurn[], opts?: { live?: boolean }) => {
+      commitBook(docKey, withThreadTurns(bookFor(docKey), threadId, nextTurns), opts);
+    },
+    [bookFor, commitBook],
+  );
+
+  const activeThreadIdRef = useRef<string>(chatBook.activeThreadId);
+  activeThreadIdRef.current = chatBook.activeThreadId;
+
+  const updateOpenBook = useCallback(
+    (update: (book: ChatBook) => ChatBook) => {
+      const docKey = turnsDocRef.current;
+      if (!docKey) return;
+      const cur = bookFor(docKey);
+      const next = update(cur);
+      if (next !== cur) commitBook(docKey, next);
+    },
+    [bookFor, commitBook],
+  );
+
+  const newChatThread = useCallback(() => updateOpenBook(withNewThread), [updateOpenBook]);
+  const switchChatThread = useCallback(
+    (threadId: string) => updateOpenBook((b) => withActiveThread(b, threadId)),
+    [updateOpenBook],
+  );
+  const renameChatThread = useCallback(
+    (threadId: string, title: string) =>
+      updateOpenBook((b) => withRenamedThread(b, threadId, title)),
+    [updateOpenBook],
+  );
+  const deleteChatThread = useCallback(
+    (threadId: string) => updateOpenBook((b) => withoutThread(b, threadId)),
+    [updateOpenBook],
+  );
+
+  const resetOpenChat = useCallback((docKey: string | null, book: ChatBook) => {
+    turnsDocRef.current = docKey;
+    chatBookRef.current = book;
+    setChatBook(book);
+    const active = getActiveThread(book).turns;
+    turnsRef.current = active;
+    setTurns(active);
+    if (docKey) bookByDocRef.current.set(docKey, book);
+  }, []);
 
   useEffect(() => {
     const flushAll = () => {
@@ -477,12 +571,12 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       ]);
       if (isStale()) return;
       // W15: choose by recency, never by length.
-      let chosen = idbTurns?.turns ?? [];
+      let chosen = idbTurns?.book ?? createBook();
       if (hiddenTurns) {
         const hiddenAt = hiddenTurns.updatedAt ? Date.parse(hiddenTurns.updatedAt) : 0;
         const idbAt = idbTurns ? Date.parse(idbTurns.updatedAt) : -1;
         if (!idbTurns || (hiddenTurns.updatedAt && hiddenAt > idbAt)) {
-          chosen = hiddenTurns.turns;
+          chosen = hiddenTurns.book;
           void saveProjectSession(
             docKey,
             chosen,
@@ -490,11 +584,10 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
           );
         }
       }
-      turnsDocRef.current = docKey;
-      turnsRef.current = chosen;
-      setTurns(chosen);
+      // A run still writing to this document keeps the newer in-memory copy.
+      resetOpenChat(docKey, pendingTurnsRef.current.get(docKey)?.book ?? chosen);
     },
-    [applyEffectiveProjectDefaults, fs, pushNotice, setActiveDoc, storeDocument],
+    [applyEffectiveProjectDefaults, fs, pushNotice, resetOpenChat, setActiveDoc, storeDocument],
   );
 
   const activateProject = useCallback(
@@ -547,16 +640,14 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
           await openDocumentForProject(effectiveMeta, chosenPath, seq);
         } else {
           setActiveDoc(null);
-          turnsDocRef.current = null;
-          turnsRef.current = [];
-          setTurns([]);
+          resetOpenChat(null, createBook());
         }
       } else {
         setFileBadges({});
         await openDocumentForProject(effectiveMeta, null, seq);
       }
     },
-    [fs, hydrateFileBadges, openDocumentForProject, setActiveDoc],
+    [fs, hydrateFileBadges, openDocumentForProject, resetOpenChat, setActiveDoc],
   );
 
   // Initial hydration
@@ -571,6 +662,13 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       setProjectMetas(list);
       setExecutionMode(prefs.executionMode);
       setMaxLoopSteps(prefs.maxLoopSteps);
+      groupsRef.current = { groups: prefs.projectGroups ?? [], map: prefs.projectGroupMap ?? {} };
+      setProjectGroups(groupsRef.current.groups);
+      setProjectGroupMap(groupsRef.current.map);
+      setAutoRescan({
+        afterManualEdit: prefs.autoRescanAfterManualEdit ?? true,
+        afterEnginePatch: prefs.autoRescanAfterEnginePatch ?? true,
+      });
       await activateProject(initial);
     })();
     return () => {
@@ -608,6 +706,10 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
         activeProjectId: string | null;
         executionMode: AgentExecutionMode;
         maxLoopSteps: number;
+        autoRescanAfterManualEdit: boolean;
+        autoRescanAfterEnginePatch: boolean;
+        projectGroups: ProjectGroup[];
+        projectGroupMap: Record<string, string>;
       }>,
     ) => {
       void patchAppPreferences(patch);
@@ -854,12 +956,12 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     docBindingRef.current.set(doc.id, { meta, hiddenKey });
     try {
       await fs.writeHiddenDoc(meta, hiddenKey, doc);
-      await fs.writeHiddenChat(meta, hiddenKey, turnsRef.current);
+      await fs.writeHiddenChat(meta, hiddenKey, bookFor(doc.id));
       return true;
     } catch {
       return false;
     }
-  }, [fs]);
+  }, [bookFor, fs]);
 
   const renameProject = useCallback(
     (projectId: string, nextTitle: string) => {
@@ -1110,6 +1212,107 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     [persistPreferences],
   );
 
+  // ------------------------------------------------------------------------------------------
+  // Sidebar project groups (browser-local preference)
+  // ------------------------------------------------------------------------------------------
+
+  const commitGroups = useCallback(
+    (groups: ProjectGroup[], map: Record<string, string>) => {
+      groupsRef.current = { groups, map };
+      setProjectGroups(groups);
+      setProjectGroupMap(map);
+      persistPreferences({ projectGroups: groups, projectGroupMap: map });
+    },
+    [persistPreferences],
+  );
+
+  const createProjectGroup = useCallback(
+    (name: string, moveProjectId?: string): string | null => {
+      const clean = name.trim().slice(0, 40);
+      if (!clean) return null;
+      const id = `grp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const { groups, map } = groupsRef.current;
+      commitGroups(
+        [...groups, { id, name: clean }],
+        moveProjectId ? { ...map, [moveProjectId]: id } : map,
+      );
+      return id;
+    },
+    [commitGroups],
+  );
+
+  const renameProjectGroup = useCallback(
+    (groupId: string, name: string) => {
+      const clean = name.trim().slice(0, 40);
+      if (!clean) return;
+      const { groups, map } = groupsRef.current;
+      commitGroups(
+        groups.map((g) => (g.id === groupId ? { ...g, name: clean } : g)),
+        map,
+      );
+    },
+    [commitGroups],
+  );
+
+  /** Deletes a group; its projects become ungrouped (never deleted). */
+  const deleteProjectGroup = useCallback(
+    (groupId: string) => {
+      const { groups, map } = groupsRef.current;
+      const nextMap = Object.fromEntries(Object.entries(map).filter(([, g]) => g !== groupId));
+      commitGroups(
+        groups.filter((g) => g.id !== groupId),
+        nextMap,
+      );
+    },
+    [commitGroups],
+  );
+
+  const moveProjectToGroup = useCallback(
+    (projectId: string, groupId: string | null) => {
+      const { groups, map } = groupsRef.current;
+      const next = { ...map };
+      if (groupId && groups.some((g) => g.id === groupId)) next[projectId] = groupId;
+      else delete next[projectId];
+      commitGroups(groups, next);
+    },
+    [commitGroups],
+  );
+
+  const moveProjectGroup = useCallback(
+    (groupId: string, delta: -1 | 1) => {
+      const { groups, map } = groupsRef.current;
+      const i = groups.findIndex((g) => g.id === groupId);
+      const j = i + delta;
+      if (i < 0 || j < 0 || j >= groups.length) return;
+      const next = [...groups];
+      [next[i], next[j]] = [next[j]!, next[i]!];
+      commitGroups(next, map);
+    },
+    [commitGroups],
+  );
+
+  const toggleProjectGroupCollapsed = useCallback(
+    (groupId: string) => {
+      const { groups, map } = groupsRef.current;
+      commitGroups(
+        groups.map((g) => (g.id === groupId ? { ...g, isCollapsed: !g.isCollapsed } : g)),
+        map,
+      );
+    },
+    [commitGroups],
+  );
+
+  const changeAutoRescan = useCallback(
+    (next: AutoRescanPrefs) => {
+      setAutoRescan(next);
+      persistPreferences({
+        autoRescanAfterManualEdit: next.afterManualEdit,
+        autoRescanAfterEnginePatch: next.afterEnginePatch,
+      });
+    },
+    [persistPreferences],
+  );
+
   const headContent = activeDocument
     ? (activeDocument.revisions[activeDocument.headRevisionId]?.content ?? '')
     : '';
@@ -1127,6 +1330,12 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     fileBadges,
     turns,
     turnsRef,
+    chatBook,
+    activeThreadIdRef,
+    newChatThread,
+    switchChatThread,
+    renameChatThread,
+    deleteChatThread,
     providerState,
     compareBaseId,
     compareTargetId,
@@ -1135,6 +1344,15 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     executionMode,
     executionModeRef,
     maxLoopSteps,
+    autoRescan,
+    projectGroups,
+    projectGroupMap,
+    createProjectGroup,
+    renameProjectGroup,
+    deleteProjectGroup,
+    moveProjectToGroup,
+    moveProjectGroup,
+    toggleProjectGroupCollapsed,
     isDirtyAgainstDisk,
     notice,
     pushNotice,
@@ -1164,5 +1382,6 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     selectProfile,
     changeExecutionMode,
     changeMaxLoopSteps,
+    changeAutoRescan,
   };
 }

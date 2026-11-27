@@ -1,6 +1,8 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import stylex from '@stylexjs/unplugin';
+import tailwindcss from '@tailwindcss/vite';
+import { fileURLToPath } from 'node:url';
 
 // G14: only listed host names are accepted (IP addresses and localhost always work).
 // Set DEAI_VITE_ALLOWED_HOSTS="a.example.com,.example.org" to allow more; "*" disables the check.
@@ -17,6 +19,7 @@ const allowedHosts: true | string[] =
 
 export default defineConfig({
   resolve: {
+    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
     dedupe: ['react', 'react-dom', '@astryxdesign/core'],
   },
   plugins: [
@@ -25,6 +28,9 @@ export default defineConfig({
     // Astryx's layered interaction states.
     stylex.vite({ debug: false, classNamePrefix: 'deai' }),
     react(),
+    // Tailwind only for the assistant-ui (shadcn) components: every class and theme variable is
+    // prefixed with `tw`, and no preflight is loaded, so Astryx styles stay untouched.
+    tailwindcss(),
   ],
   server: {
     host: '0.0.0.0',
