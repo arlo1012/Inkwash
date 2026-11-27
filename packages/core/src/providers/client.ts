@@ -75,6 +75,9 @@ export async function fetchProviderModels(
   try {
     response = await fetch(endpoint, { method: 'GET', headers, signal });
   } catch (err) {
+    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+      throw new ProviderError('请求已取消', 'ABORTED');
+    }
     const msg = err instanceof Error ? err.message : String(err);
     throw new ProviderError(
       `拉取模型列表失败（网络或 CORS 拦截）：${redactSecret(msg, profile.apiKey)}`,
@@ -82,12 +85,22 @@ export async function fetchProviderModels(
     );
   }
 
+  let responseText: string;
+  try {
+    responseText = await response.text();
+  } catch (err) {
+    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+      throw new ProviderError('请求已取消', 'ABORTED');
+    }
+    if (response.ok) throw err;
+    responseText = '';
+  }
+  if (signal?.aborted) throw new ProviderError('请求已取消', 'ABORTED');
   if (!response.ok) {
-    const text = await response.text().catch(() => '');
-    throw mapHttpError(response.status, text, profile.apiKey);
+    throw mapHttpError(response.status, responseText, profile.apiKey);
   }
 
-  const json = (await response.json()) as RawModelsListResponse;
+  const json = JSON.parse(responseText) as RawModelsListResponse;
   const list: ModelDescriptor[] = [];
   const seen = new Set<string>();
 

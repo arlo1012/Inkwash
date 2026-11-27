@@ -14,6 +14,28 @@ const customProvider = {
 };
 
 describe('Gateway security configuration', () => {
+  it('rejects opaque origins and public URL components that break callback construction', () => {
+    for (const value of ['file:///tmp/studio', 'data:text/plain,test', 'ftp://studio.example']) {
+      expect(() => loadGatewayConfig({ PUBLIC_BASE_URL: value })).toThrow('PUBLIC_BASE_URL');
+      expect(() => loadGatewayConfig({ ALLOWED_ORIGINS: value })).toThrow('ALLOWED_ORIGINS');
+    }
+    for (const value of [
+      'https://user:password@studio.example',
+      'https://studio.example/?query=yes',
+      'https://studio.example/#fragment',
+    ]) {
+      expect(() => loadGatewayConfig({ PUBLIC_BASE_URL: value })).toThrow('PUBLIC_BASE_URL');
+    }
+    expect(
+      loadGatewayConfig({ PUBLIC_BASE_URL: 'https://STUDIO.example:443/' }).publicBaseUrl,
+    ).toBe('https://studio.example');
+    const prefixed = loadGatewayConfig({ PUBLIC_BASE_URL: 'https://studio.example/app/' });
+    expect(prefixed.oauth.linuxdo.redirectUri).toBe(
+      'https://studio.example/app/api/auth/callback/linuxdo',
+    );
+    expect(prefixed.allowedOrigins.has('https://studio.example')).toBe(true);
+  });
+
   it('requires an explicit production access mode', () => {
     expect(() => loadGatewayConfig({ NODE_ENV: 'production' })).toThrow('ALLOW_ANONYMOUS');
     expect(

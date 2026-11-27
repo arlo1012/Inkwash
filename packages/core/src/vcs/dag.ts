@@ -66,7 +66,12 @@ export function createWorkspaceProject(params: {
 
   return {
     id: projectId,
-    title: params.title.trim() || '未命名文章',
+    // Display titles obey the storage limit without splitting a UTF-16 surrogate pair.
+    title:
+      params.title
+        .trim()
+        .slice(0, 160)
+        .replace(/[\uD800-\uDBFF]$/u, '') || '未命名文章',
     ...(params.projectId ? { projectId: params.projectId } : {}),
     ...(params.relativePath !== undefined ? { relativePath: params.relativePath } : {}),
     currentBranch: 'main',
@@ -137,8 +142,12 @@ export function validateProjectDag(project: WorkspaceProject): { ok: boolean; er
   return { ok: errors.length === 0, errors };
 }
 
+function getOwnRevision(project: WorkspaceProject, revisionId: string): RevisionNode | undefined {
+  return Object.hasOwn(project.revisions, revisionId) ? project.revisions[revisionId] : undefined;
+}
+
 export function getHeadRevision(project: WorkspaceProject): RevisionNode {
-  const head = project.revisions[project.headRevisionId];
+  const head = getOwnRevision(project, project.headRevisionId);
   if (!head) {
     throw new Error(`找不到当前工作节点 ${project.headRevisionId}`);
   }
@@ -239,7 +248,7 @@ export function attachScanToRevision(
   revisionId: string,
   scanReport: ScanReport,
 ): WorkspaceProject {
-  const target = project.revisions[revisionId];
+  const target = getOwnRevision(project, revisionId);
   if (!target) return project;
   return {
     ...project,
@@ -273,18 +282,21 @@ export function checkoutBranch(project: WorkspaceProject, branchName: string): W
 }
 
 export function checkoutRevision(project: WorkspaceProject, revisionId: string): WorkspaceProject {
-  const rev = project.revisions[revisionId];
+  const rev = getOwnRevision(project, revisionId);
   if (!rev) {
     throw new Error(`版本节点不存在：${revisionId}`);
   }
-  // If checking out a branch head, switch to that branch; otherwise stay on its branch and move HEAD
+  // Imported history may retain nodes from a branch whose reference was removed.
   const matchingBranch =
     project.branches.find(
       (b) => b.name === project.currentBranch && b.headRevisionId === revisionId,
     ) ?? project.branches.find((b) => b.headRevisionId === revisionId);
   return {
     ...project,
-    currentBranch: matchingBranch ? matchingBranch.name : rev.branch,
+    currentBranch:
+      matchingBranch?.name ??
+      project.branches.find((branch) => branch.name === rev.branch)?.name ??
+      project.currentBranch,
     headRevisionId: revisionId,
     updatedAt: new Date().toISOString(),
   };
@@ -302,7 +314,7 @@ export function createBranchFromRevision(
   if (project.branches.some((b) => b.name === cleanName)) {
     throw new Error(`分支名已存在：${cleanName}`);
   }
-  if (!project.revisions[fromRevisionId]) {
+  if (!getOwnRevision(project, fromRevisionId)) {
     throw new Error(`基线版本不存在：${fromRevisionId}`);
   }
   const now = new Date().toISOString();
@@ -335,11 +347,11 @@ export function getRootRevision(project: WorkspaceProject): RevisionNode {
 export function getRevisionLineage(project: WorkspaceProject, revisionId: string): RevisionNode[] {
   const chain: RevisionNode[] = [];
   const visited = new Set<string>();
-  let cursor: RevisionNode | undefined = project.revisions[revisionId];
+  let cursor: RevisionNode | undefined = getOwnRevision(project, revisionId);
   while (cursor && !visited.has(cursor.id)) {
     visited.add(cursor.id);
     chain.push(cursor);
-    cursor = cursor.parentId ? project.revisions[cursor.parentId] : undefined;
+    cursor = cursor.parentId ? getOwnRevision(project, cursor.parentId) : undefined;
   }
   return chain.reverse();
 }
@@ -386,7 +398,7 @@ export function computeCommitGraphLayout(project: WorkspaceProject): CommitGraph
 
   return all.map((revision) => {
     const lane = branchOrder.get(revision.branch) ?? 0;
-    const parent = revision.parentId ? project.revisions[revision.parentId] : undefined;
+    const parent = revision.parentId ? getOwnRevision(project, revision.parentId) : undefined;
     const parentLane = parent ? (branchOrder.get(parent.branch) ?? 0) : null;
     return {
       revision,

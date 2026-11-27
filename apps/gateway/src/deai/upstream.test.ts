@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GatewaySurgicalBatchRequestSchema, GatewaySurgicalRequestSchema } from '@deai-studio/core';
 import { loadGatewayConfig } from '../config.js';
 import { SerialTaskQueue } from './task-queue.js';
-import { DeaiUpstreamClient } from './upstream.js';
+import { DeaiUpstreamClient, type UpstreamLogger } from './upstream.js';
 
 function upstreamConfig() {
   return loadGatewayConfig({
@@ -17,6 +17,90 @@ function upstreamConfig() {
 afterEach(() => vi.restoreAllMocks());
 
 describe('upstream task boundaries', () => {
+  it('redacts exact short-key values while preserving protocol fields and other text', async () => {
+    const upstream = new DeaiUpstreamClient(
+      { ...upstreamConfig(), apiKey: 'sk' },
+      new SerialTaskQueue(8),
+      () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ task: 'ask for sketches', echoed_key: 'sk' })),
+        ),
+    );
+    const payload = GatewaySurgicalRequestSchema.parse({
+      text: '这是一段用于检验短密钥只在完整值相同时被遮盖的中文正文。',
+    });
+    expect((await upstream.surgical('short-secret', payload)).data).toEqual({
+      task: 'ask for sketches',
+      echoed_key: '[REDACTED]',
+    });
+  });
+
+  it('preserves numeric JSON values that happen to equal a numeric API key', async () => {
+    const upstream = new DeaiUpstreamClient(
+      { ...upstreamConfig(), apiKey: '1234567' },
+      new SerialTaskQueue(8),
+      () => Promise.resolve(new Response(JSON.stringify({ score: 1234567, text: '1234567' }))),
+    );
+    const payload = GatewaySurgicalRequestSchema.parse({
+      text: '这是一段用于检验数字密钥不会损坏响应结构的中文正文。',
+    });
+    expect((await upstream.surgical('numeric-secret', payload)).data).toEqual({
+      score: 1234567,
+      text: '[REDACTED]',
+    });
+  });
+
+  it('redacts JSON-escaped API keys in nested response strings and property names', async () => {
+    const secret = 'key"with\\escapes';
+    const upstream = new DeaiUpstreamClient(
+      { ...upstreamConfig(), apiKey: secret },
+      new SerialTaskQueue(8),
+      () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ [secret]: [{ text: `echo ${secret}`, score: 0.5 }] })),
+        ),
+    );
+    const payload = GatewaySurgicalRequestSchema.parse({
+      text: '这是一段用于检验转义后的密钥不会通过成功响应泄露的正文。',
+    });
+    expect((await upstream.surgical('escaped-secret', payload)).data).toEqual({
+      '[REDACTED]': [{ text: 'echo [REDACTED]', score: 0.5 }],
+    });
+  });
+
+  it('releases upstream error bodies without reading manuscript or credentials into logs', async () => {
+    const secret = 'key"with\\escapes';
+    const warn = vi.fn<UpstreamLogger['warn']>();
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(JSON.stringify({ error: secret, text: 'private manuscript' })),
+        );
+      },
+      cancel,
+    });
+    const upstream = new DeaiUpstreamClient(
+      { ...upstreamConfig(), apiKey: secret },
+      new SerialTaskQueue(8),
+      () => Promise.resolve(new Response(body, { status: 500 })),
+      { warn },
+    );
+    const payload = GatewaySurgicalRequestSchema.parse({
+      text: '这是一段用于检验转义后的密钥不会通过错误日志泄露的正文。',
+    });
+    await expect(upstream.surgical('escaped-error', payload)).rejects.toMatchObject({
+      code: 'SERVICE_ERROR',
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+    const elapsedMs = warn.mock.calls[0]?.[0].elapsedMs;
+    expect(elapsedMs).toBeTypeOf('number');
+    expect(warn).toHaveBeenCalledWith(
+      { path: '/v1/rewrite/surgical', status: 500, elapsedMs },
+      'De-AI service returned non-OK status',
+    );
+  });
+
   it('shares one scheduled health prewarm and applies the actual upstream budget', async () => {
     let finish!: (response: Response) => void;
     const fetchMock = vi.fn(

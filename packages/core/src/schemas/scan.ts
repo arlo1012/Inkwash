@@ -6,12 +6,15 @@ import {
   TargetLevelSchema,
 } from './policy.js';
 
+const ProbabilitySchema = z.number().min(0).max(1);
+const CountSchema = z.number().int().nonnegative();
+
 export const RawWindowItemSchema = z.object({
   index: z.number().int(),
-  chars: z.number().int(),
+  chars: CountSchema,
   start_char: z.number().int().optional(),
   end_char: z.number().int().optional(),
-  ai_prob: z.number(),
+  ai_prob: ProbabilitySchema,
   preview: z.string().default(''),
 });
 
@@ -19,48 +22,48 @@ export const RawParagraphItemSchema = z.object({
   para_index: z.number().int(),
   start_char: z.number().int().optional(),
   end_char: z.number().int().optional(),
-  ai_prob: z.number(),
+  ai_prob: ProbabilitySchema,
   top_category: z.string(),
   top_category_label: z.string().optional(),
-  top_category_prob: z.number().optional(),
+  top_category_prob: ProbabilitySchema.optional(),
   preview: z.string().default(''),
 });
 
 export const RawSpeakerHotspotSchema = z.object({
   index: z.number().int(),
-  chars: z.number().int(),
+  chars: CountSchema,
   start_char: z.number().int().optional(),
   end_char: z.number().int().optional(),
-  speaker_error_prob: z.number(),
+  speaker_error_prob: ProbabilitySchema,
   preview: z.string().default(''),
 });
 
 export const RawDefectSummarySchema = z.object({
-  evaluated_paragraphs: z.number().int().default(0),
-  flagged_paragraphs: z.number().int().default(0),
-  macro_bloat_paragraphs: z.number().int().default(0),
-  style_ai_paragraphs: z.number().int().default(0),
-  macro_bloat_ratio: z.number().default(0),
-  macro_bloat_share_of_flagged: z.number().default(0),
-  category_counts: z.record(z.string(), z.number()).default({}),
+  evaluated_paragraphs: CountSchema.default(0),
+  flagged_paragraphs: CountSchema.default(0),
+  macro_bloat_paragraphs: CountSchema.default(0),
+  style_ai_paragraphs: CountSchema.default(0),
+  macro_bloat_ratio: ProbabilitySchema.default(0),
+  macro_bloat_share_of_flagged: ProbabilitySchema.default(0),
+  category_counts: z.record(z.string(), CountSchema).default({}),
   macro_bloat_spans: z.array(RawParagraphItemSchema).default([]),
 });
 
 export const RawScanResponseSchema = z.object({
-  chars: z.number().int(),
-  segment_ai_prob: z.number(),
-  segment_ai_max: z.number().optional(),
-  speaker_error_prob: z.number().optional(),
+  chars: CountSchema,
+  segment_ai_prob: ProbabilitySchema,
+  segment_ai_max: ProbabilitySchema.optional(),
+  speaker_error_prob: ProbabilitySchema.optional(),
   speaker_hotspots: z.array(RawSpeakerHotspotSchema).optional(),
-  sent_len_median: z.number().optional(),
-  sent_len_std: z.number().optional(),
-  elapsed_sec: z.number().optional(),
+  sent_len_median: z.number().nonnegative().optional(),
+  sent_len_std: z.number().nonnegative().optional(),
+  elapsed_sec: z.number().nonnegative().optional(),
   window_265: z
     .object({
-      count: z.number().int(),
-      avg_ai_prob: z.number().nullable().optional(),
-      max_ai_prob: z.number().nullable().optional(),
-      pass_rate_lt05: z.number().nullable().optional(),
+      count: CountSchema,
+      avg_ai_prob: ProbabilitySchema.nullable().optional(),
+      max_ai_prob: ProbabilitySchema.nullable().optional(),
+      pass_rate_lt05: ProbabilitySchema.nullable().optional(),
       windows: z.array(RawWindowItemSchema).default([]),
     })
     .optional(),

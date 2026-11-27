@@ -180,24 +180,36 @@ function readRegularKeyFile(filePath: string): string | null {
   return content;
 }
 
+function parseHttpUrl(value: string, field: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`${field} must be an absolute HTTP(S) URL.`);
+  }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+    throw new Error(`${field} must be an HTTP(S) URL without credentials.`);
+  }
+  return url;
+}
+
 export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig {
   const parsed = RawEnvSchema.parse(env);
   if (parsed.NODE_ENV === 'production' && !parsed.AUTH_REQUIRED && !parsed.ALLOW_ANONYMOUS) {
     throw new Error('Production requires AUTH_REQUIRED=true or an explicit ALLOW_ANONYMOUS=true.');
   }
-  const publicBaseUrl = parsed.PUBLIC_BASE_URL.trim().replace(/\/+$/, '');
-  const publicUrl = new URL(publicBaseUrl);
+  const publicUrl = parseHttpUrl(parsed.PUBLIC_BASE_URL.trim(), 'PUBLIC_BASE_URL');
+  if (publicUrl.search || publicUrl.hash) {
+    throw new Error('PUBLIC_BASE_URL must not contain a query string or fragment.');
+  }
+  const publicBaseUrl = publicUrl.origin + publicUrl.pathname.replace(/\/+$/, '');
   const isHttps = publicUrl.protocol === 'https:';
 
   const allowedOrigins = new Set<string>([publicUrl.origin]);
   for (const item of parsed.ALLOWED_ORIGINS.split(',')) {
     const clean = item.trim();
     if (!clean) continue;
-    try {
-      allowedOrigins.add(new URL(clean).origin);
-    } catch {
-      throw new Error(`Invalid URL in ALLOWED_ORIGINS: ${clean}`);
-    }
+    allowedOrigins.add(parseHttpUrl(clean, 'ALLOWED_ORIGINS').origin);
   }
 
   const googleClientId = parsed.GOOGLE_CLIENT_ID?.trim() ?? '';

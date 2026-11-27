@@ -104,7 +104,12 @@ export function createProjectMeta(params: {
   const now = new Date().toISOString();
   return {
     id: params.id ?? createId('proj'),
-    title: params.title.trim() || '未命名项目',
+    // File identity remains in sourceLabel / activeFilePath, independently of this display title.
+    title:
+      params.title
+        .trim()
+        .slice(0, 120)
+        .replace(/[\uD800-\uDBFF]$/u, '') || '未命名项目',
     sourceType: params.sourceType,
     ...(params.sourceLabel ? { sourceLabel: params.sourceLabel } : {}),
     allowedExtensions: normalizeExtensions(params.allowedExtensions ?? ['.md', '.txt']),

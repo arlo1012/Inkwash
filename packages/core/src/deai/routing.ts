@@ -138,7 +138,10 @@ export function computeRoutingRecommendation(params: {
   const macroBloatMinParagraphs = 4;
 
   const segProb = summary.segmentAiProb;
-  const winMax = summary.windowMaxAiProb ?? segProb;
+  const winMax = windows.reduce(
+    (max, window) => Math.max(max, window.aiProb),
+    summary.windowMaxAiProb ?? segProb,
+  );
   const hotWindows = windows.filter((win) => win.aiProb >= skipWindowMax);
   const passRateAtTarget = windows.length
     ? Math.round(((windows.length - hotWindows.length) / windows.length) * 10000) / 10000

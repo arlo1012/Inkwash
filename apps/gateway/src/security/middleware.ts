@@ -11,6 +11,7 @@ declare module 'fastify' {
 
 export class SlidingWindowLimiter {
   private readonly hits = new Map<string, number[]>();
+  private nextCleanupAt = 0;
 
   check(key: string, maxPerMinute: number): { allowed: boolean; retryAfterSec: number } {
     const now = Date.now();
@@ -25,7 +26,8 @@ export class SlidingWindowLimiter {
     prev.push(now);
     this.hits.set(key, prev);
 
-    if (this.hits.size > 5000) {
+    if (this.hits.size > 5000 && now >= this.nextCleanupAt) {
+      this.nextCleanupAt = now + 60_000;
       for (const [k, list] of this.hits) {
         if (!list.length || (list[list.length - 1] ?? 0) <= cutoff) {
           this.hits.delete(k);
@@ -40,7 +42,9 @@ export function registerSecurityHooks(app: FastifyInstance, config: GatewayConfi
   app.decorateRequest('authUser', null);
 
   // 1. Companion + core HTTP security headers
-  app.addHook('onSend', async (_req, reply, payload) => {
+  app.addHook('onSend', async (req, reply, payload) => {
+    // Auth state and job responses are private and change between requests.
+    if (req.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('X-Frame-Options', 'DENY');
     reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -81,22 +85,24 @@ export function registerSecurityHooks(app: FastifyInstance, config: GatewayConfi
     }
 
     // Fetch Metadata Resource Isolation for non-navigational /api/* endpoints
-    const urlPath = req.url.split('?', 1)[0] ?? '';
+    const urlPath = req.routeOptions.url ?? req.url.split('?', 1)[0] ?? '';
+    const mode = req.headers['sec-fetch-mode'];
     const isOAuthNavigation =
       req.method === 'GET' &&
-      (urlPath.startsWith('/api/auth/login/') || urlPath.startsWith('/api/auth/callback/'));
+      (mode === undefined || mode === 'navigate') &&
+      (urlPath === '/api/auth/login/:provider' || urlPath === '/api/auth/callback/:provider');
 
     if (urlPath.startsWith('/api/') && !isOAuthNavigation) {
+      // CORS response headers alone do not prevent a request's side effects.
+      if (origin !== undefined && !config.allowedOrigins.has(origin)) {
+        return reply.code(403).send({ error: 'CORS origin not allowed', code: 'CORS_DENIED' });
+      }
       const site = req.headers['sec-fetch-site'];
-      const mode = req.headers['sec-fetch-mode'];
-      if (typeof site === 'string' && site === 'cross-site') {
-        const allowCrossOrigin = Boolean(origin && config.allowedOrigins.has(origin));
-        const isSafeNavigate = req.method === 'GET' && mode === 'navigate';
-        if (!allowCrossOrigin && !isSafeNavigate) {
-          return reply
-            .code(403)
-            .send({ error: 'Cross-site request rejected', code: 'FETCH_METADATA_BLOCKED' });
-        }
+      // A different port on the same LAN host is same-site, but a distinct origin.
+      if ((site === 'cross-site' || site === 'same-site') && origin === undefined) {
+        return reply
+          .code(403)
+          .send({ error: 'Cross-origin request rejected', code: 'FETCH_METADATA_BLOCKED' });
       }
     }
 

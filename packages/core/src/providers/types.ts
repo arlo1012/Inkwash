@@ -69,8 +69,9 @@ export class ProviderError extends Error {
 }
 
 export function redactSecret(text: string, secret?: string): string {
-  if (!secret || secret.length < 4) return text;
-  return text.split(secret).join('[REDACTED]');
+  const normalizedSecret = secret?.trim();
+  if (!normalizedSecret) return text;
+  return text.split(normalizedSecret).join('[REDACTED]');
 }
 
 export function normalizeBaseUrl(url: string): string {

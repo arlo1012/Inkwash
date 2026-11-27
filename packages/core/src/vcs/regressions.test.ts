@@ -7,7 +7,12 @@ import {
   validateProjectDag,
 } from './dag.js';
 import { applyHunkRevert, computeArticleDiff } from './diff.js';
-import { buildDocumentKey, computeLosslessFingerprint, hiddenDocStorageId } from './project.js';
+import {
+  buildDocumentKey,
+  computeLosslessFingerprint,
+  createVirtualDiskRevision,
+  hiddenDocStorageId,
+} from './project.js';
 import { parseParagraphs, spliceParagraphPatches } from '../deai/paragraphs.js';
 import { ParagraphPatchItemSchema, ReplaceArticleArgsSchema } from '../schemas/agent.js';
 
@@ -121,6 +126,38 @@ describe('lossless document edits and history safety', () => {
         allRemoved.hunks.map((item) => item.id),
       ),
     ).toBe(base.content);
+  });
+
+  it.each(['\n', '\r\n'])(
+    'keeps trailing whitespace with its owner when reverting a paragraph (%j)',
+    (eol) => {
+      const base = createVirtualDiskRevision(['甲  ', '　乙\t', '丙', ''].join(eol));
+      const short = createVirtualDiskRevision(['甲  ', '丙', ''].join(eol));
+      const insertion = computeArticleDiff(short, base);
+      const added = insertion.hunks.find((hunk) => hunk.status === 'added')!;
+      expect(applyHunkRevert(insertion, [added.id])).toBe(short.content);
+
+      const before = createVirtualDiskRevision(['甲  ', '　乙\t', ''].join(eol));
+      const after = createVirtualDiskRevision(['甲 \t', ''].join(eol));
+      const deletion = computeArticleDiff(before, after);
+      const removed = deletion.hunks.find((hunk) => hunk.status === 'removed')!;
+      // Keep the current first paragraph's formatting, and restore the deleted last paragraph's tab.
+      expect(applyHunkRevert(deletion, [removed.id])).toBe(['甲 \t', '　乙\t', ''].join(eol));
+    },
+  );
+
+  it('uses a whole-paragraph replacement when a rewrite exceeds the inline diff budget', () => {
+    const before = '甲'.repeat(500) + '。' + '乙'.repeat(500);
+    const after = '丙'.repeat(500) + '。' + '丁'.repeat(500);
+    const diff = computeArticleDiff(
+      createVirtualDiskRevision(before),
+      createVirtualDiskRevision(after),
+    );
+    expect(diff.hunks[0]!.inlineTokens).toEqual([
+      { kind: 'delete', value: before },
+      { kind: 'insert', value: after },
+    ]);
+    expect(applyHunkRevert(diff, [diff.hunks[0]!.id])).toBe(before);
   });
 
   it('creates a new branch when committing from a historical non-tip revision', () => {

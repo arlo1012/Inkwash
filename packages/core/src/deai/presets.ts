@@ -143,7 +143,7 @@ export const STYLE_AI_CATEGORIES = new Set<string>([
 ]);
 
 export function categoryLabel(key: string): string {
-  if (key in CATEGORY_LABELS) {
+  if (Object.hasOwn(CATEGORY_LABELS, key)) {
     return CATEGORY_LABELS[key as DefectCategory];
   }
   return key;

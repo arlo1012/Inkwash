@@ -149,6 +149,7 @@ export class RewriteJobManager {
     const job = this.jobs.get(jobId);
     if (!job || job.ownerId !== ownerId) return false;
     if (job.state.status === 'completed' || job.state.status === 'failed') return false;
+    if (job.state.status === 'cancelled') return true;
     job.state.status = 'cancelled';
     job.state.queuePosition = 0;
     job.state.finishedAt ??= new Date().toISOString();

@@ -38,6 +38,24 @@ async function flushQueue(): Promise<void> {
 afterEach(() => vi.useRealTimers());
 
 describe('rewrite job lifecycle', () => {
+  it('keeps the finished duration stable when cancellation is retried', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-27T00:00:00Z'));
+    const { jobs, releases } = makeJobs();
+    const job = jobs.start(payload, 'alice', 'operation_cancel');
+    vi.setSystemTime(new Date('2026-11-27T00:00:01Z'));
+    expect(jobs.cancel(job.jobId, 'alice')).toBe(true);
+    const finished = jobs.get(job.jobId, 'alice');
+    expect(finished).toMatchObject({ status: 'cancelled', elapsedMs: 1000 });
+    vi.setSystemTime(new Date('2026-11-27T00:01:00Z'));
+    expect(jobs.cancel(job.jobId, 'alice')).toBe(true);
+    jobs.cancelByOperation('operation_cancel', 'alice');
+    expect(jobs.get(job.jobId, 'alice')).toEqual(finished);
+    releases[0]!();
+    await flushQueue();
+    expect(jobs.get(job.jobId, 'alice')).toEqual(finished);
+  });
+
   it('retains queued work beyond thirty minutes and records actual start without polling', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-26T00:00:00Z'));

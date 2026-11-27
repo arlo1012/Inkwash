@@ -114,7 +114,14 @@ export abstract class BaseOAuth2Provider implements OAuthProviderStrategy {
     };
 
     if (this.cfg.tokenAuthMethod === 'client_secret_basic' || this.cfg.tokenAuthMethod === 'both') {
-      const basic = Buffer.from(`${this.cfg.clientId}:${this.cfg.clientSecret}`).toString('base64');
+      // RFC 6749 requires form encoding each credential before HTTP Basic encoding.
+      const encodedId = new URLSearchParams({ value: this.cfg.clientId })
+        .toString()
+        .slice('value='.length);
+      const encodedSecret = new URLSearchParams({ value: this.cfg.clientSecret })
+        .toString()
+        .slice('value='.length);
+      const basic = Buffer.from(`${encodedId}:${encodedSecret}`).toString('base64');
       headers.Authorization = `Basic ${basic}`;
     }
     if (this.cfg.tokenAuthMethod === 'client_secret_post' || this.cfg.tokenAuthMethod === 'both') {
@@ -132,6 +139,7 @@ export abstract class BaseOAuth2Provider implements OAuthProviderStrategy {
       signal: AbortSignal.timeout(this.cfg.timeoutMs ?? 15_000),
     });
     if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
       throw new OAuthFlowError(
         `${this.meta.label} 授权验证失败，请重试登录`,
         'OAUTH_TOKEN_FAILED',
@@ -169,6 +177,7 @@ export abstract class BaseOAuth2Provider implements OAuthProviderStrategy {
       signal: AbortSignal.timeout(this.cfg.timeoutMs ?? 15_000),
     });
     if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
       throw new OAuthFlowError(
         `获取 ${this.meta.label} 账号信息失败，请重试`,
         'OAUTH_USERINFO_FAILED',

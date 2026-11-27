@@ -35,6 +35,29 @@ export interface UpstreamLogger {
   warn(obj: Record<string, unknown>, msg: string): void;
 }
 
+function redactJson(value: unknown, secret: string | null): unknown {
+  if (!secret) return value;
+  if (typeof value === 'string') {
+    if (secret.length < 4) return value === secret ? '[REDACTED]' : value;
+    return redactSecret(value, secret);
+  }
+  if (Array.isArray(value)) return value.map((item) => redactJson(item, secret));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        secret.length < 4 ? key : redactSecret(key, secret),
+        redactJson(item, secret),
+      ]),
+    );
+  }
+  return value;
+}
+
+function redactUpstreamText(text: string, secret: string | null): string {
+  const escapedSecret = secret ? JSON.stringify(secret).slice(1, -1) : undefined;
+  return redactSecret(redactSecret(text, secret ?? undefined), escapedSecret);
+}
+
 export class DeaiUpstreamClient {
   private inFlightHealth: Promise<GatewayHealthResponse> | null = null;
   private readonly fetchImpl: typeof fetch;
@@ -86,7 +109,7 @@ export class DeaiUpstreamClient {
 
     const t0 = performance.now();
     let res: Response;
-    let rawText: string;
+    let rawText = '';
     try {
       res = await this.fetchImpl(url, {
         method: options.method,
@@ -95,7 +118,8 @@ export class DeaiUpstreamClient {
         redirect: 'follow',
         signal: combinedSignal,
       });
-      rawText = redactSecret(await res.text(), apiKey ?? undefined);
+      if (res.ok) rawText = await res.text();
+      else await res.body?.cancel().catch(() => undefined);
     } catch (err) {
       const elapsedMs = Math.round(performance.now() - t0);
       if (options.signal?.aborted) {
@@ -113,27 +137,19 @@ export class DeaiUpstreamClient {
       }
       const rawMsg = err instanceof Error ? err.message : String(err);
       this.logger?.warn(
-        { path, elapsedMs, err: redactSecret(rawMsg, apiKey ?? undefined) },
+        { path, elapsedMs, err: redactUpstreamText(rawMsg, apiKey) },
         'De-AI network failure',
       );
       throw new UpstreamError('去味服务暂时不可用，请稍后重试', 502, 'SERVICE_UNAVAILABLE');
     }
 
     const elapsedMs = Math.round(performance.now() - t0);
-    let parsed: unknown = null;
-    try {
-      parsed = rawText ? JSON.parse(rawText) : null;
-    } catch {
-      parsed = null;
-    }
-
     if (!res.ok) {
       this.logger?.warn(
         {
           path,
           status: res.status,
           elapsedMs,
-          bodyPreview: redactSecret(rawText, apiKey ?? undefined).slice(0, 300),
         },
         'De-AI service returned non-OK status',
       );
@@ -149,7 +165,14 @@ export class DeaiUpstreamClient {
       throw new UpstreamError('服务处理失败，请稍后重试', 502, 'SERVICE_ERROR');
     }
 
-    return { data: parsed, elapsedMs };
+    let data: unknown = null;
+    try {
+      // Redact decoded strings so escaped keys are matched and numbers keep their type.
+      if (rawText) data = redactJson(JSON.parse(rawText), apiKey);
+    } catch {
+      data = null;
+    }
+    return { data, elapsedMs };
   }
 
   async health(asyncTrigger: boolean, actorId = 'health'): Promise<GatewayHealthResponse> {

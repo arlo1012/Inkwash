@@ -7,7 +7,7 @@ export interface SseFrame {
 
 /**
  * Spec-compliant incremental Server-Sent Events parser for Fetch ReadableStream.
- * Handles split UTF-8 characters, CRLF/LF delimiters, multi-line data fields, and cancellation.
+ * Handles split UTF-8 characters, CR/CRLF/LF delimiters, multi-line data fields, and cancellation.
  */
 export async function* iterateSseFrames(
   body: ReadableStream<Uint8Array>,
@@ -16,6 +16,7 @@ export async function* iterateSseFrames(
   const reader = body.getReader();
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
+  let skipLf = false;
   let currentEvent: string | undefined;
   let dataLines: string[] = [];
 
@@ -45,13 +46,17 @@ export async function* iterateSseFrames(
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
 
-      let newlineIdx: number;
-      while ((newlineIdx = buffer.indexOf('\n')) !== -1) {
-        let line = buffer.slice(0, newlineIdx);
-        buffer = buffer.slice(newlineIdx + 1);
-        if (line.endsWith('\r')) {
-          line = line.slice(0, -1);
+      while (buffer.length) {
+        // A CR terminates the line immediately. Its optional LF may arrive in the next chunk.
+        if (skipLf) {
+          if (buffer.startsWith('\n')) buffer = buffer.slice(1);
+          skipLf = false;
         }
+        const newlineIdx = buffer.search(/[\r\n]/);
+        if (newlineIdx === -1) break;
+        const line = buffer.slice(0, newlineIdx);
+        skipLf = buffer[newlineIdx] === '\r';
+        buffer = buffer.slice(newlineIdx + 1);
 
         if (line === '') {
           const frame = flush();
@@ -80,7 +85,8 @@ export async function* iterateSseFrames(
     if (buffer.trim()) {
       const line = buffer.replace(/\r$/, '');
       if (line.startsWith('data:')) {
-        dataLines.push(line.slice(5).trimStart());
+        const value = line.slice(5);
+        dataLines.push(value.startsWith(' ') ? value.slice(1) : value);
       }
     }
     const last = flush();

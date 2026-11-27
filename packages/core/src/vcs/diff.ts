@@ -83,7 +83,14 @@ function buildCharTokens(before: string, after: string): InlineDiffToken[] {
   if (before === after) {
     return [{ kind: 'equal', value: after }];
   }
-  const parts = diffChars(before, after);
+  // A full paragraph rewrite can otherwise spend seconds finding the shortest character diff.
+  const parts = diffChars(before, after, { maxEditLength: 512 });
+  if (!parts) {
+    return [
+      { kind: 'delete', value: before },
+      { kind: 'insert', value: after },
+    ];
+  }
   return parts.map((p) => ({
     kind: p.added ? 'insert' : p.removed ? 'delete' : 'equal',
     value: p.value,
@@ -355,9 +362,9 @@ export function applyHunkRevert(diff: ArticleDiffResult, revertHunkIds: string[]
       i += 1;
       last += 1;
     }
-    const start = first === 1 ? targetRanges[0]!.start : targetRanges[first - 2]!.end;
+    const start = first === 1 ? targetRanges[0]!.start : targetRanges[first - 2]!.lineEnd;
     const end =
-      first === 1 ? (targetRanges[last]?.start ?? target.length) : targetRanges[last - 1]!.end;
+      first === 1 ? (targetRanges[last]?.start ?? target.length) : targetRanges[last - 1]!.lineEnd;
     edits.push({ start, end, text: '' });
   }
 
@@ -382,25 +389,26 @@ export function applyHunkRevert(diff: ArticleDiffResult, revertHunkIds: string[]
       continue;
     const baseIndex = hunk.baseParagraphNumber - 1;
     const old = baseRanges[baseIndex]!;
-    const rawText = base.slice(old.start, old.end);
+    const rawText = base.slice(old.start, old.lineEnd);
     const next = followingTargets[i];
     if (next !== null && next !== undefined) {
       const position = targetRanges[next - 1]!.start;
       const gap = baseRanges[baseIndex + 1]
-        ? base.slice(old.end, baseRanges[baseIndex + 1]!.start)
+        ? base.slice(old.lineEnd, baseRanges[baseIndex + 1]!.start)
         : separator;
       edits.push({ start: position, end: position, text: rawText + gap });
       continue;
     }
     const previous = previousTargets[i];
-    const position = previous ? targetRanges[previous - 1]!.end : 0;
+    const position = previous ? targetRanges[previous - 1]!.lineEnd : 0;
     const gap =
       baseIndex > 0
-        ? base.slice(baseRanges[baseIndex - 1]!.end, old.start)
+        ? base.slice(baseRanges[baseIndex - 1]!.lineEnd, old.start)
         : previous
           ? separator
           : base.slice(0, old.start);
-    const suffix = target === '' && baseIndex === baseBlocks.length - 1 ? base.slice(old.end) : '';
+    const suffix =
+      target === '' && baseIndex === baseBlocks.length - 1 ? base.slice(old.lineEnd) : '';
     edits.push({ start: position, end: position, text: gap + rawText + suffix });
   }
 
@@ -419,8 +427,13 @@ export function applyHunkRevert(diff: ArticleDiffResult, revertHunkIds: string[]
 function paragraphSourceRange(
   content: string,
   block: ParagraphBlock,
-): { start: number; end: number } {
+): { start: number; end: number; lineEnd: number } {
   const textStart = block.sourceStart ?? block.start;
   const lineStart = content.lastIndexOf('\n', textStart - 1) + 1;
-  return { start: lineStart, end: block.sourceEnd ?? block.end };
+  const end = block.sourceEnd ?? block.end;
+  const newline = content.indexOf('\n', end);
+  // Whole-paragraph edits own trailing spaces, while text replacements retain the target's spacing.
+  const endOfLine = newline < 0 ? content.length : newline;
+  const lineEnd = newline > 0 && content[newline - 1] === '\r' ? newline - 1 : endOfLine;
+  return { start: lineStart, end, lineEnd };
 }

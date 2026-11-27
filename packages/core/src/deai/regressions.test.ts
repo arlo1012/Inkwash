@@ -1,9 +1,84 @@
 import { describe, expect, it } from 'vitest';
 import { alignScanResponse, alignSpanToParagraphs } from './alignment.js';
 import { computeRoutingRecommendation } from './routing.js';
-import { defaultDeaiPolicy } from './presets.js';
+import { categoryLabel, defaultDeaiPolicy } from './presets.js';
+import { RawScanResponseSchema } from '../schemas/scan.js';
 
 describe('routing ranges and shared scan alignment index', () => {
+  it('keeps unknown category labels as strings even when they name Object prototype properties', () => {
+    for (const category of ['constructor', '__proto__', 'toString', 'unknown_category']) {
+      expect(categoryLabel(category)).toBe(category);
+      const scan = alignScanResponse('原文。', {
+        chars: 3,
+        segment_ai_prob: 0.8,
+        paragraphs: [{ para_index: 1, ai_prob: 0.8, top_category: category, preview: '' }],
+      });
+      expect(scan.paragraphs[0]?.topCategoryLabel).toBe(category);
+    }
+    expect(categoryLabel('scene_padding')).toBe('场面注水/无效铺陈');
+  });
+
+  it.each([
+    { segment_ai_prob: -0.1 },
+    { segment_ai_prob: 1.1 },
+    { chars: -1 },
+    { speaker_error_prob: 2 },
+    { window_265: { count: -1 } },
+    { window_265: { count: 1, max_ai_prob: -0.1 } },
+    { window_265: { count: 1, pass_rate_lt05: 1.1 } },
+    { window_265: { count: 1, windows: [{ index: 1, chars: 3, ai_prob: 2 }] } },
+    { paragraphs: [{ para_index: 1, ai_prob: -1, top_category: 'none' }] },
+    { defect_summary: { macro_bloat_ratio: 2 } },
+    { defect_summary: { category_counts: { scene_padding: -1 } } },
+  ])('rejects invalid upstream scan metrics %j', (invalid) => {
+    expect(
+      RawScanResponseSchema.safeParse({ chars: 3, segment_ai_prob: 0.5, ...invalid }).success,
+    ).toBe(false);
+  });
+
+  it('accepts probability boundaries and legacy absent or null optional scan metrics', () => {
+    expect(
+      RawScanResponseSchema.safeParse({
+        chars: 0,
+        segment_ai_prob: 0,
+        segment_ai_max: 1,
+        window_265: { count: 0, avg_ai_prob: null, max_ai_prob: null, pass_rate_lt05: null },
+      }).success,
+    ).toBe(true);
+  });
+
+  it('does not report target met when window details contradict a passing summary maximum', () => {
+    const recommendation = computeRoutingRecommendation({
+      summary: {
+        chars: 100,
+        segmentAiProb: 0.1,
+        segmentAiMax: 0.1,
+        speakerErrorProb: null,
+        sentLenMedian: null,
+        sentLenStd: null,
+        windowCount: 1,
+        windowAvgAiProb: 0.1,
+        windowMaxAiProb: 0.1,
+        windowPassRateLt05: 1,
+      },
+      windows: [
+        {
+          index: 1,
+          chars: 100,
+          aiProb: 0.9,
+          aligned: true,
+          paragraphs: [1],
+          range: { from: 1 },
+          preview: '',
+        },
+      ],
+      policy: defaultDeaiPolicy('all-green', 'engine-auto'),
+    });
+    expect(recommendation.targetMet).toBe(false);
+    expect(recommendation.route).toBe('surgical_only');
+    expect(recommendation.metrics.winMax).toBe(0.9);
+  });
+
   it('includes every paragraph inside an otherwise-passing multi-paragraph problem spot', () => {
     const recommendation = computeRoutingRecommendation({
       summary: {
