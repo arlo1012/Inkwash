@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { FolderOpenIcon, ViewColumnsIcon } from '@heroicons/react/24/outline';
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Button } from '@astryxdesign/core/Button';
@@ -17,7 +17,6 @@ import {
 } from '@deai-studio/core';
 import { GatewayApiError, logoutSession } from '../../infra/api/gateway';
 import { ArticleWorkspace } from '../../features/editor/ArticleWorkspace';
-import { ReviewInspectorPanel } from '../../features/editor/ReviewInspectorPanel';
 import {
   useArticleReviewState,
   type AskAgentRequest,
@@ -35,10 +34,7 @@ import {
   MobileBottomNav,
   type MobileTab,
 } from '../../features/workspace/components/MobileBottomNav';
-import {
-  RightInspectorPane,
-  type RightInspectorTab,
-} from '../../features/workspace/components/RightInspectorPane';
+import { RightInspectorPane } from '../../features/workspace/components/RightInspectorPane';
 import { NewProjectDialog } from '../../features/workspace/components/NewProjectDialog';
 import BusinessSettingsDialog from '../settings-dialog/page';
 import type { SettingsPanelId } from '../settings-dialog/registry';
@@ -78,8 +74,6 @@ export default function ShellSideNavWorkbench({
   const [mobileTab, setMobileTab] = useState<MobileTab>('article');
   const [viewportWidth, setViewportWidth] = useState(1440);
   const [isInspectorOpen, setIsInspectorOpen] = useState(true);
-  const [inspectorTab, setInspectorTab] = useState<RightInspectorTab>('review');
-  const [isSplitInspector, setIsSplitInspector] = useState(false);
   const [isTreeDrawerOpen, setIsTreeDrawerOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsPanel, setSettingsPanel] = useState<SettingsPanelId>('providers');
@@ -90,25 +84,14 @@ export default function ShellSideNavWorkbench({
   const [chatDraft, setChatDraft] = useState('');
   const [chatContextNums, setChatContextNums] = useState<number[]>([]);
   const [chatFocusToken, setChatFocusToken] = useState(0);
-  const [isMarginVisible, setIsMarginVisible] = useState(false);
-  const marginVisibleRef = useRef(false);
-  marginVisibleRef.current = isMarginVisible;
 
   const isMobileViewport = viewportWidth <= 767;
-  const canSplitInspector = viewportWidth >= 1360;
 
   const singleResize = useResizable({
     defaultSize: 440,
     minSize: 360,
     maxSize: 720,
     autoSaveId: 'deai-studio-inspector-width-v2',
-  });
-
-  const splitResize = useResizable({
-    defaultSize: 800,
-    minSize: 660,
-    maxSize: 1060,
-    autoSaveId: 'deai-studio-inspector-split-width-v2',
   });
 
   // E05: callback ref so the observer binds when the workbench actually mounts.
@@ -182,23 +165,10 @@ export default function ShellSideNavWorkbench({
 
   const isLocked = deai.isDeaiBusy || agent.isAgentRunning;
 
-  const ensureReviewVisible = useCallback(() => {
-    // With page-margin balloons the review UI is already beside the text.
-    if (marginVisibleRef.current && !isMobileViewport) return;
-    setIsInspectorOpen(true);
-    if (!isSplitInspector || !canSplitInspector) {
-      setInspectorTab('review');
-    }
-    if (isMobileViewport) setMobileTab('chat');
-  }, [canSplitInspector, isMobileViewport, isSplitInspector]);
-
   const ensureChatVisible = useCallback(() => {
     setIsInspectorOpen(true);
-    if (!isSplitInspector || !canSplitInspector) {
-      setInspectorTab('chat');
-    }
     if (isMobileViewport) setMobileTab('chat');
-  }, [canSplitInspector, isMobileViewport, isSplitInspector]);
+  }, [isMobileViewport]);
 
   const handleCommitEdit = useCallback(
     (content: string, msg: string) => {
@@ -239,7 +209,6 @@ export default function ShellSideNavWorkbench({
     onMutateNotes: store.mutateNotes,
     onAskAgent: (req) => askAgentRef.current(req),
     onPatchViaEngine: handlePatchSelectedViaEngine,
-    onEnsureReviewVisible: ensureReviewVisible,
   });
 
   const notesForNums = useCallback(
@@ -288,8 +257,6 @@ export default function ShellSideNavWorkbench({
     [review.paragraphs],
   );
 
-  const reviewCount = useMemo(() => review.review.items.length, [review.review.items]);
-
   if (!activeMeta || !effectivePolicy) {
     return (
       <VStack hAlign="center" vAlign="center" style={{ height: '100dvh' }}>
@@ -307,8 +274,7 @@ export default function ShellSideNavWorkbench({
     store.providerState.profiles[0]!;
   const isFolderProject = activeMeta.sourceType === 'folder';
   const isArticleView = section === 'article' && Boolean(activeDoc && headRevision);
-  const effectiveSplit = isArticleView && isSplitInspector && canSplitInspector;
-  const activeResize = effectiveSplit ? splitResize : singleResize;
+  const activeResize = singleResize;
 
   const guardSwitch = (): boolean => {
     if (agent.isAgentRunning || deai.isDeaiBusy) {
@@ -337,10 +303,6 @@ export default function ShellSideNavWorkbench({
           body: `检测完成：整段 ${r.summary.segmentAiProb.toFixed(2)}，${r.routing.label}`,
           uniqueID: 'scan-ok',
         });
-        if (store.turns.length === 0 && !effectiveSplit) {
-          setIsInspectorOpen(true);
-          setInspectorTab('review');
-        }
       })
       .catch((err) => {
         showToast({ body: handleGatewayError(err), uniqueID: 'scan-err' });
@@ -431,17 +393,6 @@ export default function ShellSideNavWorkbench({
         setSection('diff');
         if (isMobileViewport) setMobileTab('diff');
       }}
-    />
-  );
-
-  const reviewPanelNode = (
-    <ReviewInspectorPanel
-      review={review}
-      scan={headRevision?.scanReport ?? null}
-      isBusy={deai.isDeaiBusy}
-      hasContent={review.paragraphs.length > 0}
-      hostsComposer={!isMarginVisible || isMobileViewport}
-      onScanNow={handleScanNow}
     />
   );
 
@@ -554,11 +505,9 @@ export default function ShellSideNavWorkbench({
                   diskSyncBar={diskSyncBar}
                   onOpenTreeDrawer={() => setIsTreeDrawerOpen(true)}
                   onToggleInspector={() => setIsInspectorOpen((v) => !v)}
-                  onOpenReviewPanel={ensureReviewVisible}
                   onOpenPolicySettings={() => openSettings('policy')}
                   onSaveEdit={handleCommitEdit}
                   onScanNow={handleScanNow}
-                  onMarginVisibilityChange={setIsMarginVisible}
                 />
               ) : (
                 <>
@@ -682,7 +631,7 @@ export default function ShellSideNavWorkbench({
               )}
             </section>
 
-            {/* Unified Resizable Right Inspector Sidebar (Review Annotations & AI Assistant) */}
+            {/* Right sidebar: AI assistant (review lives in the page margin) */}
             {isInspectorOpen && (
               <ResizeHandle
                 direction="horizontal"
@@ -699,25 +648,18 @@ export default function ShellSideNavWorkbench({
               <aside
                 className={`deai-inspector-pane ${mobileTab === 'chat' ? 'deai-mobile-visible' : 'deai-mobile-hidden'}`}
                 style={inspectorWidthVar(activeResize.size)}
-                aria-label="右侧批注与 AI 助手栏"
+                aria-label="AI 助手"
               >
                 <RightInspectorPane
-                  showReviewTab={isArticleView}
-                  activeTab={inspectorTab}
-                  isSplitView={isSplitInspector}
-                  canSplitView={canSplitInspector}
-                  annotationCount={reviewCount}
-                  hasActiveReviewTask={Boolean(review.compose) || Boolean(review.editing)}
                   isAgentRunning={agent.isAgentRunning}
                   hasChatTurns={store.turns.length > 0}
-                  onSelectTab={setInspectorTab}
-                  onToggleSplitView={() => setIsSplitInspector((v) => !v)}
                   onClearChat={() => {
                     if (activeDoc) store.persistTurns(activeDoc.id, []);
                   }}
-                  reviewContent={reviewPanelNode}
-                  chatContent={chatPanelNode}
-                />
+                  onClose={() => setIsInspectorOpen(false)}
+                >
+                  {chatPanelNode}
+                </RightInspectorPane>
               </aside>
             )}
           </div>

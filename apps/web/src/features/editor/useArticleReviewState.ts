@@ -30,7 +30,6 @@ export interface UseArticleReviewStateParams {
   onMutateNotes: (mutate: (notes: DocumentNote[]) => DocumentNote[]) => void;
   onAskAgent: (req: AskAgentRequest) => void;
   onPatchViaEngine: (ranges: ParagraphRange[]) => void;
-  onEnsureReviewVisible: () => void;
 }
 
 export interface EditingState {
@@ -68,9 +67,10 @@ export interface ArticleReviewController {
   // focus
   activeItemId: string | null;
   activeParagraph: number | null;
-  focusItem: (id: string, opts?: { scrollDoc?: boolean; scrollPanel?: boolean }) => void;
+  focusItem: (id: string, opts?: { scrollDoc?: boolean }) => void;
   focusParagraph: (n: number) => void;
-  jumpItem: (delta: number) => void;
+  clearActive: () => void;
+  jumpItem: (delta: number, pool?: ReviewItem[]) => void;
   // inline editing
   editing: EditingState | null;
   startEdit: (from: number, to?: number) => void;
@@ -111,7 +111,6 @@ export function useArticleReviewState({
   onMutateNotes,
   onAskAgent,
   onPatchViaEngine,
-  onEnsureReviewVisible,
 }: UseArticleReviewStateParams): ArticleReviewController {
   const docId = doc?.id ?? null;
   const revisionId = revision?.id ?? null;
@@ -248,13 +247,12 @@ export function useArticleReviewState({
   }, []);
 
   const focusItem = useCallback(
-    (id: string, opts?: { scrollDoc?: boolean; scrollPanel?: boolean }) => {
+    (id: string, opts?: { scrollDoc?: boolean }) => {
       setActiveItemId(id);
       const item =
         review.items.find((it) => it.id === id) ?? review.resolvedNotes.find((it) => it.id === id);
       if (item) setActiveParagraph(item.from);
       if (opts?.scrollDoc && item) scrollIntoViewById(`doc-para-${item.from}`, 'center');
-      if (opts?.scrollPanel) scrollIntoViewById(`panel-item-${id}`, 'nearest');
     },
     [review.items, review.resolvedNotes],
   );
@@ -264,14 +262,18 @@ export function useArticleReviewState({
       setActiveParagraph(n);
       const hit = review.items.find((it) => n >= it.from && n <= it.to);
       setActiveItemId(hit ? hit.id : null);
-      if (hit) scrollIntoViewById(`panel-item-${hit.id}`, 'nearest');
     },
     [review.items],
   );
 
+  const clearActive = useCallback(() => {
+    setActiveItemId(null);
+    setActiveParagraph(null);
+  }, []);
+
   const jumpItem = useCallback(
-    (delta: number) => {
-      const items = review.items;
+    (delta: number, pool?: ReviewItem[]) => {
+      const items = pool ?? review.items;
       if (!items.length) return;
       const curIdx = items.findIndex((it) => it.id === activeItemId);
       const nextIdx =
@@ -284,7 +286,6 @@ export function useArticleReviewState({
       setActiveItemId(target.id);
       setActiveParagraph(target.from);
       scrollIntoViewById(`doc-para-${target.from}`, 'center');
-      scrollIntoViewById(`panel-item-${target.id}`, 'nearest');
     },
     [activeItemId, review.items],
   );
@@ -336,9 +337,10 @@ export function useArticleReviewState({
       setEditing(null);
       setCompose({ from: lo, to: hi, ...(quote ? { quote: quote.slice(0, 2000) } : {}) });
       setActiveParagraph(lo);
-      onEnsureReviewVisible();
+      setActiveItemId(null);
+      scrollIntoViewById(`doc-para-${lo}`, 'nearest');
     },
-    [onEnsureReviewVisible, total],
+    [total],
   );
 
   const cancelCompose = useCallback(() => setCompose(null), []);
@@ -456,6 +458,7 @@ export function useArticleReviewState({
     activeParagraph,
     focusItem,
     focusParagraph,
+    clearActive,
     jumpItem,
     editing,
     startEdit,

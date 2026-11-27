@@ -14,13 +14,17 @@ import {
   CursorArrowRaysIcon,
   SparklesIcon,
 } from '@heroicons/react/24/outline';
+import { ChatBubbleLeftEllipsisIcon as ChatSolidIcon } from '@heroicons/react/16/solid';
 import { Icon } from '@astryxdesign/core/Icon';
+import { Theme } from '@astryxdesign/core/theme';
+import { stoneTheme } from '@astryxdesign/theme-stone/built';
 import type { ParagraphBlock, ScanReport } from '@deai-studio/core';
 import { readerCssVars, type ReaderSettings } from '../reader/readerSettings';
 import { paintParagraph } from './highlight';
-import { MarginBalloons, type MarginEntry } from './MarginBalloons';
+import { describeAiItem, formatShortRange, type ReviewItem } from './annotations';
+import { MarginBalloons, type MarginEntry, type MarginMode } from './MarginBalloons';
 import { NoteEditorBox } from './NoteEditorBox';
-import { ReviewBalloon } from './ReviewBalloon';
+import { itemSeverity, ReviewBalloon } from './ReviewBalloon';
 import type { ArticleReviewController } from './useArticleReviewState';
 
 export interface DocumentCanvasProps {
@@ -28,7 +32,10 @@ export interface DocumentCanvasProps {
   scan: ScanReport | null;
   windowThreshold: number;
   settings: ReaderSettings;
-  showMargin: boolean;
+  /** Items shown in the margin (already filtered). */
+  marginItems: ReviewItem[];
+  marginMode: MarginMode;
+  marginWidth: number;
   onWidthChange?: (width: number) => void;
 }
 
@@ -106,7 +113,9 @@ export function DocumentCanvas({
   scan,
   windowThreshold,
   settings,
-  showMargin,
+  marginItems,
+  marginMode,
+  marginWidth,
   onWidthChange,
 }: DocumentCanvasProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -258,6 +267,38 @@ export function DocumentCanvas({
     return out;
   };
 
+  // ---------- hover linking (imperative: avoids re-rendering every paragraph) ----------
+  const hoverRef = useRef<{ paras: number[]; items: string[] }>({ paras: [], items: [] });
+  const setHover = useCallback((paras: number[], itemIds: string[]) => {
+    const prev = hoverRef.current;
+    for (const n of prev.paras)
+      document.getElementById(`doc-para-${n}`)?.removeAttribute('data-hover');
+    for (const id of prev.items) {
+      document.getElementById(`margin-item-${id}`)?.removeAttribute('data-hover');
+      document.getElementById(`margin-marker-${id}`)?.removeAttribute('data-hover');
+    }
+    for (const n of paras)
+      document.getElementById(`doc-para-${n}`)?.setAttribute('data-hover', 'true');
+    for (const id of itemIds) {
+      document.getElementById(`margin-item-${id}`)?.setAttribute('data-hover', 'true');
+      document.getElementById(`margin-marker-${id}`)?.setAttribute('data-hover', 'true');
+    }
+    hoverRef.current = { paras, items: itemIds };
+  }, []);
+
+  const hoverItem = useCallback(
+    (item: ReviewItem | null) => setHover(item ? item.nums : [], item ? [item.id] : []),
+    [setHover],
+  );
+
+  const itemsByParaForHover = useMemo(() => {
+    const map = new Map<number, string[]>();
+    for (const it of marginItems) {
+      for (const n of it.nums) map.set(n, [...(map.get(n) ?? []), it.id]);
+    }
+    return map;
+  }, [marginItems]);
+
   // ---------- keyboard ----------
   const onKeyDown = (e: ReactKeyboardEvent) => {
     const target = e.target as HTMLElement;
@@ -265,7 +306,8 @@ export function DocumentCanvas({
     if (e.key === 'Escape') {
       if (tip) setTip(null);
       else if (compose) review.cancelCompose();
-      else review.clearSelection();
+      else if (review.selectedNums.length > 0) review.clearSelection();
+      else review.clearActive();
     } else if (e.altKey && e.key === 'ArrowDown') {
       e.preventDefault();
       review.jumpItem(1);
@@ -280,49 +322,85 @@ export function DocumentCanvas({
 
   // ---------- margin entries ----------
   const marginEntries: MarginEntry[] = useMemo(() => {
-    if (!showMargin) return [];
-    const list: MarginEntry[] = built.items.map((it) => ({
-      id: it.id,
-      anchorPara: it.from,
-      node: (
-        <ReviewBalloon
-          item={it}
-          review={review}
-          isActive={it.id === review.activeItemId}
-          variant="margin"
-        />
-      ),
-    }));
+    const list: MarginEntry[] = marginItems.map((it) => {
+      const sev = itemSeverity(it);
+      const isActive = it.id === review.activeItemId;
+      return {
+        id: it.id,
+        anchorPara: it.from,
+        anchorEnd: it.to,
+        node: <ReviewBalloon item={it} review={review} isActive={isActive} onHover={hoverItem} />,
+        marker: (
+          <button
+            type="button"
+            id={`margin-marker-${it.id}`}
+            className="deai-margin-marker"
+            data-severity={sev}
+            data-active={isActive ? 'true' : 'false'}
+            data-resolved={it.kind === 'note' && it.note.resolved ? 'true' : 'false'}
+            title={`${formatShortRange(it.from, it.to)} · ${
+              it.kind === 'ai' ? describeAiItem(it) || 'AI 概率偏高' : it.note.body
+            }`}
+            onMouseEnter={() => hoverItem(it)}
+            onMouseLeave={() => hoverItem(null)}
+            onClick={() => (isActive ? review.clearActive() : review.focusItem(it.id))}
+          >
+            {it.kind === 'note' ? (
+              <Icon icon={ChatSolidIcon} size="sm" />
+            ) : (
+              <span className="deai-margin-marker-ai">AI</span>
+            )}
+          </button>
+        ),
+      };
+    });
     if (compose) {
       list.push({
         id: '__compose__',
         anchorPara: compose.from,
+        anchorEnd: compose.to,
         node: (
-          <div className="deai-balloon" data-kind="compose" data-active="true">
+          <div className="deai-balloon" data-kind="compose" data-severity="note" data-active="true">
             <header className="deai-balloon-head">
               <span className="deai-balloon-range">
-                {compose.from === compose.to
-                  ? `P${compose.from}`
-                  : `P${compose.from}–${compose.to}`}
+                <span className="deai-balloon-mark" aria-hidden>
+                  <span className="deai-balloon-dot" />
+                </span>
+                {formatShortRange(compose.from, compose.to)}
               </span>
               <span className="deai-balloon-tag" data-severity="note">
                 新批注
               </span>
             </header>
             {compose.quote && (
-              <blockquote className="deai-balloon-quote">{compose.quote}</blockquote>
+              <blockquote className="deai-balloon-quote">「{compose.quote}」</blockquote>
             )}
             <NoteEditorBox onCancel={review.cancelCompose} onSubmit={review.commitCompose} />
           </div>
         ),
+        marker: (
+          <span className="deai-margin-marker" data-severity="note" data-active="true">
+            <Icon icon={ChatSolidIcon} size="sm" />
+          </span>
+        ),
       });
     }
     return list;
-  }, [built.items, compose, review, showMargin]);
+  }, [compose, hoverItem, marginItems, review]);
 
-  const layoutKey = `${settings.fontSize}|${settings.lineHeight}|${settings.paragraphGap}|${settings.contentWidth}|${settings.font}|${settings.indent}|${editing ? `${editing.from}-${editing.to}-${editing.draft.length}` : ''}|${paragraphs.length}`;
+  const layoutKey = `${settings.fontSize}|${settings.lineHeight}|${settings.paragraphGap}|${settings.contentWidth}|${settings.font}|${settings.indent}|${editing ? `${editing.from}-${editing.to}-${editing.draft.length}` : ''}|${paragraphs.length}|${marginMode}|${marginWidth}`;
 
   const heatWindows = scan?.windows ?? null;
+
+  const margin = (
+    <MarginBalloons
+      entries={marginEntries}
+      activeId={compose ? '__compose__' : review.activeItemId}
+      mode={marginMode}
+      pageRef={pageRef}
+      layoutKey={layoutKey}
+    />
+  );
 
   const renderRow = (blk: ParagraphBlock) => {
     const n = blk.number;
@@ -353,15 +431,19 @@ export function DocumentCanvas({
         data-issue={info?.severity ?? 'none'}
         data-editing={isEditingHere ? 'true' : 'false'}
         data-composing={compose && n >= compose.from && n <= compose.to ? 'true' : 'false'}
-        onMouseEnter={() => onRowMouseEnter(n)}
+        onMouseEnter={() => {
+          onRowMouseEnter(n);
+          setHover([], itemsByParaForHover.get(n) ?? []);
+        }}
+        onMouseLeave={() => setHover([], [])}
       >
         <div
           className="deai-rp-gutter"
           onMouseDown={(e) => onGutterMouseDown(e, n)}
           title="单击选中 / 拖动连选 / Shift+单击扩展选区"
         >
-          <span className="deai-rp-heat" data-issue={info?.severity ?? meta?.heat ?? 'none'} />
           {settings.showNumbers && <span className="deai-rp-num">{n}</span>}
+          <span className="deai-rp-heat" data-issue={info?.severity ?? meta?.heat ?? 'none'} />
           <span className="deai-rp-check" aria-hidden />
         </div>
         <div className="deai-rp-body">
@@ -433,7 +515,15 @@ export function DocumentCanvas({
       onKeyDown={onKeyDown}
       onMouseUp={handleMouseUp}
     >
-      <div className="deai-reader-stage" data-margin={showMargin ? 'true' : 'false'}>
+      <div
+        className="deai-reader-stage"
+        data-margin={marginMode}
+        style={{ ['--margin-w' as string]: `${marginWidth}px` }}
+        onClick={(e) => {
+          const t = e.target as HTMLElement;
+          if (!t.closest('.deai-rp, .deai-margin-slot, .deai-margin-pop')) review.clearActive();
+        }}
+      >
         <div
           ref={pageRef}
           className="deai-reader-page"
@@ -441,13 +531,13 @@ export function DocumentCanvas({
         >
           {paragraphs.map(renderRow)}
         </div>
-        {showMargin && (
-          <MarginBalloons
-            entries={marginEntries}
-            activeId={compose ? '__compose__' : review.activeItemId}
-            pageRef={pageRef}
-            layoutKey={layoutKey}
-          />
+        {settings.theme === 'paper' ? (
+          margin
+        ) : (
+          // Reader themes have their own palette; keep buttons inside balloons legible.
+          <Theme theme={stoneTheme} mode={settings.theme === 'night' ? 'dark' : 'light'}>
+            {margin}
+          </Theme>
         )}
       </div>
 

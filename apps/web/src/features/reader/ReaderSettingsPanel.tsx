@@ -137,17 +137,17 @@ export function ReaderSettingsPanel({ settings, onChange, onReset }: ReaderSetti
       </div>
 
       <div className="deai-reader-setting-row">
-        <span className="deai-section-kicker">页边批注气泡</span>
+        <span className="deai-section-kicker">页边批注</span>
         <SegmentedControl
-          label="页边批注气泡"
+          label="页边批注"
           size="sm"
           layout="fill"
           value={settings.margin}
           onChange={(v) => onChange({ margin: v as ReaderMarginMode })}
         >
           <SegmentedControlItem value="auto" label="自动" />
-          <SegmentedControlItem value="show" label="显示" />
-          <SegmentedControlItem value="hide" label="隐藏" />
+          <SegmentedControlItem value="full" label="完整气泡" />
+          <SegmentedControlItem value="compact" label="简洁标记" />
         </SegmentedControl>
       </div>
 

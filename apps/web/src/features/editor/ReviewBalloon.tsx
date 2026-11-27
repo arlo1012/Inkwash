@@ -1,13 +1,6 @@
 import { useState } from 'react';
-import {
-  ArrowUturnLeftIcon,
-  ChatBubbleLeftEllipsisIcon,
-  CheckIcon,
-  PencilIcon,
-  SparklesIcon,
-  TrashIcon,
-  WrenchScrewdriverIcon,
-} from '@heroicons/react/24/outline';
+import { CheckIcon, PencilIcon, SparklesIcon, TrashIcon } from '@heroicons/react/24/outline';
+import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
@@ -19,11 +12,15 @@ export interface ReviewBalloonProps {
   item: ReviewItem;
   review: ArticleReviewController;
   isActive: boolean;
-  variant: 'margin' | 'panel';
+  onHover?: (item: ReviewItem | null) => void;
 }
 
-/** Word-style comment balloon for one AI issue or author note. */
-export function ReviewBalloon({ item, review, isActive, variant }: ReviewBalloonProps) {
+export function itemSeverity(item: ReviewItem): 'warn' | 'hot' | 'note' {
+  return item.kind === 'ai' ? item.severity : 'note';
+}
+
+/** Word-style comment balloon for one AI issue or author note (lives in the page margin). */
+export function ReviewBalloon({ item, review, isActive, onHover }: ReviewBalloonProps) {
   const [isEditing, setIsEditing] = useState(false);
   const allSelected = item.nums.every((n) => review.isSelected(n));
   const isResolved = item.kind === 'note' && item.note.resolved;
@@ -35,33 +32,34 @@ export function ReviewBalloon({ item, review, isActive, variant }: ReviewBalloon
 
   return (
     <article
-      id={variant === 'panel' ? `panel-item-${item.id}` : `margin-item-${item.id}`}
+      id={`margin-item-${item.id}`}
       className="deai-balloon"
-      data-variant={variant}
       data-kind={item.kind}
-      data-severity={item.kind === 'ai' ? item.severity : 'note'}
+      data-severity={itemSeverity(item)}
       data-active={isActive ? 'true' : 'false'}
       data-resolved={isResolved ? 'true' : 'false'}
-      onClick={() =>
-        review.focusItem(item.id, {
-          scrollDoc: variant === 'panel',
-          scrollPanel: variant === 'margin',
-        })
-      }
+      onMouseEnter={() => onHover?.(item)}
+      onMouseLeave={() => onHover?.(null)}
+      onClick={() => {
+        if (!isActive) review.focusItem(item.id);
+      }}
     >
       <header className="deai-balloon-head">
         <button
           type="button"
           className="deai-balloon-range"
           data-checked={allSelected ? 'true' : 'false'}
-          title={allSelected ? '取消选中这些段落' : '选中这些段落'}
+          title={allSelected ? '从选区移除这些段落' : '把这些段落加入选区（可批量操作）'}
           onClick={(e) => {
             e.stopPropagation();
             toggleSelect();
           }}
         >
-          <span className="deai-balloon-check" aria-hidden>
-            {allSelected ? <Icon icon={CheckIcon} size="sm" /> : null}
+          <span className="deai-balloon-mark" aria-hidden>
+            <span className="deai-balloon-dot" />
+            <span className="deai-balloon-check">
+              <Icon icon={CheckIcon} size="sm" />
+            </span>
           </span>
           {formatShortRange(item.from, item.to)}
         </button>
@@ -71,7 +69,7 @@ export function ReviewBalloon({ item, review, isActive, variant }: ReviewBalloon
           </span>
         ) : (
           <span className="deai-balloon-tag" data-severity="note">
-            {isResolved ? '已解决' : item.anchor === 'fuzzy' ? '批注 · 段落已改' : '批注'}
+            {isResolved ? '已解决' : item.anchor === 'fuzzy' ? '批注 · 原文已改' : '批注'}
           </span>
         )}
       </header>
@@ -90,12 +88,14 @@ export function ReviewBalloon({ item, review, isActive, variant }: ReviewBalloon
       ) : (
         <>
           {item.note.quote && (
-            <blockquote className="deai-balloon-quote">{item.note.quote}</blockquote>
+            <blockquote className="deai-balloon-quote">「{item.note.quote}」</blockquote>
           )}
           <p className="deai-balloon-text deai-balloon-note">{item.note.body}</p>
-          <span className="deai-balloon-time">
-            <Timestamp value={item.note.updatedAt} format="relative" />
-          </span>
+          {isActive && (
+            <span className="deai-balloon-time">
+              <Timestamp value={item.note.updatedAt} format="relative" />
+            </span>
+          )}
         </>
       )}
 
@@ -103,53 +103,55 @@ export function ReviewBalloon({ item, review, isActive, variant }: ReviewBalloon
         <footer className="deai-balloon-actions" onClick={(e) => e.stopPropagation()}>
           {item.kind === 'ai' ? (
             <>
-              <IconButton
-                label="添加批注"
-                tooltip="对这些段落写批注"
+              <Button
+                label="精修"
                 size="sm"
-                variant="ghost"
-                icon={<Icon icon={ChatBubbleLeftEllipsisIcon} size="sm" />}
-                onClick={() => review.startCompose(item.from, item.to)}
-              />
-              <IconButton
-                label="问助手"
-                tooltip="带上这些段落问 AI 助手"
-                size="sm"
-                variant="ghost"
-                icon={<Icon icon={SparklesIcon} size="sm" />}
-                onClick={() => review.askAgentWithNote(item)}
-              />
-              <IconButton
-                label="引擎精修"
+                variant="secondary"
                 tooltip="用去味引擎精修这些段落"
-                size="sm"
-                variant="ghost"
                 isDisabled={review.isLocked}
-                icon={<Icon icon={WrenchScrewdriverIcon} size="sm" />}
                 onClick={() => review.patchViaEngine([itemToRange(item)])}
               />
-              <IconButton
-                label="编辑段落"
-                tooltip="直接编辑这些段落"
+              <Button
+                label="问助手"
                 size="sm"
                 variant="ghost"
+                tooltip="带上这些段落问 AI 助手"
+                onClick={() => review.askAgentWithNote(item)}
+              />
+              <Button
+                label="修改"
+                size="sm"
+                variant="ghost"
+                tooltip="在原位直接修改这些段落（也可双击正文）"
                 isDisabled={review.isLocked}
-                icon={<Icon icon={PencilIcon} size="sm" />}
                 onClick={() => review.startEdit(item.from, item.to)}
+              />
+              <Button
+                label="批注"
+                size="sm"
+                variant="ghost"
+                tooltip="对这些段落写批注"
+                onClick={() => review.startCompose(item.from, item.to)}
               />
             </>
           ) : (
             <>
               {!isResolved && (
-                <IconButton
-                  label="按批注让助手修改"
-                  tooltip="按这条批注让 AI 助手修改"
+                <Button
+                  label="让助手改"
                   size="sm"
-                  variant="ghost"
+                  variant="secondary"
+                  tooltip="按这条批注让 AI 助手修改对应段落"
                   icon={<Icon icon={SparklesIcon} size="sm" />}
                   onClick={() => review.askAgentWithNote(item)}
                 />
               )}
+              <Button
+                label={isResolved ? '重新打开' : '解决'}
+                size="sm"
+                variant="ghost"
+                onClick={() => review.setNoteResolved(item.note.id, !isResolved)}
+              />
               <IconButton
                 label="编辑批注"
                 tooltip="编辑批注"
@@ -157,14 +159,6 @@ export function ReviewBalloon({ item, review, isActive, variant }: ReviewBalloon
                 variant="ghost"
                 icon={<Icon icon={PencilIcon} size="sm" />}
                 onClick={() => setIsEditing(true)}
-              />
-              <IconButton
-                label={isResolved ? '重新打开' : '标记已解决'}
-                tooltip={isResolved ? '重新打开' : '标记已解决'}
-                size="sm"
-                variant="ghost"
-                icon={<Icon icon={isResolved ? ArrowUturnLeftIcon : CheckIcon} size="sm" />}
-                onClick={() => review.setNoteResolved(item.note.id, !isResolved)}
               />
               <IconButton
                 label="删除批注"

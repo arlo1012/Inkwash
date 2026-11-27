@@ -2,7 +2,8 @@ import { useCallback, useState, type CSSProperties } from 'react';
 
 export type ReaderFont = 'serif' | 'sans' | 'kai';
 export type ReaderTheme = 'paper' | 'white' | 'green' | 'sepia' | 'night';
-export type ReaderMarginMode = 'auto' | 'show' | 'hide';
+/** auto: full balloons when there is room, otherwise compact markers. */
+export type ReaderMarginMode = 'auto' | 'full' | 'compact';
 export type ReaderHeatMode = 'all' | 'active' | 'off';
 
 export interface ReaderSettings {
@@ -75,7 +76,11 @@ export function normalizeReaderSettings(raw: unknown): ReaderSettings {
     theme: pick(r.theme, ['paper', 'white', 'green', 'sepia', 'night'] as const, d.theme),
     showNumbers: typeof r.showNumbers === 'boolean' ? r.showNumbers : d.showNumbers,
     heat: pick(r.heat, ['all', 'active', 'off'] as const, d.heat),
-    margin: pick(r.margin, ['auto', 'show', 'hide'] as const, d.margin),
+    margin: pick(
+      r.margin === 'show' ? 'full' : r.margin === 'hide' ? 'compact' : r.margin,
+      ['auto', 'full', 'compact'] as const,
+      d.margin,
+    ),
   };
 }
 

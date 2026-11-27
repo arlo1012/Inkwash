@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AdjustmentsHorizontalIcon,
   ArrowDownTrayIcon,
@@ -6,17 +6,18 @@ import {
   ChatBubbleLeftEllipsisIcon,
   ChevronDownIcon,
   ChevronUpIcon,
+  CursorArrowRaysIcon,
   DocumentTextIcon,
   EllipsisHorizontalIcon,
   FolderOpenIcon,
   LockClosedIcon,
   PencilSquareIcon,
   SparklesIcon,
-  ViewColumnsIcon,
+  TrashIcon,
   WrenchScrewdriverIcon,
   XMarkIcon,
 } from '@heroicons/react/24/outline';
-import { HStack } from '@astryxdesign/core/Layout';
+import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
@@ -26,6 +27,8 @@ import { Popover } from '@astryxdesign/core/Popover';
 import { formatParagraphRanges, type RevisionNode } from '@deai-studio/core';
 import { ReaderSettingsPanel } from '../reader/ReaderSettingsPanel';
 import { readerCssVars, useReaderSettings } from '../reader/readerSettings';
+import type { ReviewItem } from './annotations';
+import type { MarginMode } from './MarginBalloons';
 import type { ArticleReviewController } from './useArticleReviewState';
 import { DocumentCanvas } from './DocumentCanvas';
 import { ArticleEditorForm } from './ArticleEditorForm';
@@ -43,15 +46,16 @@ export interface ArticleWorkspaceProps {
   diskSyncBar?: ReactNode;
   onOpenTreeDrawer: () => void;
   onToggleInspector: () => void;
-  onOpenReviewPanel: () => void;
   onOpenPolicySettings: () => void;
   onSaveEdit: (newContent: string, commitMessage: string) => void;
   onScanNow: () => void;
-  onMarginVisibilityChange?: (visible: boolean) => void;
 }
 
-const GUTTER_W = 56;
-const MARGIN_W = 300;
+type ReviewFilter = 'all' | 'ai' | 'note' | 'resolved';
+
+/** Stage paddings (left gutter + right) and column gap, see reader.css. */
+const STAGE_CHROME = 72 + 24 + 24;
+const MIN_TEXT_W = 440;
 
 export function ArticleWorkspace({
   revision,
@@ -66,11 +70,9 @@ export function ArticleWorkspace({
   diskSyncBar,
   onOpenTreeDrawer,
   onToggleInspector,
-  onOpenReviewPanel,
   onOpenPolicySettings,
   onSaveEdit,
   onScanNow,
-  onMarginVisibilityChange,
 }: ArticleWorkspaceProps) {
   const { settings, update, reset } = useReaderSettings();
   const [isFullDocEdit, setIsFullDocEdit] = useState(false);
@@ -83,13 +85,21 @@ export function ArticleWorkspace({
   const scan = revision.scanReport;
   const { paragraphs, review: built, selectedNums, selectedRanges, editing } = review;
 
-  const fitsMargin = canvasWidth >= Math.min(settings.contentWidth, 620) + GUTTER_W + MARGIN_W + 48;
-  const showMargin = settings.margin === 'show' || (settings.margin === 'auto' && fitsMargin);
-  const lastMarginRef = useRef<boolean | null>(null);
-  if (lastMarginRef.current !== showMargin) {
-    lastMarginRef.current = showMargin;
-    queueMicrotask(() => onMarginVisibilityChange?.(showMargin));
-  }
+  const [filter, setFilter] = useState<ReviewFilter>('all');
+
+  // Review lives in the page margin: full balloons when there is room, else compact markers.
+  const marginWidth = canvasWidth >= 1180 ? 300 : 268;
+  const isNarrow = canvasWidth < 640;
+  const fitsFull = canvasWidth >= MIN_TEXT_W + STAGE_CHROME + marginWidth;
+  const marginMode: MarginMode = isNarrow
+    ? 'compact'
+    : settings.margin === 'full'
+      ? 'full'
+      : settings.margin === 'compact'
+        ? 'compact'
+        : fitsFull
+          ? 'full'
+          : 'compact';
 
   const handleWidth = useCallback((w: number) => setCanvasWidth(Math.round(w)), []);
 
@@ -142,8 +152,24 @@ export function ArticleWorkspace({
 
   const isDirty = draftText !== revision.content;
   const isEmptyDoc = paragraphs.length === 0 && !isFullDocEdit;
-  const itemCount = built.items.length;
-  const activeIdx = built.items.findIndex((it) => it.id === review.activeItemId);
+  const effectiveFilter: ReviewFilter =
+    filter === 'resolved' && built.resolvedNotes.length === 0 ? 'all' : filter;
+  const marginItems: ReviewItem[] = useMemo(() => {
+    if (effectiveFilter === 'ai') return built.aiItems;
+    if (effectiveFilter === 'note') return built.noteItems;
+    if (effectiveFilter === 'resolved') return built.resolvedNotes;
+    return built.items;
+  }, [built, effectiveFilter]);
+  const filterChips: Array<{ id: ReviewFilter; label: string; count: number }> = [
+    { id: 'all', label: '全部', count: built.items.length },
+    { id: 'ai', label: 'AI', count: built.aiItems.length },
+    { id: 'note', label: '批注', count: built.noteItems.length },
+    ...(built.resolvedNotes.length > 0
+      ? [{ id: 'resolved' as const, label: '已解决', count: built.resolvedNotes.length }]
+      : []),
+  ];
+  const itemCount = marginItems.length;
+  const activeIdx = marginItems.findIndex((it) => it.id === review.activeItemId);
   const isContiguous = selectedRanges.length === 1;
   const editDelta = editing ? editing.draft.trim().length - editing.original.trim().length : 0;
 
@@ -259,14 +285,16 @@ export function ArticleWorkspace({
             />
           )}
           <span className="deai-desktop-only">
-            <IconButton
-              label={isInspectorOpen ? '收起右侧栏' : '展开右侧栏'}
-              tooltip={isInspectorOpen ? '收起右侧栏' : '展开右侧栏'}
-              variant="ghost"
-              size="sm"
-              icon={<Icon icon={ViewColumnsIcon} size="sm" />}
-              onClick={onToggleInspector}
-            />
+            {!isInspectorOpen && (
+              <Button
+                label="AI 助手"
+                variant="ghost"
+                size="sm"
+                tooltip="打开 AI 助手"
+                icon={<Icon icon={SparklesIcon} size="sm" />}
+                onClick={onToggleInspector}
+              />
+            )}
           </span>
         </HStack>
       </div>
@@ -280,7 +308,7 @@ export function ArticleWorkspace({
               <>
                 <Icon icon={LockClosedIcon} size="sm" />
                 <span className="deai-review-label">{busyLabel ?? '正在处理'}</span>
-                <span className="deai-meta-text">完成前正文已锁定，避免覆盖</span>
+                <span className="deai-meta-text deai-strip-ellipsis">完成前正文已锁定</span>
               </>
             ) : scan ? (
               <>
@@ -288,55 +316,129 @@ export function ArticleWorkspace({
                   className="deai-review-dot"
                   data-met={scan.routing.targetMet ? 'true' : 'false'}
                 />
-                <span className="deai-review-label">{scan.routing.label}</span>
-                <span className="deai-meta-text">
+                <span className="deai-review-label deai-strip-ellipsis" title={scan.routing.label}>
+                  {scan.routing.label}
+                </span>
+                <span className="deai-meta-text deai-strip-ellipsis deai-strip-shrink-first">
                   整段 {scan.summary.segmentAiProb.toFixed(2)} · 最高窗{' '}
                   {(scan.summary.windowMaxAiProb ?? 0).toFixed(2)}
                 </span>
               </>
-            ) : null}
+            ) : (
+              <span className="deai-meta-text deai-strip-ellipsis">
+                未检测 · 点左侧段号选段，双击正文直接改，划选文字可批注
+              </span>
+            )}
             {!isBusy && revision.fidelityDiff && revision.fidelityDiff.summaryLines.length > 0 && (
               <span
                 className="deai-fidelity-chip"
                 title={`保真核对：${revision.fidelityDiff.summaryLines.join('；')}`}
               >
-                保真提示 {revision.fidelityDiff.summaryLines.length}
-              </span>
-            )}
-            {!isBusy && !scan && (
-              <span className="deai-meta-text">
-                未检测 · 拖动左侧段号可多选，双击正文可直接修改，选中文字可批注
+                保真 {revision.fidelityDiff.summaryLines.length}
               </span>
             )}
           </div>
-          {itemCount > 0 && (
-            <div className="deai-review-jumper">
-              <IconButton
-                label="上一处"
-                tooltip="上一处（Alt+↑）"
-                size="sm"
-                variant="ghost"
-                icon={<Icon icon={ChevronUpIcon} size="sm" />}
-                onClick={() => review.jumpItem(-1)}
-              />
-              <button
-                type="button"
-                className="deai-strip-jump-count"
-                title="在右侧栏查看全部"
-                onClick={onOpenReviewPanel}
+
+          <div className="deai-review-strip-right">
+            {built.items.length + built.resolvedNotes.length > 0 && (
+              <div className="deai-strip-filters" role="tablist" aria-label="页边显示">
+                {filterChips.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveFilter === c.id}
+                    className="deai-filter-chip"
+                    data-active={effectiveFilter === c.id ? 'true' : 'false'}
+                    onClick={() => {
+                      setFilter(c.id);
+                      review.clearActive();
+                    }}
+                  >
+                    {c.label}
+                    <span className="deai-filter-count">{c.count}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {built.orphanedNotes.length > 0 && (
+              <Popover
+                label="失去原文的批注"
+                placement="below"
+                alignment="end"
+                content={
+                  <VStack gap={2} style={{ width: 320, maxHeight: 360, overflowY: 'auto' }}>
+                    <Text type="body" weight="semibold">
+                      原段落已删除的批注
+                    </Text>
+                    {built.orphanedNotes.map((n) => (
+                      <HStack key={n.id} gap={1} vAlign="start">
+                        <VStack gap={0.5} style={{ flex: 1, minWidth: 0 }}>
+                          {n.quote && (
+                            <Text type="body" color="secondary" maxLines={2}>
+                              「{n.quote}」
+                            </Text>
+                          )}
+                          <Text type="body">{n.body}</Text>
+                          <Text type="body" color="secondary">
+                            原位置 P{n.anchorFrom}
+                          </Text>
+                        </VStack>
+                        <IconButton
+                          label="删除批注"
+                          tooltip="删除"
+                          size="sm"
+                          variant="ghost"
+                          icon={<Icon icon={TrashIcon} size="sm" />}
+                          onClick={() => review.deleteNote(n.id)}
+                        />
+                      </HStack>
+                    ))}
+                  </VStack>
+                }
               >
-                {activeIdx >= 0 ? activeIdx + 1 : '–'}/{itemCount}
-              </button>
-              <IconButton
-                label="下一处"
-                tooltip="下一处（Alt+↓）"
+                <Button
+                  label={`失效批注 ${built.orphanedNotes.length}`}
+                  size="sm"
+                  variant="ghost"
+                  tooltip="这些批注引用的段落已被删除"
+                />
+              </Popover>
+            )}
+            {built.problemNums.length > 0 && (
+              <Button
+                label="选中问题段"
                 size="sm"
                 variant="ghost"
-                icon={<Icon icon={ChevronDownIcon} size="sm" />}
-                onClick={() => review.jumpItem(1)}
+                tooltip={`选中全部 ${built.problemNums.length} 个有问题或批注的段落，再批量精修 / 问助手`}
+                icon={<Icon icon={CursorArrowRaysIcon} size="sm" />}
+                onClick={review.selectAllProblems}
               />
-            </div>
-          )}
+            )}
+            {itemCount > 0 && (
+              <div className="deai-review-jumper">
+                <IconButton
+                  label="上一处"
+                  tooltip="上一处（Alt+↑）"
+                  size="sm"
+                  variant="ghost"
+                  icon={<Icon icon={ChevronUpIcon} size="sm" />}
+                  onClick={() => review.jumpItem(-1, marginItems)}
+                />
+                <span className="deai-strip-jump-count">
+                  {activeIdx >= 0 ? activeIdx + 1 : '–'}/{itemCount}
+                </span>
+                <IconButton
+                  label="下一处"
+                  tooltip="下一处（Alt+↓）"
+                  size="sm"
+                  variant="ghost"
+                  icon={<Icon icon={ChevronDownIcon} size="sm" />}
+                  onClick={() => review.jumpItem(1, marginItems)}
+                />
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -381,7 +483,9 @@ export function ArticleWorkspace({
             scan={scan}
             windowThreshold={windowThreshold}
             settings={settings}
-            showMargin={showMargin}
+            marginItems={marginItems}
+            marginMode={marginMode}
+            marginWidth={marginWidth}
             onWidthChange={handleWidth}
           />
 

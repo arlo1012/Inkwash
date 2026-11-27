@@ -4,29 +4,45 @@ export interface MarginEntry {
   id: string;
   /** Paragraph number the balloon aligns to. */
   anchorPara: number;
+  /** Last paragraph of the range (compact pop-out opens below it). */
+  anchorEnd: number;
+  /** Full balloon (full mode, or the pop-out card in compact mode). */
   node: ReactNode;
+  /** Small marker shown in compact mode. */
+  marker: ReactNode;
 }
+
+export type MarginMode = 'full' | 'compact';
 
 export interface MarginBalloonsProps {
   entries: MarginEntry[];
   activeId: string | null;
+  mode: MarginMode;
   pageRef: RefObject<HTMLElement | null>;
   /** Changes whenever text layout may have changed (settings, content, editing). */
   layoutKey: string;
 }
 
-const GAP = 8;
-
 /**
- * Word-like right-margin balloon column. Balloons align with their anchor paragraph;
- * overlaps are resolved by pushing neighbours away while the active balloon keeps its
- * exact alignment. Only the margin column grows — the text never moves.
+ * Word-like right-margin column. Items align with their anchor paragraph; overlaps are
+ * resolved by pushing neighbours away while the active item keeps its exact alignment.
+ * In compact mode only small markers live in the margin and the active item pops out
+ * as a card over the text edge. Only the margin column grows — the text never moves.
  */
-export function MarginBalloons({ entries, activeId, pageRef, layoutKey }: MarginBalloonsProps) {
+export function MarginBalloons({
+  entries,
+  activeId,
+  mode,
+  pageRef,
+  layoutKey,
+}: MarginBalloonsProps) {
   const itemRefs = useRef(new Map<string, HTMLDivElement>());
   const [tops, setTops] = useState<Record<string, number>>({});
   const [height, setHeight] = useState(0);
+  const [popTop, setPopTop] = useState<number | null>(null);
+  const popRef = useRef<HTMLDivElement | null>(null);
   const [tick, setTick] = useState(0);
+  const gap = mode === 'full' ? 8 : 4;
 
   // Re-layout when the page or any balloon resizes.
   useLayoutEffect(() => {
@@ -35,32 +51,44 @@ export function MarginBalloons({ entries, activeId, pageRef, layoutKey }: Margin
     if (pageRef.current) ro.observe(pageRef.current);
     for (const el of itemRefs.current.values()) ro.observe(el);
     return () => ro.disconnect();
-  }, [entries, pageRef]);
+  }, [entries, pageRef, mode]);
 
   useLayoutEffect(() => {
     const page = pageRef.current;
     if (!page) return;
+    const pageTop = page.getBoundingClientRect().top;
     const measured = entries
       .map((e) => {
         const para = document.getElementById(`doc-para-${e.anchorPara}`);
         const el = itemRefs.current.get(e.id);
         if (!para || !el) return null;
-        const pageRect = page.getBoundingClientRect();
-        const paraRect = para.getBoundingClientRect();
-        return { id: e.id, desired: paraRect.top - pageRect.top, h: el.offsetHeight };
+        return {
+          id: e.id,
+          desired: para.getBoundingClientRect().top - pageTop,
+          h: el.offsetHeight,
+        };
       })
       .filter((x): x is { id: string; desired: number; h: number } => x !== null)
       .sort((a, b) => a.desired - b.desired);
 
     const next: Record<string, number> = {};
-    const activeIdx = measured.findIndex((m) => m.id === activeId);
+    // Compact markers never move for the active item (its card pops out separately).
+    const activeIdx = mode === 'full' ? measured.findIndex((m) => m.id === activeId) : -1;
     if (activeIdx >= 0) {
       const a = measured[activeIdx]!;
+      // Natural top-down stacking for items before the active one…
+      let cur = 0;
+      for (let i = 0; i < activeIdx; i += 1) {
+        const m = measured[i]!;
+        next[m.id] = Math.max(m.desired, cur);
+        cur = next[m.id]! + m.h + gap;
+      }
+      // …then the active item keeps its exact alignment and pushes earlier ones up if needed.
       next[a.id] = a.desired;
       let floor = a.desired;
       for (let i = activeIdx - 1; i >= 0; i -= 1) {
         const m = measured[i]!;
-        const top = Math.min(m.desired, floor - GAP - m.h);
+        const top = Math.min(next[m.id]!, floor - gap - m.h);
         next[m.id] = top;
         floor = top;
       }
@@ -70,21 +98,28 @@ export function MarginBalloons({ entries, activeId, pageRef, layoutKey }: Margin
         const m = measured[i]!;
         const top = Math.max(next[m.id]!, cursor);
         next[m.id] = top;
-        cursor = top + m.h + GAP;
+        cursor = top + m.h + gap;
       }
       for (let i = activeIdx + 1; i < measured.length; i += 1) {
         const m = measured[i]!;
         const top = Math.max(m.desired, cursor);
         next[m.id] = top;
-        cursor = top + m.h + GAP;
+        cursor = top + m.h + gap;
       }
     } else {
       let cursor = 0;
       for (const m of measured) {
         const top = Math.max(m.desired, cursor);
         next[m.id] = top;
-        cursor = top + m.h + GAP;
+        cursor = top + m.h + gap;
       }
+    }
+
+    if (mode === 'compact' && activeId) {
+      const act = entries.find((e) => e.id === activeId);
+      const endPara = act ? document.getElementById(`doc-para-${act.anchorEnd}`) : null;
+      const nextPop = endPara ? endPara.getBoundingClientRect().bottom - pageTop + 10 : null;
+      setPopTop((prev) => (prev === nextPop ? prev : nextPop));
     }
 
     const bottom = measured.reduce((acc, m) => Math.max(acc, (next[m.id] ?? 0) + m.h), 0);
@@ -99,10 +134,23 @@ export function MarginBalloons({ entries, activeId, pageRef, layoutKey }: Margin
       }
       return next;
     });
-  }, [entries, activeId, pageRef, layoutKey, tick]);
+  }, [entries, activeId, pageRef, layoutKey, tick, gap, mode]);
+
+  const active = mode === 'compact' ? entries.find((e) => e.id === activeId) : undefined;
+
+  // Bring a freshly opened pop-out card into view.
+  const activeKey = active?.id ?? null;
+  useLayoutEffect(() => {
+    if (activeKey && popRef.current) popRef.current.scrollIntoView({ block: 'nearest' });
+  }, [activeKey, popTop]);
 
   return (
-    <div className="deai-margin-col" style={{ minHeight: height }} aria-label="页边批注">
+    <div
+      className="deai-margin-col"
+      data-mode={mode}
+      style={{ minHeight: height }}
+      aria-label="页边批注"
+    >
       {entries.map((e) => (
         <div
           key={e.id}
@@ -114,9 +162,19 @@ export function MarginBalloons({ entries, activeId, pageRef, layoutKey }: Margin
           data-placed={tops[e.id] !== undefined ? 'true' : 'false'}
           style={{ transform: `translateY(${tops[e.id] ?? 0}px)` }}
         >
-          {e.node}
+          {mode === 'full' ? e.node : e.marker}
         </div>
       ))}
+      {active && (
+        <div
+          ref={popRef}
+          className="deai-margin-pop"
+          style={{ top: popTop ?? tops[active.id] ?? 0 }}
+          onMouseDown={(ev) => ev.stopPropagation()}
+        >
+          {active.node}
+        </div>
+      )}
     </div>
   );
 }
