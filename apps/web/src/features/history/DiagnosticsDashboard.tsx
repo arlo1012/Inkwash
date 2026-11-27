@@ -1,9 +1,12 @@
 import { useState } from 'react';
-import { PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
+import { PlusIcon } from '@heroicons/react/24/outline';
+import { StackItem } from '@astryxdesign/core/Layout';
+import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { Card } from '@astryxdesign/core/Card';
 import { Button } from '@astryxdesign/core/Button';
+import { Token } from '@astryxdesign/core/Token';
 import { Icon } from '@astryxdesign/core/Icon';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import {
@@ -13,6 +16,7 @@ import {
   type WorkspaceProject,
 } from '@deai-studio/core';
 import { buildVersionNumberMap, formatVersionTag } from './versionLabels';
+import './DiagnosticsDashboard.css';
 
 export interface DiagnosticsDashboardProps {
   project: WorkspaceProject;
@@ -197,24 +201,15 @@ export function DiagnosticsDashboard({
                       <Text type="body" style={{ width: 168, flexShrink: 0 }}>
                         {categoryLabel(cat)}
                       </Text>
-                      <div
-                        style={{
-                          flex: 1,
-                          height: 10,
-                          borderRadius: 999,
-                          backgroundColor: 'var(--color-background-body)',
-                          overflow: 'hidden',
-                        }}
-                      >
-                        <div
-                          style={{
-                            width: `${Math.max(8, Math.round((count / maxDefect) * 100))}%`,
-                            height: '100%',
-                            backgroundColor: '#D97706',
-                            borderRadius: 999,
-                          }}
+                      <StackItem size="fill">
+                        <ProgressBar
+                          label={categoryLabel(cat)}
+                          isLabelHidden
+                          variant="warning"
+                          value={count}
+                          max={maxDefect}
                         />
-                      </div>
+                      </StackItem>
                       <span className="deai-mono" style={{ width: 32, textAlign: 'right' }}>
                         {count}
                       </span>
@@ -258,28 +253,13 @@ export function DiagnosticsDashboard({
                   </Text>
                 ) : (
                   project.knownEntities.map((name) => (
-                    <HStack
+                    <Token
                       key={name}
-                      gap={1}
-                      vAlign="center"
-                      style={{
-                        padding: '3px 10px',
-                        borderRadius: 999,
-                        border: '1px solid var(--color-border)',
-                      }}
-                    >
-                      <Text type="body">{name}</Text>
-                      <Button
-                        label={`移除 ${name}`}
-                        size="sm"
-                        variant="ghost"
-                        isIconOnly
-                        icon={<Icon icon={TrashIcon} size="sm" />}
-                        onClick={() =>
-                          onUpdateKnownEntities(project.knownEntities.filter((e) => e !== name))
-                        }
-                      />
-                    </HStack>
+                      label={name}
+                      onRemove={() =>
+                        onUpdateKnownEntities(project.knownEntities.filter((e) => e !== name))
+                      }
+                    />
                   ))
                 )}
               </HStack>

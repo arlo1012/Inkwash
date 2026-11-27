@@ -5,6 +5,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import type { ApprovalDecision, ToolCallRecord } from '@deai-studio/core';
 import { TOOL_LABELS } from './toolLabels';
+import './ApprovalCard.css';
 
 export interface ApprovalCardProps {
   pendingApproval: ToolCallRecord;

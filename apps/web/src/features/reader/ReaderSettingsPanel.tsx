@@ -14,6 +14,7 @@ import {
   type ReaderSettings,
   type ReaderTheme,
 } from './readerSettings';
+import './ReaderSettingsPanel.css';
 
 export interface ReaderSettingsPanelProps {
   settings: ReaderSettings;

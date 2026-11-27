@@ -6,9 +6,19 @@ import {
   ArrowUturnLeftIcon,
   MagnifyingGlassIcon,
 } from '@heroicons/react/24/outline';
+import { Toolbar } from '@astryxdesign/core/Toolbar';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
+import { EmptyState } from '@astryxdesign/core/EmptyState';
+import {
+  pixel,
+  proportional,
+  Table,
+  type TableColumn,
+  type TablePlugin,
+} from '@astryxdesign/core/Table';
+import { useToast } from '@astryxdesign/core/Toast';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { HStack } from '@astryxdesign/core/Layout';
@@ -24,6 +34,7 @@ import {
 } from '@deai-studio/core';
 import { IdeaDiffGrid } from '../diff/IdeaDiffGrid';
 import { buildVersionNumberMap, formatVersionTag, listLinearRevisions } from './versionLabels';
+import './CommitGraphPanel.css';
 
 export interface CommitGraphPanelProps {
   project: WorkspaceProject;
@@ -57,6 +68,44 @@ function formatCompactTime(iso: string): string {
 
 const PREVIEW_HUNK_LIMIT = 40;
 
+interface HistoryRow extends Record<string, unknown> {
+  id: string;
+  tag: string;
+  isCurrent: boolean;
+  message: string;
+  actor: RevisionActor;
+  chars: number;
+  score: string;
+  time: string;
+}
+
+const historyColumns: TableColumn<HistoryRow>[] = [
+  {
+    key: 'tag',
+    header: '版本',
+    width: pixel(112),
+    renderCell: (r) => (
+      <HStack gap={1} vAlign="center">
+        <Badge variant={r.isCurrent ? 'blue' : 'neutral'} label={r.tag} />
+        {r.isCurrent && <Badge variant="success" label="当前" />}
+      </HStack>
+    ),
+  },
+  { key: 'message', header: '修改说明', width: proportional(1, { minWidth: 120 }) },
+  {
+    key: 'actor',
+    header: '来源',
+    width: pixel(108),
+    renderCell: (r) => {
+      const actor = ACTOR_LABELS[r.actor];
+      return <Badge variant={actor.variant} label={actor.label} />;
+    },
+  },
+  { key: 'chars', header: '字数', width: pixel(72), align: 'end' },
+  { key: 'score', header: 'AI 概率', width: pixel(76), align: 'end' },
+  { key: 'time', header: '记录时间', width: pixel(112), align: 'end' },
+];
+
 export function CommitGraphPanel({
   project,
   onRestoreRevision,
@@ -64,6 +113,7 @@ export function CommitGraphPanel({
   onImportProjectBundle,
   onRevertHunk,
 }: CommitGraphPanelProps) {
+  const showToast = useToast();
   const [search, setSearch] = useState('');
   const [selectedRevId, setSelectedRevId] = useState<string>(project.headRevisionId);
   /** Preview renders at most this many changed blocks until expanded (large rewrites). */
@@ -137,12 +187,15 @@ export function CommitGraphPanel({
     try {
       raw = JSON.parse(await file.text());
     } catch {
-      window.alert('导入失败：文件不是合法的 JSON。');
+      showToast({ body: '导入失败：文件不是合法的 JSON。', uniqueID: 'import-bundle-err' });
       return;
     }
     const parsed = ExportBundleV1Schema.safeParse(raw);
     if (!parsed.success) {
-      window.alert('导入失败：这不是本工具导出的历史包，或版本不兼容。');
+      showToast({
+        body: '导入失败：这不是本工具导出的历史包，或版本不兼容。',
+        uniqueID: 'import-bundle-err',
+      });
       return;
     }
     onImportProjectBundle(parsed.data.project);
@@ -150,170 +203,167 @@ export function CommitGraphPanel({
 
   const isCompactList = allRevisions.length <= 4;
 
+  const tableRows = useMemo<HistoryRow[]>(
+    () =>
+      rows.map((rev) => ({
+        id: rev.id,
+        tag: formatVersionTag(rev, versionMap),
+        isCurrent: rev.id === project.headRevisionId,
+        message: rev.message,
+        actor: rev.actor,
+        chars: rev.charCount,
+        score: rev.scanReport ? rev.scanReport.summary.segmentAiProb.toFixed(2) : '—',
+        time: formatCompactTime(rev.createdAt),
+      })),
+    [project.headRevisionId, rows, versionMap],
+  );
+
+  // Click / Enter on a row selects it for the preview below; the selected row is marked.
+  const selectedIdRef = useRef(selectedRev.id);
+  selectedIdRef.current = selectedRev.id;
+  const rowPlugins = useMemo<Record<string, TablePlugin<HistoryRow>>>(
+    () => ({
+      selectRow: {
+        rowModel: 'flat',
+        transformBodyRow: (props, item) => ({
+          ...props,
+          htmlProps: {
+            ...props.htmlProps,
+            tabIndex: 0,
+            'aria-selected': item.id === selectedIdRef.current,
+            'data-selected': item.id === selectedIdRef.current ? 'true' : 'false',
+            className: 'deai-history-row',
+            onClick: () => setSelectedRevId(item.id),
+            onKeyDown: (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setSelectedRevId(item.id);
+              }
+            },
+          },
+        }),
+      },
+    }),
+    // Re-create when the selection changes so rows re-render with the new mark.
+    [selectedRev.id],
+  );
+
   return (
     <div className="deai-history-split">
       {/* Top Toolbar */}
-      <div className="deai-sub-toolbar">
-        <HStack gap={2} vAlign="center" style={{ flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
-          <div style={{ minWidth: 200, flex: '0 1 280px' }}>
-            <TextInput
-              label="搜索历史记录"
-              isLabelHidden
-              size="sm"
-              hasClear
-              startIcon={MagnifyingGlassIcon}
-              placeholder="搜索版本号或修改说明…"
-              value={search}
-              onChange={setSearch}
-            />
-          </div>
-          <span className="deai-meta-text" style={{ fontVariantNumeric: 'tabular-nums' }}>
-            共 {allRevisions.length} 条记录
-            {search.trim() ? `（匹配 ${rows.length} 条）` : ''}
-          </span>
-        </HStack>
-
-        <HStack gap={1} vAlign="center">
-          <input
-            ref={importRef}
-            type="file"
-            accept="application/json,.json"
-            hidden
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void handleImportBundle(f);
-              e.target.value = '';
-            }}
-          />
-          <DropdownMenu
-            alignment="end"
-            button={{
-              label: '备份',
-              size: 'sm',
-              variant: 'ghost',
-            }}
-            items={[
-              {
-                label: '导入记录',
-                icon: <Icon icon={ArrowUpTrayIcon} size="sm" />,
-                onClick: () => importRef.current?.click(),
-              },
-              {
-                label: '导出记录',
-                icon: <Icon icon={ArrowDownTrayIcon} size="sm" />,
-                onClick: handleExportBundle,
-              },
-            ]}
-          />
-        </HStack>
-      </div>
-
-      {/* Top Pane: Clean Linear Change History Table */}
-      <div
-        className="deai-history-table"
-        data-compact={isCompactList ? 'true' : 'false'}
-        role="table"
-        aria-label="单文件修改历史"
-      >
-        <div className="deai-history-head" role="row">
-          <span className="deai-hist-col-ver">版本</span>
-          <span style={{ flex: 1, minWidth: 0 }}>修改说明</span>
-          <span className="deai-hist-col-actor">来源</span>
-          <span className="deai-hist-col-chars">字数</span>
-          <span className="deai-hist-col-score">AI 概率</span>
-          <span className="deai-hist-col-time">记录时间</span>
-        </div>
-
-        <div className="deai-history-rows">
-          {rows.length === 0 ? (
-            <div style={{ padding: '20px', textAlign: 'center' }}>
-              <Text type="body" color="secondary">
-                未找到匹配的历史记录。
-              </Text>
+      <Toolbar
+        label="修改历史工具栏"
+        className="deai-sub-toolbar"
+        startContent={
+          <HStack gap={2} vAlign="center" style={{ flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
+            <div style={{ minWidth: 200, flex: '0 1 280px' }}>
+              <TextInput
+                label="搜索历史记录"
+                isLabelHidden
+                size="sm"
+                hasClear
+                startIcon={MagnifyingGlassIcon}
+                placeholder="搜索版本号或修改说明…"
+                value={search}
+                onChange={setSearch}
+              />
             </div>
-          ) : (
-            rows.map((rev) => {
-              const actor = ACTOR_LABELS[rev.actor];
-              const isCurrent = rev.id === project.headRevisionId;
-              const isSelected = rev.id === selectedRev.id;
-              const tag = formatVersionTag(rev, versionMap);
+            <span className="deai-meta-text" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              共 {allRevisions.length} 条记录
+              {search.trim() ? `（匹配 ${rows.length} 条）` : ''}
+            </span>
+          </HStack>
+        }
+        endContent={
+          <HStack gap={1} vAlign="center">
+            <input
+              ref={importRef}
+              type="file"
+              accept="application/json,.json"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleImportBundle(f);
+                e.target.value = '';
+              }}
+            />
+            <DropdownMenu
+              alignment="end"
+              button={{
+                label: '备份',
+                size: 'sm',
+                variant: 'ghost',
+              }}
+              items={[
+                {
+                  label: '导入记录',
+                  icon: <Icon icon={ArrowUpTrayIcon} size="sm" />,
+                  onClick: () => importRef.current?.click(),
+                },
+                {
+                  label: '导出记录',
+                  icon: <Icon icon={ArrowDownTrayIcon} size="sm" />,
+                  onClick: handleExportBundle,
+                },
+              ]}
+            />
+          </HStack>
+        }
+      />
 
-              return (
-                <div
-                  key={rev.id}
-                  role="row"
-                  tabIndex={0}
-                  title={`${tag} · ${formatCompactTime(rev.createdAt)} · ${rev.message}`}
-                  className="deai-history-row"
-                  data-selected={isSelected ? 'true' : 'false'}
-                  onClick={() => setSelectedRevId(rev.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setSelectedRevId(rev.id);
-                    }
-                  }}
-                >
-                  <span className="deai-hist-col-ver">
-                    <Badge variant={isCurrent ? 'blue' : 'neutral'} label={tag} />
-                    {isCurrent && <Badge variant="success" label="当前" />}
-                  </span>
-
-                  <span className="deai-history-msg">{rev.message}</span>
-
-                  <span className="deai-hist-col-actor">
-                    <Badge variant={actor.variant} label={actor.label} />
-                  </span>
-
-                  <span className="deai-mono deai-hist-col-chars">{rev.charCount}</span>
-
-                  <span className="deai-mono deai-hist-col-score">
-                    {rev.scanReport ? rev.scanReport.summary.segmentAiProb.toFixed(2) : '—'}
-                  </span>
-
-                  <span className="deai-mono deai-hist-col-time">
-                    {formatCompactTime(rev.createdAt)}
-                  </span>
-                </div>
-              );
-            })
-          )}
-        </div>
+      {/* Top pane: change history (Astryx Table; a row plugin makes rows selectable) */}
+      <div className="deai-history-table" data-compact={isCompactList ? 'true' : 'false'}>
+        <Table<HistoryRow>
+          aria-label="单文件修改历史"
+          data={tableRows}
+          idKey="id"
+          columns={historyColumns}
+          density="compact"
+          textOverflow="truncate"
+          hasHover
+          plugins={rowPlugins}
+          emptyState={<EmptyState title="未找到匹配的历史记录" isCompact />}
+        />
       </div>
 
       {/* Bottom Pane: Linked Change Preview of Selected Version */}
       <div className="deai-history-preview">
-        <div className="deai-sub-toolbar">
-          <HStack gap={2} vAlign="center" style={{ flexWrap: 'wrap' }}>
-            <Text type="body" weight="semibold">
-              {parentTag ? `变更预览：${parentTag} → ${selectedTag}` : `初始记录：${selectedTag}`}
-            </Text>
-            <span className="deai-meta-text" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              {previewDiff
-                ? `${previewDiff.stats.changedHunks} 处变动 · ${selectedRev.charCount} 字`
-                : `${selectedRev.charCount} 字`}
-            </span>
-          </HStack>
-
-          <HStack gap={2} vAlign="center" style={{ flexWrap: 'wrap' }}>
-            {selectedRev.id !== project.headRevisionId && (
-              <Button
-                label="恢复此版本"
-                variant="secondary"
-                icon={<Icon icon={ArrowUturnLeftIcon} size="sm" />}
-                onClick={() => onRestoreRevision(selectedRev.id)}
-              />
-            )}
-            {parentRev && (
-              <Button
-                label="全屏双栏对比"
-                variant="primary"
-                icon={<Icon icon={ArrowsRightLeftIcon} size="sm" />}
-                onClick={() => onSelectCompare(parentRev.id, selectedRev.id)}
-              />
-            )}
-          </HStack>
-        </div>
+        <Toolbar
+          label="变更预览工具栏"
+          className="deai-sub-toolbar"
+          startContent={
+            <HStack gap={2} vAlign="center" style={{ flexWrap: 'wrap' }}>
+              <Text type="body" weight="semibold">
+                {parentTag ? `变更预览：${parentTag} → ${selectedTag}` : `初始记录：${selectedTag}`}
+              </Text>
+              <span className="deai-meta-text" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {previewDiff
+                  ? `${previewDiff.stats.changedHunks} 处变动 · ${selectedRev.charCount} 字`
+                  : `${selectedRev.charCount} 字`}
+              </span>
+            </HStack>
+          }
+          endContent={
+            <HStack gap={2} vAlign="center" style={{ flexWrap: 'wrap' }}>
+              {selectedRev.id !== project.headRevisionId && (
+                <Button
+                  label="恢复此版本"
+                  variant="secondary"
+                  icon={<Icon icon={ArrowUturnLeftIcon} size="sm" />}
+                  onClick={() => onRestoreRevision(selectedRev.id)}
+                />
+              )}
+              {parentRev && (
+                <Button
+                  label="全屏双栏对比"
+                  variant="primary"
+                  icon={<Icon icon={ArrowsRightLeftIcon} size="sm" />}
+                  onClick={() => onSelectCompare(parentRev.id, selectedRev.id)}
+                />
+              )}
+            </HStack>
+          }
+        />
 
         {parentRev && previewDiff && (
           <div className="deai-history-preview-scroll">

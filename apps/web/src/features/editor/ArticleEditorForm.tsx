@@ -1,10 +1,13 @@
 import { useEffect, useRef } from 'react';
 import { CheckIcon } from '@heroicons/react/24/outline';
+import { Badge } from '@astryxdesign/core/Badge';
 import { HStack } from '@astryxdesign/core/Layout';
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { parseParagraphs } from '@deai-studio/core';
+import './editor.css';
+import './ArticleEditorForm.css';
 
 export interface ArticleEditorFormProps {
   draftText: string;
@@ -73,9 +76,7 @@ export function ArticleEditorForm({
           <span className="deai-meta-text">
             {paraCount} 段 · {charCount} 字
           </span>
-          {isDirty && (
-            <span className="deai-editor-dirty-pill">有未保存修改 · Ctrl+S 快速保存</span>
-          )}
+          {isDirty && <Badge variant="warning" label="有未保存修改 · Ctrl+S 快速保存" />}
         </HStack>
 
         <HStack

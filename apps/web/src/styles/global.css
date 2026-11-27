@@ -1,0 +1,139 @@
+/* App-wide styles: tokens, base elements and helpers shared across features.
+ * Styles used by a single component live next to it (Component.css). */
+/* Base layout & unified typography floor (Stone theme adaptation)
+ * - Unified 52px topbar across all panes
+ * - Readable Chinese typography floor: 15.5px prose, 14px UI body, 13px meta/mono (zero 11px micro-text)
+ * - Calm whitespace empty states, minimal badge noise, container queries & mobile safe-area navigation
+ * — zero overrides of Astryx atom classes. */
+
+:root {
+  --deai-target-size: 28px;
+  --deai-mobile-nav-h: 58px;
+  --deai-topbar-h: 52px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --deai-target-size: 44px;
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  overflow-wrap: break-word;
+  background-color: var(--color-background-body);
+  color: var(--color-text-primary);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+:where(a, code) {
+  overflow-wrap: anywhere;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  text-wrap: balance;
+}
+
+p,
+li {
+  text-wrap: pretty;
+}
+
+/* ============================================================================
+ * Shared Readable Typography Helpers (13px floor, never 11px)
+ * ============================================================================ */
+.deai-meta-text {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+}
+
+.deai-section-kicker {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--color-text-secondary);
+}
+
+.deai-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Unified 52px Topbar across Directory Tree, Main Workspace, and Right Chat */
+.deai-pane-topbar {
+  /* Astryx Toolbar lays out the content; this only fixes the shared bar height and chrome. */
+  min-height: var(--deai-topbar-h);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-background-surface);
+  container-type: inline-size;
+  container-name: topbar;
+}
+
+.deai-sub-toolbar {
+  min-height: 48px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-background-surface);
+}
+
+/* Balanced reading / editor column & airy open empty hero */
+.deai-reading-shell {
+  width: 100%;
+  max-width: 920px;
+  margin-inline: auto;
+}
+
+.deai-tree-mobile-trigger {
+  display: none;
+}
+
+.deai-scroll-area {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 28px;
+}
+
+.deai-desktop-only {
+  display: inline-flex;
+}
+
+/* Collapse inline folder tree to drawer below 1100px */
+@container workspace (max-width: 1100px) {
+  .deai-tree-mobile-trigger {
+    display: inline-flex;
+  }
+}
+
+/* Mobile: single active pane + bottom safe-area navigation bar */
+@container workspace (max-width: 767px) {
+  .deai-desktop-only {
+    display: none;
+  }
+  .deai-scroll-area {
+    padding: 16px;
+    scroll-padding-bottom: calc(var(--deai-mobile-nav-h) + env(safe-area-inset-bottom, 0px) + 16px);
+  }
+}

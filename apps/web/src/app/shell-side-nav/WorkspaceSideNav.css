@@ -1,0 +1,17 @@
+/* Styles used only by WorkspaceSideNav.tsx. */
+
+/* ============================================================================
+ * Side nav
+ * ============================================================================ */
+.deai-nav-create {
+  padding: 4px 0 10px;
+}
+
+/*
+ * Astryx SideNavItem bug workaround: the collapsible children wrapper is a grid whose item keeps
+ * min-width:auto, so nested items (projects inside a group) grow to their text width instead of
+ * truncating. Let the grid item shrink to the sidebar width.
+ */
+.astryx-side-nav-section [id$='-children'] > * {
+  min-width: 0;
+}

@@ -33,6 +33,7 @@ import type { ChatBook } from './chatThreads';
 import { DeaiModelSelector } from './DeaiModelSelector';
 import { useDeaiChatRuntime } from './useDeaiChatRuntime';
 import { useStableCallbacks } from '../../lib/useStableCallbacks';
+import './AgentChatPanel.css';
 
 export interface AgentChatPanelProps {
   turns: ChatTurn[];

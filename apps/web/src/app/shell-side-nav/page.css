@@ -1,0 +1,104 @@
+/* Styles used only by page.tsx. */
+
+/* ============================================================================
+ * AppShell Layout & Unified 52px Topbar
+ * ============================================================================ */
+.deai-shell-root {
+  height: 100dvh;
+  width: 100%;
+  container-type: inline-size;
+  container-name: workspace;
+  background-color: var(--color-background-body);
+}
+
+.deai-shell-main {
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.deai-shell-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* ============================================================================
+ * Folder Project File Tree (left side of main content area)
+ * ============================================================================ */
+.deai-tree-desktop-slot {
+  width: var(--deai-tree-width, 260px);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--color-border);
+  background-color: var(--color-background-surface);
+}
+
+.deai-tree-desktop-slot-handle {
+  display: flex;
+  flex-shrink: 0;
+}
+
+/* ============================================================================
+ * Main Workspace & Right AI Chat Panes
+ * ============================================================================ */
+.deai-main-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--color-background-surface);
+}
+
+.deai-inspector-pane {
+  width: var(--deai-inspector-width, 440px);
+  flex-shrink: 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--color-border);
+  background-color: var(--color-background-surface);
+  overflow: hidden;
+}
+
+.deai-resize-handle {
+  display: flex;
+  flex-shrink: 0;
+}
+@container workspace (max-width: 1100px) {
+  .deai-tree-desktop-slot,
+  .deai-tree-desktop-slot-handle {
+    display: none;
+  }
+}
+@container workspace (max-width: 767px) {
+  .deai-resize-handle {
+    display: none;
+  }
+  .deai-shell-body {
+    flex-direction: column;
+  }
+  .deai-main-pane,
+  .deai-inspector-pane {
+    width: 100% !important;
+    flex: 1;
+    border-left: none;
+    border-right: none;
+  }
+  .deai-mobile-hidden {
+    display: none !important;
+  }
+  .deai-mobile-visible {
+    display: flex !important;
+  }
+}

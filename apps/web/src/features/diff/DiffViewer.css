@@ -1,0 +1,42 @@
+/* Styles used only by DiffViewer.tsx. */
+
+.deai-stats-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-background-body);
+  font-size: 13.5px;
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+
+.deai-stat-pos {
+  color: #15803d;
+  font-weight: 600;
+}
+
+.deai-stat-neg {
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+/* ============================================================================
+ * Side-by-Side Version Comparison & Linear Change History
+ * ============================================================================ */
+.deai-diff-pair {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 340px;
+  min-width: 0;
+}
+
+.deai-diff-selector {
+  flex: 1 1 0;
+  min-width: 140px;
+  max-width: 300px;
+}

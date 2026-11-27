@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { FolderOpenIcon, ViewColumnsIcon } from '@heroicons/react/24/outline';
+import { Toolbar } from '@astryxdesign/core/Toolbar';
+import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog';
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Button } from '@astryxdesign/core/Button';
 import { Drawer } from '@astryxdesign/core/Drawer';
 import { Icon } from '@astryxdesign/core/Icon';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable';
-import { Heading, Text } from '@astryxdesign/core/Text';
+import { Text } from '@astryxdesign/core/Text';
 import { useToast } from '@astryxdesign/core/Toast';
 import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden';
 import {
@@ -42,6 +45,7 @@ import type { SettingsPanelId } from '../settings-dialog/registry';
 import { WorkspaceSideNav, type WorkspaceSection } from './WorkspaceSideNav';
 import { RenameProjectDialog } from './RenameProjectDialog';
 import { DiskSyncBar } from './DiskSyncBar';
+import './page.css';
 
 export interface ShellSideNavWorkbenchProps {
   capabilities: GatewayCapabilities;
@@ -69,6 +73,7 @@ export default function ShellSideNavWorkbench({
   onCapabilitiesRefresh,
 }: ShellSideNavWorkbenchProps) {
   const showToast = useToast();
+  const confirmDialog = useImperativeAlertDialog();
 
   const store = useWorkspaceStore(themeMode);
   const [section, setSection] = useState<WorkspaceSection>('article');
@@ -410,19 +415,23 @@ export default function ShellSideNavWorkbench({
           .catch((err: unknown) => {
             if (err instanceof Error && err.name === 'DiskConflictError') {
               // W08: explicit, informed overwrite only.
-              if (
-                window.confirm(`${err.message}\n\n仍要用当前版本覆盖磁盘文件吗？（外部修改将丢失）`)
-              ) {
-                void store
-                  .pushToDisk({ force: true })
-                  .then((msg) => showToast({ body: msg, uniqueID: 'disk-push' }))
-                  .catch((e: unknown) =>
-                    showToast({
-                      body: e instanceof Error ? e.message : '写回失败',
-                      uniqueID: 'disk-push-err',
-                    }),
-                  );
-              }
+              confirmDialog.show({
+                title: '磁盘文件已在外部被修改',
+                description: `${err.message}\n\n仍要用当前版本覆盖磁盘文件吗？外部修改将丢失。`,
+                actionLabel: '覆盖磁盘文件',
+                onAction: () => {
+                  confirmDialog.hide();
+                  void store
+                    .pushToDisk({ force: true })
+                    .then((msg) => showToast({ body: msg, uniqueID: 'disk-push' }))
+                    .catch((e: unknown) =>
+                      showToast({
+                        body: e instanceof Error ? e.message : '写回失败',
+                        uniqueID: 'disk-push-err',
+                      }),
+                    );
+                },
+              });
               return;
             }
             showToast({
@@ -603,60 +612,64 @@ export default function ShellSideNavWorkbench({
                 />
               ) : (
                 <>
-                  <div className="deai-pane-topbar">
-                    <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
-                      {isFolderProject && (
-                        <span className="deai-tree-mobile-trigger">
+                  <Toolbar
+                    label="工作区标题栏"
+                    className="deai-pane-topbar"
+                    startContent={
+                      <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
+                        {isFolderProject && (
+                          <span className="deai-tree-mobile-trigger">
+                            <Button
+                              label="目录"
+                              variant="secondary"
+                              icon={<Icon icon={FolderOpenIcon} size="sm" />}
+                              onClick={() => setIsTreeDrawerOpen(true)}
+                            />
+                          </span>
+                        )}
+                        <Text type="body" weight="semibold" maxLines={1} style={{ minWidth: 0 }}>
+                          {activeDoc ? activeDoc.title : activeMeta.title}
+                        </Text>
+                        <span
+                          className="deai-meta-text"
+                          style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                        >
+                          / {SECTION_TITLES[section]}
+                        </span>
+                      </HStack>
+                    }
+                    endContent={
+                      <HStack gap={1.5} vAlign="center" style={{ flexShrink: 0 }}>
+                        <span className="deai-desktop-only">
                           <Button
-                            label="目录"
-                            variant="secondary"
-                            icon={<Icon icon={FolderOpenIcon} size="sm" />}
-                            onClick={() => setIsTreeDrawerOpen(true)}
+                            label={isInspectorOpen ? '收起侧栏' : '展开侧栏'}
+                            variant="ghost"
+                            icon={<Icon icon={ViewColumnsIcon} size="sm" />}
+                            onClick={() => setIsInspectorOpen((v) => !v)}
                           />
                         </span>
-                      )}
-                      <Text type="body" weight="semibold" maxLines={1} style={{ minWidth: 0 }}>
-                        {activeDoc ? activeDoc.title : activeMeta.title}
-                      </Text>
-                      <span
-                        className="deai-meta-text"
-                        style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
-                      >
-                        / {SECTION_TITLES[section]}
-                      </span>
-                    </HStack>
-
-                    <HStack gap={1.5} vAlign="center" style={{ flexShrink: 0 }}>
-                      <span className="deai-desktop-only">
-                        <Button
-                          label={isInspectorOpen ? '收起侧栏' : '展开侧栏'}
-                          variant="ghost"
-                          icon={<Icon icon={ViewColumnsIcon} size="sm" />}
-                          onClick={() => setIsInspectorOpen((v) => !v)}
-                        />
-                      </span>
-                    </HStack>
-                  </div>
+                      </HStack>
+                    }
+                  />
 
                   {diskSyncBar}
 
                   {!activeDoc || !headRevision ? (
                     <div className="deai-scroll-area">
-                      <div className="deai-empty-hero">
-                        <Heading level={3}>请从左侧目录选择一个文件</Heading>
-                        <Text type="body" color="secondary" style={{ textAlign: 'center' }}>
-                          每个文件的对话记录、修改历史与收敛趋势均严格独立，互不干扰。
-                        </Text>
-                        {isFolderProject && (
-                          <HStack gap={2} style={{ marginTop: 4 }}>
+                      <EmptyState
+                        icon={<Icon icon={FolderOpenIcon} size="lg" />}
+                        title="请从左侧目录选择一个文件"
+                        description="每个文件的对话记录、修改历史与收敛趋势均严格独立，互不干扰。"
+                        actions={
+                          isFolderProject ? (
                             <Button
                               label="打开目录树"
                               variant="secondary"
                               onClick={() => setIsTreeDrawerOpen(true)}
                             />
-                          </HStack>
-                        )}
-                      </div>
+                          ) : undefined
+                        }
+                      />
                     </div>
                   ) : (
                     <>
@@ -875,6 +888,7 @@ export default function ShellSideNavWorkbench({
           onConfirm={store.renameProject}
         />
       )}
+      {confirmDialog.element}
     </div>
   );
 }

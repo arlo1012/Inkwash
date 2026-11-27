@@ -5,7 +5,11 @@ import {
   PlusIcon,
   TrashIcon,
 } from '@heroicons/react/24/outline';
+import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Badge } from '@astryxdesign/core/Badge';
+import { ClickableCard } from '@astryxdesign/core/ClickableCard';
+import { Grid } from '@astryxdesign/core/Grid';
+import { List, ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -206,70 +210,66 @@ export function ProvidersPanel({ profiles, activeProfileId, onSaveProfiles }: Pr
           </HStack>
 
           {isAddPickerOpen && (
-            <div className="deai-provider-preset-grid">
+            <Grid columns={{ minWidth: 200 }} gap={2}>
               {PROVIDER_PRESETS.map((preset) => (
-                <button
+                <ClickableCard
                   key={preset.id}
-                  type="button"
-                  className="deai-provider-preset-btn"
+                  label={`添加 ${preset.name}`}
+                  padding={3}
                   onClick={() => addFromPreset(preset.id)}
                 >
-                  <span className="deai-provider-preset-top">
-                    <span className="deai-provider-preset-name">{preset.name}</span>
-                    <span className="deai-provider-preset-cat">
-                      {PRESET_CATEGORY_LABEL[preset.category] ?? preset.category}
-                    </span>
-                  </span>
-                  <span className="deai-provider-preset-desc">{preset.description}</span>
-                </button>
+                  <VStack gap={1}>
+                    <HStack gap={1.5} vAlign="center" hAlign="between">
+                      <Text type="body" weight="semibold" maxLines={1}>
+                        {preset.name}
+                      </Text>
+                      <Badge
+                        variant="neutral"
+                        label={PRESET_CATEGORY_LABEL[preset.category] ?? preset.category}
+                      />
+                    </HStack>
+                    <Text type="body" color="secondary" maxLines={2}>
+                      {preset.description}
+                    </Text>
+                  </VStack>
+                </ClickableCard>
               ))}
-            </div>
+            </Grid>
           )}
 
-          <div className="deai-provider-list" role="listbox" aria-label="已配置的模型供应商">
+          <List hasDividers density="compact" aria-label="已配置的模型供应商">
             {profiles.map((p) => {
               const isSelected = p.id === current?.id;
               const isActive = p.id === activeProfileId;
               const isReady = Boolean(p.apiKey.trim()) || p.presetId === 'ollama';
               const status = testStatuses[p.id];
-
               return (
-                <div
+                <ListItem
                   key={p.id}
-                  role="option"
-                  tabIndex={0}
-                  aria-selected={isSelected}
-                  className="deai-provider-item"
-                  data-selected={isSelected ? 'true' : 'false'}
+                  isSelected={isSelected}
                   onClick={() => setSelectedId(p.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setSelectedId(p.id);
-                    }
-                  }}
-                >
-                  <div className="deai-provider-item-main">
-                    <span
-                      className="deai-provider-dot"
-                      data-ready={isReady ? 'true' : 'false'}
-                      title={isReady ? '已配置密钥或免密端点' : '尚未填写 API Key'}
+                  startContent={
+                    <StatusDot
+                      variant={isReady ? 'success' : 'neutral'}
+                      label={isReady ? '已配置密钥或免密端点' : '尚未填写 API Key'}
+                      tooltip={isReady ? '已配置密钥或免密端点' : '尚未填写 API Key'}
                     />
-                    <span className="deai-provider-name">{p.name}</span>
-                    {isActive && <Badge variant="success" label="默认" />}
-                    <Badge variant="neutral" label={SHORT_WIRE_LABEL[p.wireFormat]} />
-                    {status && (
-                      <Badge variant={status.ok ? 'info' : 'error'} label={status.label} />
-                    )}
-                  </div>
-                  <div className="deai-provider-item-sub">
-                    <span className="deai-mono">{p.model || '未填模型'}</span>
-                    <span className="deai-provider-url">{p.baseUrl}</span>
-                  </div>
-                </div>
+                  }
+                  label={p.name}
+                  description={`${p.model || '未填模型'} · ${p.baseUrl}`}
+                  endContent={
+                    <HStack gap={1} vAlign="center">
+                      {isActive && <Badge variant="success" label="默认" />}
+                      <Badge variant="neutral" label={SHORT_WIRE_LABEL[p.wireFormat]} />
+                      {status && (
+                        <Badge variant={status.ok ? 'info' : 'error'} label={status.label} />
+                      )}
+                    </HStack>
+                  }
+                />
               );
             })}
-          </div>
+          </List>
         </VStack>
       </Card>
 

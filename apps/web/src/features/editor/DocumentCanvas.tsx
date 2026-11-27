@@ -27,6 +27,8 @@ import { MarginBalloons, type MarginEntry, type MarginMode } from './MarginBallo
 import { NoteEditorBox } from './NoteEditorBox';
 import { itemSeverity, ReviewBalloon } from './ReviewBalloon';
 import type { ArticleReviewController } from './useArticleReviewState';
+import './DocumentCanvas.css';
+import './editor.css';
 
 export interface DocumentCanvasProps {
   review: ArticleReviewController;

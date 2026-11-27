@@ -5,53 +5,42 @@ import {
   DocumentTextIcon,
 } from '@heroicons/react/24/outline';
 import { Icon } from '@astryxdesign/core/Icon';
+import { Tab, TabList } from '@astryxdesign/core/TabList';
+import './MobileBottomNav.css';
 
 export type MobileTab = 'article' | 'diff' | 'history' | 'chat';
+
+const TABS: Array<{ value: MobileTab; label: string; icon: typeof DocumentTextIcon }> = [
+  { value: 'article', label: '正文', icon: DocumentTextIcon },
+  { value: 'diff', label: '对比', icon: ArrowsRightLeftIcon },
+  { value: 'history', label: '历史', icon: ClockIcon },
+  { value: 'chat', label: 'AI 对话', icon: ChatBubbleLeftRightIcon },
+];
 
 export interface MobileBottomNavProps {
   activeTab: MobileTab;
   onSelectTab: (tab: MobileTab) => void;
 }
 
+/** Phone-width bottom navigation (hidden on wider layouts by .deai-mobile-nav). */
 export function MobileBottomNav({ activeTab, onSelectTab }: MobileBottomNavProps) {
   return (
     <nav className="deai-mobile-nav" aria-label="移动端主导航">
-      <button
-        type="button"
-        className="deai-mobile-nav-btn"
-        aria-current={activeTab === 'article' ? 'page' : undefined}
-        onClick={() => onSelectTab('article')}
+      <TabList
+        value={activeTab}
+        onChange={(v) => onSelectTab(v as MobileTab)}
+        layout="fill"
+        overflow="visible"
       >
-        <Icon icon={DocumentTextIcon} size="sm" />
-        <span>正文</span>
-      </button>
-      <button
-        type="button"
-        className="deai-mobile-nav-btn"
-        aria-current={activeTab === 'diff' ? 'page' : undefined}
-        onClick={() => onSelectTab('diff')}
-      >
-        <Icon icon={ArrowsRightLeftIcon} size="sm" />
-        <span>对比</span>
-      </button>
-      <button
-        type="button"
-        className="deai-mobile-nav-btn"
-        aria-current={activeTab === 'history' ? 'page' : undefined}
-        onClick={() => onSelectTab('history')}
-      >
-        <Icon icon={ClockIcon} size="sm" />
-        <span>历史</span>
-      </button>
-      <button
-        type="button"
-        className="deai-mobile-nav-btn"
-        aria-current={activeTab === 'chat' ? 'page' : undefined}
-        onClick={() => onSelectTab('chat')}
-      >
-        <Icon icon={ChatBubbleLeftRightIcon} size="sm" />
-        <span>AI 对话</span>
-      </button>
+        {TABS.map((t) => (
+          <Tab
+            key={t.value}
+            value={t.value}
+            label={t.label}
+            icon={<Icon icon={t.icon} size="sm" />}
+          />
+        ))}
+      </TabList>
     </nav>
   );
 }

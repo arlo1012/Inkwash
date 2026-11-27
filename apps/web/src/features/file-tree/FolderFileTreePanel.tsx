@@ -10,6 +10,7 @@ import {
   LockOpenIcon,
   MagnifyingGlassIcon,
 } from '@heroicons/react/24/outline';
+import { Toolbar } from '@astryxdesign/core/Toolbar';
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
@@ -24,6 +25,7 @@ import { normalizeExtensions } from '@deai-studio/core';
 import type { FsNode } from '../../infra/fs/types';
 import type { FileScanBadge } from '../workspace/hooks/useWorkspaceStore';
 import type { LocalFsPermissionStatus } from '../workspace/hooks/useLocalFsBridge';
+import './FolderFileTreePanel.css';
 
 export interface FolderFileTreePanelProps {
   folderName: string;
@@ -188,7 +190,11 @@ export function FolderFileTreePanel({
         endContent: (
           <span className="deai-tree-indicators">
             {isActive && isDirtyActiveFile && (
-              <span className="deai-unsynced-dot" title="工作台修改尚未写回本地磁盘" />
+              <StatusDot
+                variant="warning"
+                label="工作台修改尚未写回本地磁盘"
+                tooltip="工作台修改尚未写回本地磁盘"
+              />
             )}
             <StatusDot
               variant={dotVariant}
@@ -249,53 +255,64 @@ export function FolderFileTreePanel({
 
   return (
     <aside className="deai-file-tree-pane" aria-label="项目文件目录">
-      <div className="deai-pane-topbar" style={{ paddingInline: 12 }}>
-        <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
-          <Icon icon={FolderOpenIcon} size="sm" />
-          <span className="deai-tree-title" title={folderName}>
-            {folderName}
-          </span>
-        </HStack>
-        <HStack gap={0.5} vAlign="center" style={{ flexShrink: 0 }}>
-          {permission === 'fallback' && <span className="deai-meta-text">只读</span>}
-          <IconButton
-            label={expandAll ? '全部折叠' : '全部展开'}
-            tooltip={expandAll ? '全部折叠' : '全部展开'}
-            variant="ghost"
-            size="sm"
-            isDisabled={allDirPaths.length === 0}
-            icon={
-              <Icon icon={expandAll ? ArrowsPointingInIcon : ArrowsPointingOutIcon} size="sm" />
-            }
-            onClick={() => {
-              setExpandAll((v) => !v);
-              setTreeEpoch((n) => n + 1);
-            }}
-          />
-          <Popover label="文件过滤设置" placement="below" alignment="end" content={filterSettings}>
-            <span
-              className="deai-tree-filter-trigger"
-              data-custom={isDefaultFilter ? 'false' : 'true'}
-            >
-              <IconButton
-                label={`文件过滤：${filterLabel}`}
-                tooltip={`文件过滤：${filterLabel}`}
-                variant="ghost"
-                size="sm"
-                icon={<Icon icon={AdjustmentsHorizontalIcon} size="sm" />}
-              />
+      <Toolbar
+        label="文件树工具栏"
+        className="deai-pane-topbar"
+        startContent={
+          <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
+            <Icon icon={FolderOpenIcon} size="sm" />
+            <span className="deai-tree-title" title={folderName}>
+              {folderName}
             </span>
-          </Popover>
-          <IconButton
-            label="刷新本地目录"
-            tooltip="刷新本地目录"
-            variant="ghost"
-            size="sm"
-            icon={<Icon icon={ArrowPathIcon} size="sm" />}
-            onClick={onRefresh}
-          />
-        </HStack>
-      </div>
+          </HStack>
+        }
+        endContent={
+          <HStack gap={0.5} vAlign="center" style={{ flexShrink: 0 }}>
+            {permission === 'fallback' && <span className="deai-meta-text">只读</span>}
+            <IconButton
+              label={expandAll ? '全部折叠' : '全部展开'}
+              tooltip={expandAll ? '全部折叠' : '全部展开'}
+              variant="ghost"
+              size="sm"
+              isDisabled={allDirPaths.length === 0}
+              icon={
+                <Icon icon={expandAll ? ArrowsPointingInIcon : ArrowsPointingOutIcon} size="sm" />
+              }
+              onClick={() => {
+                setExpandAll((v) => !v);
+                setTreeEpoch((n) => n + 1);
+              }}
+            />
+            <Popover
+              label="文件过滤设置"
+              placement="below"
+              alignment="end"
+              content={filterSettings}
+            >
+              <span
+                className="deai-tree-filter-trigger"
+                data-custom={isDefaultFilter ? 'false' : 'true'}
+              >
+                <IconButton
+                  label={`文件过滤：${filterLabel}`}
+                  tooltip={`文件过滤：${filterLabel}`}
+                  variant="ghost"
+                  size="sm"
+                  icon={<Icon icon={AdjustmentsHorizontalIcon} size="sm" />}
+                />
+              </span>
+            </Popover>
+            <IconButton
+              label="刷新本地目录"
+              tooltip="刷新本地目录"
+              variant="ghost"
+              size="sm"
+              icon={<Icon icon={ArrowPathIcon} size="sm" />}
+              onClick={onRefresh}
+            />
+          </HStack>
+        }
+      />
 
       <div className="deai-tree-search">
         <TextInput

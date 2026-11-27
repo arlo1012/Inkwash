@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { Button } from '@astryxdesign/core/Button';
+import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { Dialog } from '@astryxdesign/core/Dialog';
 import { Divider } from '@astryxdesign/core/Divider';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -217,28 +217,21 @@ export default function BusinessSettingsDialog(props: BusinessSettingsDialogProp
               </VStack>
             ) : (
               <>
-                <HStack
-                  as="nav"
-                  aria-label="设置分类"
-                  gap={1}
-                  wrap="nowrap"
-                  isScrollable
-                  paddingInline={3}
-                  paddingBlock={2}
-                  style={{ flexShrink: 0, overflowX: 'auto' }}
+                <TabList
+                  size="sm"
+                  value={activePanel}
+                  onChange={(v) => selectPanel(v as SettingsPanelId)}
+                  overflow="scroll"
                 >
                   {ALL_PANELS.map((panel) => (
-                    <span key={panel.id} style={{ flexShrink: 0 }}>
-                      <Button
-                        label={panel.label}
-                        icon={<Icon icon={panel.icon} size="sm" />}
-                        variant={panel.id === activePanel ? 'secondary' : 'ghost'}
-                        size="sm"
-                        onClick={() => selectPanel(panel.id)}
-                      />
-                    </span>
+                    <Tab
+                      key={panel.id}
+                      value={panel.id}
+                      label={panel.label}
+                      icon={<Icon icon={panel.icon} size="sm" />}
+                    />
                   ))}
-                </HStack>
+                </TabList>
                 <Divider />
                 <StackItem size="fill">
                   <VStack

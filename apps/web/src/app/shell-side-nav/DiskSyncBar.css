@@ -1,0 +1,13 @@
+/* Styles used only by DiskSyncBar.tsx. */
+
+.deai-disk-sync-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 20px;
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-background-body);
+  flex-shrink: 0;
+}

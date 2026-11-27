@@ -56,6 +56,12 @@ Nginx 根据实际连接地址重建转发头。Compose 为 Web 容器保留固�
 
 登录会话使用签名 Cookie，默认有效期为 7 天，可用 `SESSION_TTL_SEC` 调整。退出会清除本浏览器的工作台会话。已复制到别处的 Cookie 仍可使用到过期，当前没有按设备吊销会话的机制。轮换 `SESSION_SECRET` 会使旧签名的所有会话失效。
 
+## 前端结构约定
+
+- 界面组件优先用 Astryx（侧栏 `SideNavItem`、文件树 `TreeList`、历史 `Table`、标签栏 `TabList`、工具栏 `Toolbar`、确认框 `useImperativeAlertDialog` 等）；正文画布、页边批注、浮动条等需要精确排版的部分自定义。
+- 样式就近放置：组件专用样式在同目录 `Component.css`，同目录多组件共用在 `<目录名>.css`，跨功能共享的只留 `src/styles/global.css`；Tailwind 仅用于 assistant-ui（`src/styles/tailwind.css`）。
+- 大文稿性能：正文段落为 memo 组件，侧栏 / 对话面板 / 阅读设置通过 `useStableCallbacks` + memo 避免随编辑器重渲染；输入框草稿不进页面状态。
+
 ## 正文审阅操作
 
 - **布局**：AI 问题与批注只在正文右侧页边显示（Word 式），右侧栏只放 AI 助手；正文本身不插入任何操作控件，高度不会跳动。

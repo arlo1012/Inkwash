@@ -1,0 +1,62 @@
+/* Styles used only by CommitGraphPanel.tsx. */
+
+/* Linear Change History (Top List + Bottom Linked Preview) */
+.deai-history-split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  container-type: inline-size;
+  container-name: history-pane;
+}
+
+.deai-history-table {
+  flex: 0 1 42%;
+  min-height: 180px;
+  max-height: 46%;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-background-surface);
+}
+
+.deai-history-table[data-compact='true'] {
+  flex: 0 0 auto;
+  min-height: 0;
+  max-height: 240px;
+}
+
+/* Rows of the Astryx history Table (marked by the selectRow plugin). */
+.deai-history-row {
+  cursor: pointer;
+}
+
+.deai-history-row:last-child {
+  border-bottom: none;
+}
+
+.deai-history-row:hover {
+  background-color: var(--color-background-muted);
+}
+
+.deai-history-row[data-selected='true'] {
+  background-color: var(--color-accent-muted);
+}
+
+.deai-history-preview {
+  flex: 1;
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--color-background-body);
+}
+
+.deai-history-preview-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px;
+}

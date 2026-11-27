@@ -1,0 +1,48 @@
+/* Styles used only by ReaderSettingsPanel.tsx. */
+/* ---------- reader settings popover ---------- */
+.deai-reader-setting-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.deai-reader-theme-swatches {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+.deai-reader-swatch {
+  height: 40px;
+  border-radius: 8px;
+  border: 1.5px solid var(--color-border);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 3px;
+}
+.deai-reader-swatch[data-theme='paper'] {
+  background: var(--color-background-surface);
+  color: var(--color-text-primary);
+}
+.deai-reader-swatch[data-theme='white'] {
+  background: #fff;
+  color: #1f2328;
+}
+.deai-reader-swatch[data-theme='green'] {
+  background: #e6efd6;
+  color: #263326;
+}
+.deai-reader-swatch[data-theme='sepia'] {
+  background: #f4ecd8;
+  color: #4a3a2a;
+}
+.deai-reader-swatch[data-theme='night'] {
+  background: #1b1d21;
+  color: #cdd1d6;
+}
+.deai-reader-swatch[data-active='true'] {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25);
+}

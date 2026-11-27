@@ -4,12 +4,14 @@ import {
   ArrowUpTrayIcon,
   LockOpenIcon,
 } from '@heroicons/react/24/outline';
+import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Button } from '@astryxdesign/core/Button';
 import { DropdownMenu, type DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { HStack } from '@astryxdesign/core/Layout';
 import type { ProjectMeta } from '@deai-studio/core';
 import type { LocalFsPermissionStatus } from '../../features/workspace/hooks/useLocalFsBridge';
+import './DiskSyncBar.css';
 
 export interface DiskSyncBarProps {
   meta: ProjectMeta;
@@ -77,7 +79,7 @@ export function DiskSyncBar({
         </span>
         <HStack gap={1} vAlign="center">
           {permission === 'granted' && isDirtyAgainstDisk && (
-            <span className="deai-unsynced-dot" aria-hidden="true" />
+            <StatusDot variant="warning" label="待写回本地" />
           )}
           <span className="deai-meta-text">{statusText}</span>
         </HStack>

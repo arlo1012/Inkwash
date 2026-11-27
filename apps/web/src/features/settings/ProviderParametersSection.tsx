@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { TrashIcon } from '@heroicons/react/24/outline';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Button } from '@astryxdesign/core/Button';
-import { Icon } from '@astryxdesign/core/Icon';
+import { Token } from '@astryxdesign/core/Token';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
@@ -152,33 +151,15 @@ export function ProviderParametersSection({ profile, onUpdate }: ProviderParamet
       {profile.customHeaders.length > 0 && (
         <HStack gap={1.5} style={{ flexWrap: 'wrap' }}>
           {profile.customHeaders.map((h) => (
-            <HStack
+            <Token
               key={h.name}
-              gap={1}
-              vAlign="center"
-              style={{
-                padding: '2px 6px 2px 10px',
-                borderRadius: 999,
-                border: '1px solid var(--color-border)',
-                backgroundColor: 'var(--color-background-surface)',
-              }}
-            >
-              <span className="deai-mono">
-                {h.name}: {isSensitiveHeaderName(h.name) ? maskSecret(h.value) : h.value}
-              </span>
-              <Button
-                label={`移除 ${h.name}`}
-                size="sm"
-                variant="ghost"
-                isIconOnly
-                icon={<Icon icon={TrashIcon} size="sm" />}
-                onClick={() =>
-                  onUpdate({
-                    customHeaders: profile.customHeaders.filter((x) => x.name !== h.name),
-                  })
-                }
-              />
-            </HStack>
+              label={`${h.name}: ${isSensitiveHeaderName(h.name) ? maskSecret(h.value) : h.value}`}
+              onRemove={() =>
+                onUpdate({
+                  customHeaders: profile.customHeaders.filter((x) => x.name !== h.name),
+                })
+              }
+            />
           ))}
         </HStack>
       )}

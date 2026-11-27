@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { PlusIcon, TagIcon, TrashIcon } from '@heroicons/react/24/outline';
+import { PlusIcon, TagIcon } from '@heroicons/react/24/outline';
 import { Button } from '@astryxdesign/core/Button';
+import { Token } from '@astryxdesign/core/Token';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
-import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
 import { SettingsCard, SettingsRow } from '../SettingsPrimitives';
@@ -73,27 +73,11 @@ function EntityTagEditor({
             ) : (
               <HStack gap={1.5} style={{ flexWrap: 'wrap' }}>
                 {entities.map((name) => (
-                  <HStack
+                  <Token
                     key={name}
-                    gap={1}
-                    align="center"
-                    style={{
-                      padding: '2px 4px 2px 12px',
-                      borderRadius: 999,
-                      border: '1px solid var(--color-border)',
-                      backgroundColor: 'var(--color-background-surface)',
-                    }}
-                  >
-                    <Text type="body">{name}</Text>
-                    <Button
-                      label={`移除 ${name}`}
-                      size="sm"
-                      variant="ghost"
-                      isIconOnly
-                      icon={<Icon icon={TrashIcon} size="sm" />}
-                      onClick={() => onChange(entities.filter((item) => item !== name))}
-                    />
-                  </HStack>
+                    label={name}
+                    onRemove={() => onChange(entities.filter((item) => item !== name))}
+                  />
                 ))}
               </HStack>
             )}

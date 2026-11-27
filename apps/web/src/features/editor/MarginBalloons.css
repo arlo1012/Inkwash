@@ -1,0 +1,9 @@
+/* Styles used only by MarginBalloons.tsx. */
+/* ---------- margin balloons ---------- */
+.deai-margin-col {
+  position: relative;
+  min-width: 0;
+  font-family: var(--font-family-body, system-ui);
+  font-size: 13.5px;
+  line-height: 1.55;
+}

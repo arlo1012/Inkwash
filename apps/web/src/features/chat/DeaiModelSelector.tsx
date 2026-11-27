@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { Button } from '@/components/ui/button';
 import { Settings2Icon } from 'lucide-react';
 import type { ProviderProfile, WireFormat } from '@deai-studio/core';
 import {
@@ -131,14 +132,15 @@ export function DeaiModelSelector({
         <ModelSelector.Effort
           label={usesBudget(activeProfile.wireFormat) ? '思考预算' : '推理强度'}
         />
-        <button
-          type="button"
-          className="tw:text-muted-foreground tw:hover:bg-accent tw:hover:text-foreground tw:flex tw:w-full tw:items-center tw:gap-2 tw:border-t tw:px-3 tw:py-2 tw:text-xs"
+        <Button
+          variant="ghost"
+          size="sm"
+          className="tw:text-muted-foreground tw:w-full tw:justify-start tw:rounded-none tw:border-t tw:text-xs"
           onClick={onManageProviders}
         >
           <Settings2Icon className="tw:size-3.5" />
           管理模型供应商（{profiles.length} 个）…
-        </button>
+        </Button>
       </ModelSelector.Content>
     </ModelSelector.Root>
   );

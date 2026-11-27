@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { HStack } from '@astryxdesign/core/Layout';
+import './NoteEditorBox.css';
 
 export interface NoteEditorBoxProps {
   initialValue?: string;

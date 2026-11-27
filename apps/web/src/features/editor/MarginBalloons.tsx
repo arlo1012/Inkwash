@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import './MarginBalloons.css';
+import './editor.css';
 
 export interface MarginEntry {
   id: string;

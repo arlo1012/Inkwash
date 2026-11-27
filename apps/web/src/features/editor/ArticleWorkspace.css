@@ -1,0 +1,158 @@
+/* Styles used only by ArticleWorkspace.tsx. */
+
+@container topbar (max-width: 640px) {
+  .deai-topbar-meta {
+    display: none;
+  }
+}
+
+/* ============================================================================
+ * Scheme A: Pure Editorial Document Canvas + Unified Right Inspector Sidebar
+ * ============================================================================ */
+.deai-review-strip {
+  height: 40px;
+  min-height: 40px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-background-body);
+  flex-shrink: 0;
+}
+
+.deai-review-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.deai-review-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.deai-review-strip-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+@container workspace (max-width: 767px) {
+  .deai-review-strip {
+    padding: 0 8px;
+  }
+  .deai-review-strip-left {
+    display: none;
+  }
+  .deai-review-strip-right {
+    flex: 1;
+    flex-shrink: 1;
+    min-width: 0;
+  }
+}
+
+.deai-strip-ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deai-strip-shrink-first {
+  flex-shrink: 20;
+}
+
+.deai-review-strip-left .deai-review-label {
+  flex-shrink: 1;
+  min-width: 48px;
+}
+
+.deai-review-jumper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.deai-strip-jump-count {
+  min-width: 38px;
+  text-align: center;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+} /* ============================================================================
+ * Reading-first document canvas, Word-style margin balloons & review UI
+ * Typography comes from reader settings via --reader-* custom properties.
+ * ========================================================================== */
+.deai-article-ws {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+.deai-canvas-host {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+} /* ---------- floating action bar (selection / editing) ---------- */
+.deai-float-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 32px);
+  box-sizing: border-box;
+  padding: 6px 8px 6px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+  background: var(--color-background-surface);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.deai-float-bar-title {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+.deai-float-bar-ranges {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.deai-float-bar-spacer {
+  flex: 1;
+  min-width: 8px;
+} /* ---------- full-document editor uses reader typography ---------- */
+.deai-full-editor-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+@container workspace (max-width: 767px) {
+  .deai-float-bar {
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+}

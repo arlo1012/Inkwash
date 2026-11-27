@@ -79,14 +79,15 @@ export const DeaiWelcome: FC = () => {
       <p className="tw:text-muted-foreground tw:text-sm tw:leading-relaxed">
         在正文中选中文字或段落后点「问助手」，我会只针对这些段落工作；也可以直接用下方快捷指令处理全文。
       </p>
-      <button
-        type="button"
-        className="tw:text-muted-foreground tw:hover:text-foreground tw:self-start tw:text-sm tw:underline tw:underline-offset-4"
+      <Button
+        variant="link"
+        size="sm"
+        className="tw:text-muted-foreground tw:h-auto tw:self-start tw:px-0"
         onClick={onOpenPolicySettings}
       >
         当前策略：{DEAI_MODES[policy.deaiMode].shortLabel} ·{' '}
         {DEAI_TARGET_LEVELS[policy.targetLevel].shortLabel}（点击调整）
-      </button>
+      </Button>
     </div>
   );
 };

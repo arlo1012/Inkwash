@@ -1,0 +1,39 @@
+/* Styles used only by ReviewBalloon.tsx. */
+.deai-balloon-check {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  border: 1.5px solid var(--color-border-emphasized);
+  box-sizing: border-box;
+  color: transparent;
+  background: var(--color-background-surface);
+}
+.deai-balloon-check svg {
+  width: 11px;
+  height: 11px;
+}
+.deai-balloon-text {
+  margin: 3px 0 0;
+  color: var(--reader-muted, var(--color-text-secondary));
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.deai-balloon-note {
+  color: var(--reader-fg, var(--color-text-primary));
+}
+.deai-balloon-time {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--reader-muted, var(--color-text-secondary));
+}
+.deai-balloon-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0;
+  margin: 8px -4px 0;
+}

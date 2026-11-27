@@ -1,0 +1,15 @@
+/* Styles used only by MobileBottomNav.tsx. */
+
+.deai-mobile-nav {
+  display: none;
+}
+@container workspace (max-width: 767px) {
+  .deai-mobile-nav {
+    display: block;
+    border-top: 1px solid var(--color-border);
+    background-color: var(--color-background-surface);
+    padding: 6px max(8px, env(safe-area-inset-right, 0px))
+      max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
+    flex-shrink: 0;
+  }
+}

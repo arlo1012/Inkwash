@@ -5,6 +5,7 @@ import {
   ChevronUpIcon,
   FolderArrowDownIcon,
 } from '@heroicons/react/24/outline';
+import { Toolbar } from '@astryxdesign/core/Toolbar';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
@@ -32,6 +33,7 @@ import {
   listLinearRevisions,
 } from '../history/versionLabels';
 import { IdeaDiffGrid } from './IdeaDiffGrid';
+import './DiffViewer.css';
 
 export interface DiffViewerProps {
   project: WorkspaceProject;
@@ -142,94 +144,99 @@ export function DiffViewer({
   return (
     <VStack gap={0} style={{ flex: 1, minHeight: 0, width: '100%' }}>
       {/* Comparison Toolbar */}
-      <div className="deai-sub-toolbar">
-        <div className="deai-diff-pair">
-          <div className="deai-diff-selector">
-            <Selector
-              label="基线版本（左侧）"
-              isLabelHidden
-              size="sm"
-              value={baseRev.id}
-              options={revOptions}
-              onChange={(v) => {
-                if (v) onChangeCompare(v, targetRev.id);
-              }}
-            />
-          </div>
+      <Toolbar
+        label="版本对比工具栏"
+        className="deai-sub-toolbar"
+        startContent={
+          <div className="deai-diff-pair">
+            <div className="deai-diff-selector">
+              <Selector
+                label="基线版本（左侧）"
+                isLabelHidden
+                size="sm"
+                value={baseRev.id}
+                options={revOptions}
+                onChange={(v) => {
+                  if (v) onChangeCompare(v, targetRev.id);
+                }}
+              />
+            </div>
 
-          <IconButton
-            label="交换左右对比版本"
-            tooltip="交换左右版本"
-            size="sm"
-            variant="ghost"
-            icon={<Icon icon={ArrowsRightLeftIcon} size="sm" />}
-            onClick={() => onChangeCompare(targetRev.id, baseRev.id)}
-          />
-
-          <div className="deai-diff-selector">
-            <Selector
-              label="目标版本（右侧）"
-              isLabelHidden
-              size="sm"
-              value={targetRev.id}
-              options={revOptions}
-              onChange={(v) => {
-                if (v) onChangeCompare(baseRev.id, v);
-              }}
-            />
-          </div>
-        </div>
-
-        <HStack gap={1.5} vAlign="center" style={{ flexWrap: 'wrap' }}>
-          {diskRev && headRev && (
-            <Button
-              label="与磁盘对比"
-              size="sm"
-              variant={baseRev.id === DISK_VIRTUAL_REVISION_ID ? 'secondary' : 'ghost'}
-              icon={<Icon icon={FolderArrowDownIcon} size="sm" />}
-              onClick={() => onChangeCompare(DISK_VIRTUAL_REVISION_ID, headRev.id)}
-            />
-          )}
-
-          <HStack gap={0.5} vAlign="center">
             <IconButton
-              label="上一处变更"
-              tooltip="上一处变更"
+              label="交换左右对比版本"
+              tooltip="交换左右版本"
               size="sm"
               variant="ghost"
-              isDisabled={changedHunks.length === 0}
-              icon={<Icon icon={ChevronUpIcon} size="sm" />}
-              onClick={() => jumpToChange(-1)}
+              icon={<Icon icon={ArrowsRightLeftIcon} size="sm" />}
+              onClick={() => onChangeCompare(targetRev.id, baseRev.id)}
             />
-            <span className="deai-mono" style={{ paddingInline: 4 }}>
-              {changedHunks.length > 0 ? `${safeCursor + 1}/${changedHunks.length}` : '0/0'}
-            </span>
-            <IconButton
-              label="下一处变更"
-              tooltip="下一处变更"
+
+            <div className="deai-diff-selector">
+              <Selector
+                label="目标版本（右侧）"
+                isLabelHidden
+                size="sm"
+                value={targetRev.id}
+                options={revOptions}
+                onChange={(v) => {
+                  if (v) onChangeCompare(baseRev.id, v);
+                }}
+              />
+            </div>
+          </div>
+        }
+        endContent={
+          <HStack gap={1.5} vAlign="center" style={{ flexWrap: 'wrap' }}>
+            {diskRev && headRev && (
+              <Button
+                label="与磁盘对比"
+                size="sm"
+                variant={baseRev.id === DISK_VIRTUAL_REVISION_ID ? 'secondary' : 'ghost'}
+                icon={<Icon icon={FolderArrowDownIcon} size="sm" />}
+                onClick={() => onChangeCompare(DISK_VIRTUAL_REVISION_ID, headRev.id)}
+              />
+            )}
+
+            <HStack gap={0.5} vAlign="center">
+              <IconButton
+                label="上一处变更"
+                tooltip="上一处变更"
+                size="sm"
+                variant="ghost"
+                isDisabled={changedHunks.length === 0}
+                icon={<Icon icon={ChevronUpIcon} size="sm" />}
+                onClick={() => jumpToChange(-1)}
+              />
+              <span className="deai-mono" style={{ paddingInline: 4 }}>
+                {changedHunks.length > 0 ? `${safeCursor + 1}/${changedHunks.length}` : '0/0'}
+              </span>
+              <IconButton
+                label="下一处变更"
+                tooltip="下一处变更"
+                size="sm"
+                variant="ghost"
+                isDisabled={changedHunks.length === 0}
+                icon={<Icon icon={ChevronDownIcon} size="sm" />}
+                onClick={() => jumpToChange(1)}
+              />
+            </HStack>
+
+            <SegmentedControl
+              label="对比视图"
               size="sm"
-              variant="ghost"
-              isDisabled={changedHunks.length === 0}
-              icon={<Icon icon={ChevronDownIcon} size="sm" />}
-              onClick={() => jumpToChange(1)}
-            />
+              value={layoutMode}
+              onChange={(v) => {
+                if (v === 'split' || v === 'unified') setLayoutMode(v);
+              }}
+            >
+              <SegmentedControlItem value="split" label="双栏" />
+              <SegmentedControlItem value="unified" label="内联" />
+            </SegmentedControl>
+
+            <Switch label="仅看变更" value={onlyChanged} onChange={setOnlyChanged} />
           </HStack>
-
-          <SegmentedControl
-            label="对比视图"
-            size="sm"
-            value={layoutMode}
-            onChange={(v) => {
-              if (v === 'split' || v === 'unified') setLayoutMode(v);
-            }}
-          >
-            <SegmentedControlItem value="split" label="双栏" />
-            <SegmentedControlItem value="unified" label="内联" />
-          </SegmentedControl>
-
-          <Switch label="仅看变更" value={onlyChanged} onChange={setOnlyChanged} />
-        </HStack>
-      </div>
+        }
+      />
 
       {/* Compact Stats Strip */}
       <div className="deai-stats-bar">

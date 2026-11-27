@@ -7,6 +7,8 @@ import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { describeAiItem, formatShortRange, itemToRange, type ReviewItem } from './annotations';
 import { NoteEditorBox } from './NoteEditorBox';
 import type { ArticleReviewController } from './useArticleReviewState';
+import './ReviewBalloon.css';
+import './editor.css';
 
 export interface ReviewBalloonProps {
   item: ReviewItem;
