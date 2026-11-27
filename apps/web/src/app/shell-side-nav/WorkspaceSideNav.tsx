@@ -5,26 +5,22 @@ import {
   ClockIcon,
   Cog6ToothIcon,
   DocumentTextIcon,
-  FolderIcon,
-  FolderPlusIcon,
   PlusIcon,
   SparklesIcon,
   UserCircleIcon,
 } from '@heroicons/react/24/outline';
 import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog';
-import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Divider } from '@astryxdesign/core/Divider';
 import { Icon } from '@astryxdesign/core/Icon';
-import { IconButton } from '@astryxdesign/core/IconButton';
-import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { NavIcon } from '@astryxdesign/core/NavIcon';
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
 import type { GatewayCapabilities, ProjectMeta } from '@deai-studio/core';
 import type { ProjectGroup } from '../../infra/storage/db';
 import type { SettingsPanelId } from '../settings-dialog/registry';
 import { NameDialog, type NameDialogRequest } from './NameDialog';
-import { ProjectNavItem } from './ProjectNavItem';
+import { ProjectTreeSection } from './ProjectTreeSection';
+import type { GroupDropPosition } from './projectGroupOps';
 import { useStableCallbacks } from '../../lib/useStableCallbacks';
 import './WorkspaceSideNav.css';
 
@@ -46,6 +42,11 @@ export interface WorkspaceSideNavProps {
   onRenameGroup: (groupId: string, name: string) => void;
   onDeleteGroup: (groupId: string) => void;
   onMoveGroup: (groupId: string, delta: -1 | 1) => void;
+  onReorderGroup: (
+    sourceGroupId: string,
+    targetGroupId: string,
+    position: GroupDropPosition,
+  ) => void;
   onToggleGroup: (groupId: string) => void;
   onMoveProjectToGroup: (projectId: string, groupId: string | null) => void;
   onOpenSettings: (panel: SettingsPanelId) => void;
@@ -76,13 +77,6 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
   const [nameRequest, setNameRequest] = useState<NameDialogRequest | null>(null);
   const confirm = useImperativeAlertDialog();
 
-  const groupIds = new Set(groups.map((g) => g.id));
-  const groupOf = (projectId: string): string | null => {
-    const g = groupMap[projectId];
-    return g && groupIds.has(g) ? g : null;
-  };
-  const ungrouped = projects.filter((p) => !groupOf(p.id));
-
   const askNewGroup = (moveProjectId?: string) =>
     setNameRequest({
       key: `new-${Date.now()}`,
@@ -93,20 +87,25 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
       onConfirm: (name) => props.onCreateGroup(name, moveProjectId),
     });
 
-  const renderProject = (proj: ProjectMeta) => (
-    <ProjectNavItem
-      key={proj.id}
-      project={proj}
-      isSelected={proj.id === activeProjectId}
-      groups={groups}
-      groupId={groupOf(proj.id)}
-      onSelect={() => props.onSwitchProject(proj.id)}
-      onRename={() => props.onRenameProject(proj)}
-      onDelete={() => props.onDeleteProject(proj.id)}
-      onMoveToGroup={(gid) => props.onMoveProjectToGroup(proj.id, gid)}
-      onMoveToNewGroup={() => askNewGroup(proj.id)}
-    />
-  );
+  const askRenameGroup = (group: ProjectGroup) =>
+    setNameRequest({
+      key: `rename-${group.id}-${Date.now()}`,
+      title: '重命名分组',
+      label: '分组名称',
+      initialValue: group.name,
+      onConfirm: (name) => props.onRenameGroup(group.id, name),
+    });
+
+  const askDeleteGroup = (group: ProjectGroup) =>
+    confirm.show({
+      title: `删除分组「${group.name}」？`,
+      description: '组内项目会移到「未分组」，不会删除任何项目。',
+      actionLabel: '删除分组',
+      onAction: () => {
+        confirm.hide();
+        props.onDeleteGroup(group.id);
+      },
+    });
 
   return (
     <SideNav
@@ -173,87 +172,22 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
 
       <Divider />
 
-      <SideNavSection
-        title={`我的项目 (${projects.length})`}
-        endContent={
-          <IconButton
-            label="新建分组"
-            tooltip="新建分组"
-            size="sm"
-            variant="ghost"
-            icon={<Icon icon={FolderPlusIcon} size="sm" />}
-            onClick={() => askNewGroup()}
-          />
-        }
-      >
-        {groups.map((g, gi) => {
-          const members = projects.filter((p) => groupOf(p.id) === g.id);
-          return (
-            <SideNavItem
-              key={g.id}
-              label={g.name}
-              icon={FolderIcon}
-              size="sm"
-              collapsible={{
-                isCollapsed: Boolean(g.isCollapsed),
-                onCollapsedChange: () => props.onToggleGroup(g.id),
-              }}
-              endContent={<Badge label={String(members.length)} variant="neutral" />}
-              actions={
-                <MoreMenu
-                  size="sm"
-                  label={`分组「${g.name}」操作`}
-                  items={[
-                    {
-                      label: '重命名分组',
-                      onClick: () =>
-                        setNameRequest({
-                          key: `rename-${g.id}-${Date.now()}`,
-                          title: '重命名分组',
-                          label: '分组名称',
-                          initialValue: g.name,
-                          onConfirm: (name) => props.onRenameGroup(g.id, name),
-                        }),
-                    },
-                    {
-                      label: '上移',
-                      isDisabled: gi === 0,
-                      onClick: () => props.onMoveGroup(g.id, -1),
-                    },
-                    {
-                      label: '下移',
-                      isDisabled: gi === groups.length - 1,
-                      onClick: () => props.onMoveGroup(g.id, 1),
-                    },
-                    { type: 'divider' },
-                    {
-                      label: '删除分组',
-                      variant: 'destructive',
-                      onClick: () =>
-                        confirm.show({
-                          title: `删除分组「${g.name}」？`,
-                          description: '组内项目会移到「未分组」，不会删除任何项目。',
-                          actionLabel: '删除分组',
-                          onAction: () => {
-                            confirm.hide();
-                            props.onDeleteGroup(g.id);
-                          },
-                        }),
-                    },
-                  ]}
-                />
-              }
-            >
-              {members.length ? (
-                members.map(renderProject)
-              ) : (
-                <SideNavItem label="空分组 · 从项目菜单「分组」移入" size="sm" isDisabled />
-              )}
-            </SideNavItem>
-          );
-        })}
-        {ungrouped.map(renderProject)}
-      </SideNavSection>
+      <ProjectTreeSection
+        projects={projects}
+        activeProjectId={activeProjectId}
+        groups={groups}
+        groupMap={groupMap}
+        onSwitchProject={props.onSwitchProject}
+        onRenameProject={props.onRenameProject}
+        onDeleteProject={props.onDeleteProject}
+        onRequestNewGroup={askNewGroup}
+        onRequestRenameGroup={askRenameGroup}
+        onRequestDeleteGroup={askDeleteGroup}
+        onMoveGroup={props.onMoveGroup}
+        onReorderGroup={props.onReorderGroup}
+        onToggleGroup={props.onToggleGroup}
+        onMoveProjectToGroup={props.onMoveProjectToGroup}
+      />
 
       <NameDialog request={nameRequest} onClose={() => setNameRequest(null)} />
       {confirm.element}

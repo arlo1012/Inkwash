@@ -52,6 +52,7 @@ export interface ArticleWorkspaceProps {
   isFolderProject: boolean;
   isInspectorOpen: boolean;
   review: ArticleReviewController;
+  diskSyncControl?: ReactNode;
   diskSyncBar?: ReactNode;
   onOpenTreeDrawer: () => void;
   onToggleInspector: () => void;
@@ -76,6 +77,7 @@ export function ArticleWorkspace({
   isFolderProject,
   isInspectorOpen,
   review,
+  diskSyncControl,
   diskSyncBar,
   onOpenTreeDrawer,
   onToggleInspector,
@@ -202,6 +204,17 @@ export function ArticleWorkspace({
   const activeIdx = marginItems.findIndex((it) => it.id === review.activeItemId);
   const isContiguous = selectedRanges.length === 1;
   const editDelta = editing ? editing.draft.trim().length - editing.original.trim().length : 0;
+  const hasFidelityDiff = Boolean(
+    revision.fidelityDiff && revision.fidelityDiff.summaryLines.length > 0,
+  );
+  const hasReviewStrip =
+    isBusy ||
+    Boolean(scan) ||
+    built.items.length > 0 ||
+    built.resolvedNotes.length > 0 ||
+    built.orphanedNotes.length > 0 ||
+    hasFidelityDiff;
+  const rangeSummary = selectedNums.length > 0 ? formatParagraphRanges(selectedRanges) : '';
 
   return (
     <div className="deai-article-ws">
@@ -248,6 +261,10 @@ export function ArticleWorkspace({
         }
         endContent={
           <HStack gap={1} vAlign="center" style={{ flexShrink: 0 }}>
+            {diskSyncControl}
+            {diskSyncControl && !isEmptyDoc && (
+              <span className="deai-toolbar-sep" role="separator" aria-orientation="vertical" />
+            )}
             {!isEmptyDoc && (
               <>
                 <Button
@@ -340,7 +357,7 @@ export function ArticleWorkspace({
 
       {diskSyncBar}
 
-      {paragraphs.length > 0 && !isFullDocEdit && (
+      {paragraphs.length > 0 && !isFullDocEdit && hasReviewStrip && (
         <div className="deai-review-strip">
           <div className="deai-review-strip-left">
             {isBusy ? (
@@ -364,9 +381,7 @@ export function ArticleWorkspace({
                 </span>
               </>
             ) : (
-              <span className="deai-meta-text deai-strip-ellipsis">
-                未检测 · 点左侧段号选段，双击正文直接改，划选文字可批注
-              </span>
+              <span className="deai-meta-text deai-strip-ellipsis">尚未检测</span>
             )}
             {!isBusy && revision.fidelityDiff && revision.fidelityDiff.summaryLines.length > 0 && (
               <Tooltip content={`保真核对：${revision.fidelityDiff.summaryLines.join('；')}`}>
@@ -528,130 +543,148 @@ export function ArticleWorkspace({
           />
 
           {(editing || selectedNums.length > 0) && (
-            <div
-              className="deai-float-bar"
-              role="toolbar"
-              aria-label={editing ? '段落编辑' : '所选段落操作'}
-            >
-              {editing ? (
-                <>
-                  <span className="deai-float-bar-title">
-                    正在编辑{' '}
-                    {editing.from === editing.to
-                      ? `第 ${editing.from} 段`
-                      : `第 ${editing.from}–${editing.to} 段`}
-                  </span>
-                  <span className="deai-meta-text">
-                    {editing.draft.trim() === editing.original.trim()
-                      ? '未修改'
-                      : editDelta === 0
-                        ? '字数不变'
-                        : `${editDelta > 0 ? '+' : ''}${editDelta} 字`}
-                    {' · '}Ctrl+S 保存 · Esc 取消
-                  </span>
-                  <span className="deai-float-bar-spacer" />
-                  <Button label="取消" size="sm" variant="ghost" onClick={review.cancelEdit} />
-                  <Button
-                    label="保存为新版本"
-                    size="sm"
-                    variant="primary"
-                    isDisabled={
-                      !editing.draft.trim() || editing.draft.trim() === editing.original.trim()
-                    }
-                    onClick={review.saveEdit}
-                  />
-                </>
-              ) : (
-                <>
-                  <span className="deai-float-bar-title">已选 {selectedNums.length} 段</span>
-                  <span
-                    className="deai-meta-text deai-float-bar-ranges"
-                    title={formatParagraphRanges(selectedRanges)}
-                  >
-                    {formatParagraphRanges(selectedRanges)}
-                  </span>
-                  <span className="deai-float-bar-spacer" />
-                  <Button
-                    label="批注"
-                    size="sm"
-                    variant="ghost"
-                    icon={<Icon icon={ChatBubbleLeftEllipsisIcon} size="sm" />}
-                    isDisabled={!isContiguous || selectedNums.length > 60}
-                    tooltip={
-                      !isContiguous
-                        ? '批注需要连续段落'
-                        : selectedNums.length > 60
-                          ? '单条批注最多覆盖 60 段'
-                          : '为所选段落写批注'
-                    }
-                    onClick={() => {
-                      const r = selectedRanges[0]!;
-                      review.startCompose(r.from, r.to ?? r.from);
-                    }}
-                  />
-                  <Button
-                    label="编辑"
-                    size="sm"
-                    variant="ghost"
-                    icon={<Icon icon={PencilSquareIcon} size="sm" />}
-                    isDisabled={!isContiguous || isBusy || selectedNums.length > 20}
-                    tooltip={isContiguous ? '一起编辑所选段落' : '编辑需要连续段落'}
-                    onClick={() => {
-                      const r = selectedRanges[0]!;
-                      review.startEdit(r.from, r.to ?? r.from);
-                      review.clearSelection();
-                    }}
-                  />
-                  <Button
-                    label="问助手"
-                    size="sm"
-                    variant="secondary"
-                    icon={<Icon icon={SparklesIcon} size="sm" />}
-                    onClick={() => review.askAgent(selectedNums)}
-                  />
-                  <Button
-                    label="引擎精修"
-                    size="sm"
-                    variant="primary"
-                    isLoading={isBusy}
-                    isDisabled={isBusy || selectedRanges.length > 12}
-                    tooltip={
-                      selectedRanges.length > 12
-                        ? '一次最多 12 个不连续区间'
-                        : '用去味引擎精修所选段落'
-                    }
-                    icon={<Icon icon={WrenchScrewdriverIcon} size="sm" />}
-                    onClick={() => {
-                      review.patchViaEngine(selectedRanges);
-                      review.clearSelection();
-                    }}
-                  />
-                  <DropdownMenu
-                    alignment="end"
-                    placement="above"
-                    hasChevron={false}
-                    button={{ label: '选择', variant: 'ghost', size: 'sm' }}
-                    items={[
-                      {
-                        label: `选中全部问题段（${built.problemNums.length}）`,
-                        isDisabled: built.problemNums.length === 0,
-                        onClick: review.selectAllProblems,
-                      },
-                      { label: '全选（Ctrl+Shift+A）', onClick: review.selectAll },
-                      { label: '反选', onClick: review.invertSelection },
-                    ]}
-                  />
-                  <IconButton
-                    label="清除选择"
-                    tooltip="清除选择（Esc）"
-                    size="sm"
-                    variant="ghost"
-                    icon={<Icon icon={XMarkIcon} size="sm" />}
-                    onClick={review.clearSelection}
-                  />
-                </>
-              )}
-            </div>
+            <Toolbar
+              label={editing ? '段落编辑' : '所选段落操作'}
+              size="sm"
+              className="deai-dock-bar"
+              startContent={
+                editing ? (
+                  <div className="deai-dock-group" role="group" aria-label="段落编辑状态">
+                    <span className="deai-dock-title">
+                      正在编辑{' '}
+                      {editing.from === editing.to
+                        ? `第 ${editing.from} 段`
+                        : `第 ${editing.from}–${editing.to} 段`}
+                    </span>
+                    <span className="deai-meta-text deai-dock-meta">
+                      {editing.draft.trim() === editing.original.trim()
+                        ? '未修改'
+                        : editDelta === 0
+                          ? '字数不变'
+                          : `${editDelta > 0 ? '+' : ''}${editDelta} 字`}
+                      <span className="deai-dock-shortcut"> · Ctrl+S 保存 · Esc 取消</span>
+                    </span>
+                  </div>
+                ) : (
+                  <div className="deai-dock-group" role="group" aria-label="当前选区">
+                    <DropdownMenu
+                      alignment="start"
+                      placement="above"
+                      hasChevron
+                      button={{
+                        label: `已选 ${selectedNums.length} 段`,
+                        variant: 'secondary',
+                        size: 'sm',
+                        tooltip: `已选 ${rangeSummary} · 点击调整选区（选中问题段 / 全选 / 反选）`,
+                      }}
+                      items={[
+                        {
+                          label: `选中全部问题段（${built.problemNums.length}）`,
+                          isDisabled: built.problemNums.length === 0,
+                          onClick: review.selectAllProblems,
+                        },
+                        { label: '全选（Ctrl+Shift+A）', onClick: review.selectAll },
+                        { label: '反选', onClick: review.invertSelection },
+                      ]}
+                    />
+                    <span className="deai-meta-text deai-dock-ranges" title={rangeSummary}>
+                      {rangeSummary}
+                    </span>
+                    <IconButton
+                      label="清除选择"
+                      tooltip="清除选择（Esc）"
+                      size="sm"
+                      variant="ghost"
+                      icon={<Icon icon={XMarkIcon} size="sm" />}
+                      onClick={review.clearSelection}
+                    />
+                  </div>
+                )
+              }
+              endContent={
+                editing ? (
+                  <div className="deai-dock-group" role="group" aria-label="保存或取消编辑">
+                    <Button label="取消" size="sm" variant="ghost" onClick={review.cancelEdit} />
+                    <Button
+                      label="保存为新版本"
+                      size="sm"
+                      variant="primary"
+                      isDisabled={
+                        !editing.draft.trim() || editing.draft.trim() === editing.original.trim()
+                      }
+                      onClick={review.saveEdit}
+                    />
+                  </div>
+                ) : (
+                  <div className="deai-dock-actions">
+                    <div className="deai-dock-group" role="group" aria-label="批注与编辑">
+                      <Button
+                        label="批注"
+                        size="sm"
+                        variant="ghost"
+                        icon={<Icon icon={ChatBubbleLeftEllipsisIcon} size="sm" />}
+                        isDisabled={!isContiguous || selectedNums.length > 60}
+                        tooltip={
+                          !isContiguous
+                            ? '批注需要连续段落'
+                            : selectedNums.length > 60
+                              ? '单条批注最多覆盖 60 段'
+                              : '为所选段落写批注'
+                        }
+                        onClick={() => {
+                          const r = selectedRanges[0]!;
+                          review.startCompose(r.from, r.to ?? r.from);
+                        }}
+                      />
+                      <Button
+                        label="编辑"
+                        size="sm"
+                        variant="ghost"
+                        icon={<Icon icon={PencilSquareIcon} size="sm" />}
+                        isDisabled={!isContiguous || isBusy || selectedNums.length > 20}
+                        tooltip={isContiguous ? '一起编辑所选段落' : '编辑需要连续段落'}
+                        onClick={() => {
+                          const r = selectedRanges[0]!;
+                          review.startEdit(r.from, r.to ?? r.from);
+                          review.clearSelection();
+                        }}
+                      />
+                    </div>
+                    <span
+                      className="deai-toolbar-sep"
+                      role="separator"
+                      aria-orientation="vertical"
+                    />
+                    <div className="deai-dock-group" role="group" aria-label="AI 处理">
+                      <Button
+                        label="问助手"
+                        size="sm"
+                        variant="secondary"
+                        icon={<Icon icon={SparklesIcon} size="sm" />}
+                        onClick={() => review.askAgent(selectedNums)}
+                      />
+                      <Button
+                        label="引擎精修"
+                        size="sm"
+                        variant="primary"
+                        isLoading={isBusy}
+                        isDisabled={isBusy || selectedRanges.length > 12}
+                        tooltip={
+                          selectedRanges.length > 12
+                            ? '一次最多 12 个不连续区间'
+                            : '用去味引擎精修所选段落'
+                        }
+                        icon={<Icon icon={WrenchScrewdriverIcon} size="sm" />}
+                        onClick={() => {
+                          review.patchViaEngine(selectedRanges);
+                          review.clearSelection();
+                        }}
+                      />
+                    </div>
+                  </div>
+                )
+              }
+            />
           )}
         </div>
       )}

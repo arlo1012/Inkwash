@@ -2,13 +2,17 @@ import {
   ArrowDownTrayIcon,
   ArrowsRightLeftIcon,
   ArrowUpTrayIcon,
+  ChevronDownIcon,
+  LockClosedIcon,
   LockOpenIcon,
 } from '@heroicons/react/24/outline';
-import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Button } from '@astryxdesign/core/Button';
 import { DropdownMenu, type DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
-import { HStack } from '@astryxdesign/core/Layout';
+import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { Popover } from '@astryxdesign/core/Popover';
+import { StatusDot } from '@astryxdesign/core/StatusDot';
+import { Text } from '@astryxdesign/core/Text';
 import type { ProjectMeta } from '@deai-studio/core';
 import type { LocalFsPermissionStatus } from '../../features/workspace/hooks/useLocalFsBridge';
 import './DiskSyncBar.css';
@@ -24,30 +28,82 @@ export interface DiskSyncBarProps {
   onCompareWithDisk: () => void;
 }
 
-export function DiskSyncBar({
+export function hasInlineDiskSyncControl(
+  meta: ProjectMeta,
+  permission: LocalFsPermissionStatus,
+): boolean {
+  return meta.sourceType !== 'manual' && permission !== 'prompt' && permission !== 'denied';
+}
+
+/**
+ * Compact disk-sync status & action control embedded directly inside the main topbar.
+ * Replaces the old persistent second bar when permission is granted or read-only.
+ */
+export function DiskSyncControl({
   meta,
   relativePath,
   permission,
   isDirtyAgainstDisk,
-  onGrantPermission,
   onPullFromDisk,
   onPushToDisk,
   onCompareWithDisk,
 }: DiskSyncBarProps) {
-  if (meta.sourceType === 'manual') return null;
+  if (!hasInlineDiskSyncControl(meta, permission)) return null;
 
   const targetLabel = relativePath ?? meta.sourceLabel ?? meta.title;
-  const statusText =
-    permission === 'granted'
-      ? isDirtyAgainstDisk
-        ? '待写回本地'
-        : '已同步'
-      : permission === 'fallback'
-        ? '只读导入'
-        : '需恢复本地授权';
 
-  const showDirectPushButton = isDirtyAgainstDisk || meta.syncWriteMode === 'manual';
-  const syncMenuItems: DropdownMenuOption[] = [
+  if (permission === 'fallback') {
+    return (
+      <Popover
+        label="本地只读导入说明"
+        placement="below"
+        alignment="end"
+        width={264}
+        content={
+          <VStack gap={1.5}>
+            <Text type="body" weight="semibold">
+              只读导入模式
+            </Text>
+            <div className="deai-sync-menu-path" title={targetLabel}>
+              {targetLabel}
+            </div>
+            <Text type="body" color="secondary">
+              当前浏览器未开启本地目录直写授权，修改仅保存在工作台，不会改动磁盘原文件。
+            </Text>
+          </VStack>
+        }
+      >
+        <Button
+          label="只读"
+          size="sm"
+          variant="ghost"
+          icon={<Icon icon={LockClosedIcon} size="sm" />}
+          tooltip={`${targetLabel} · 只读导入`}
+        />
+      </Popover>
+    );
+  }
+
+  const statusText = isDirtyAgainstDisk ? '待写回本地' : '已同步';
+  const menuHeader = (
+    <div className="deai-sync-menu-header">
+      <div className="deai-sync-menu-path" title={targetLabel}>
+        {targetLabel}
+      </div>
+      <div className="deai-sync-menu-meta">
+        <StatusDot variant={isDirtyAgainstDisk ? 'warning' : 'success'} label={statusText} />
+        <span>{statusText}</span>
+        {meta.useHiddenWorkspace && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span>{meta.hiddenWorkspaceDirName}/ 便携落盘</span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+
+  const pullAndCompareItems: DropdownMenuOption[] = [
     {
       label: '从磁盘拉取',
       icon: <Icon icon={ArrowDownTrayIcon} size="sm" />,
@@ -58,73 +114,106 @@ export function DiskSyncBar({
       icon: <Icon icon={ArrowsRightLeftIcon} size="sm" />,
       onClick: onCompareWithDisk,
     },
-    ...(!showDirectPushButton
-      ? [
-          { type: 'divider' as const },
-          {
-            label: '立即写回本地',
-            icon: <Icon icon={ArrowUpTrayIcon} size="sm" />,
-            onClick: onPushToDisk,
-          },
-        ]
-      : []),
   ];
 
+  if (isDirtyAgainstDisk) {
+    return (
+      <div className="deai-sync-control" role="group" aria-label="本地磁盘同步">
+        <Button
+          label="写回本地"
+          size="sm"
+          variant="secondary"
+          icon={<Icon icon={ArrowUpTrayIcon} size="sm" />}
+          endContent={<StatusDot variant="warning" label="待写回本地" />}
+          tooltip={`将当前修改写回 ${targetLabel}`}
+          onClick={onPushToDisk}
+        />
+        <DropdownMenu
+          alignment="end"
+          menuWidth={264}
+          header={menuHeader}
+          hasChevron={false}
+          button={{
+            label: '更多同步操作',
+            tooltip: '同步操作：从磁盘拉取 / 与磁盘对比',
+            size: 'sm',
+            variant: 'ghost',
+            isIconOnly: true,
+            icon: <Icon icon={ChevronDownIcon} size="sm" />,
+          }}
+          items={pullAndCompareItems}
+        />
+      </div>
+    );
+  }
+
+  const syncedItems: DropdownMenuOption[] = [
+    {
+      label: '立即写回本地',
+      icon: <Icon icon={ArrowUpTrayIcon} size="sm" />,
+      onClick: onPushToDisk,
+    },
+    { type: 'divider' },
+    ...pullAndCompareItems,
+  ];
+
+  const syncedTooltip = [
+    targetLabel,
+    '已同步',
+    meta.useHiddenWorkspace ? `${meta.hiddenWorkspaceDirName}/ 便携落盘` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
-    <div className="deai-disk-sync-bar">
-      <HStack gap={1.5} vAlign="center" style={{ flexWrap: 'wrap', minWidth: 0 }}>
-        <span className="deai-mono deai-meta-text">{targetLabel}</span>
-        <span className="deai-meta-text" aria-hidden="true">
-          ·
+    <DropdownMenu
+      alignment="end"
+      menuWidth={264}
+      header={menuHeader}
+      button={{
+        label: '已同步',
+        tooltip: syncedTooltip,
+        size: 'sm',
+        variant: 'ghost',
+        icon: <StatusDot variant="success" label="已同步" />,
+      }}
+      items={syncedItems}
+    />
+  );
+}
+
+/**
+ * Full-width recovery banner shown ONLY when local file-system permission needs user re-grant.
+ * Renders nothing in normal synced / dirty / read-only states so vertical reading space stays clean.
+ */
+export function DiskSyncBanner({
+  meta,
+  relativePath,
+  permission,
+  onGrantPermission,
+}: DiskSyncBarProps) {
+  if (meta.sourceType === 'manual') return null;
+  if (permission !== 'prompt' && permission !== 'denied') return null;
+
+  const targetLabel = relativePath ?? meta.sourceLabel ?? meta.title;
+
+  return (
+    <div className="deai-disk-sync-banner" role="status">
+      <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
+        <StatusDot variant="warning" label="需恢复本地授权" />
+        <span className="deai-sync-banner-text">页面刷新后需恢复本地读写授权</span>
+        <span className="deai-mono deai-sync-banner-path" title={targetLabel}>
+          {targetLabel}
         </span>
-        <HStack gap={1} vAlign="center">
-          {permission === 'granted' && isDirtyAgainstDisk && (
-            <StatusDot variant="warning" label="待写回本地" />
-          )}
-          <span className="deai-meta-text">{statusText}</span>
-        </HStack>
-        {meta.useHiddenWorkspace && (
-          <>
-            <span className="deai-meta-text" aria-hidden="true">
-              ·
-            </span>
-            <span className="deai-meta-text">{meta.hiddenWorkspaceDirName}/ 便携落盘</span>
-          </>
-        )}
       </HStack>
 
-      <HStack gap={1} vAlign="center" style={{ flexWrap: 'wrap', flexShrink: 0 }}>
-        {permission === 'prompt' || permission === 'denied' ? (
-          <Button
-            label="恢复读写授权"
-            size="sm"
-            variant="primary"
-            icon={<Icon icon={LockOpenIcon} size="sm" />}
-            onClick={onGrantPermission}
-          />
-        ) : permission === 'granted' ? (
-          <>
-            {showDirectPushButton && (
-              <Button
-                label="写回本地"
-                size="sm"
-                variant={isDirtyAgainstDisk ? 'primary' : 'secondary'}
-                icon={<Icon icon={ArrowUpTrayIcon} size="sm" />}
-                onClick={onPushToDisk}
-              />
-            )}
-            <DropdownMenu
-              alignment="end"
-              button={{
-                label: '同步操作',
-                size: 'sm',
-                variant: 'ghost',
-              }}
-              items={syncMenuItems}
-            />
-          </>
-        ) : null}
-      </HStack>
+      <Button
+        label="恢复读写授权"
+        size="sm"
+        variant="primary"
+        icon={<Icon icon={LockOpenIcon} size="sm" />}
+        onClick={onGrantPermission}
+      />
     </div>
   );
 }

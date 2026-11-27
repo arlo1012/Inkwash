@@ -44,7 +44,7 @@ import BusinessSettingsDialog from '../settings-dialog/page';
 import type { SettingsPanelId } from '../settings-dialog/registry';
 import { WorkspaceSideNav, type WorkspaceSection } from './WorkspaceSideNav';
 import { RenameProjectDialog } from './RenameProjectDialog';
-import { DiskSyncBar } from './DiskSyncBar';
+import { DiskSyncBanner, DiskSyncControl, hasInlineDiskSyncControl } from './DiskSyncBar';
 import './page.css';
 
 export interface ShellSideNavWorkbenchProps {
@@ -386,69 +386,72 @@ export default function ShellSideNavWorkbench({
     />
   );
 
-  const diskSyncBar = (
-    <DiskSyncBar
-      meta={activeMeta}
-      relativePath={activeDoc?.relativePath ?? null}
-      permission={store.fs.permission}
-      isDirtyAgainstDisk={store.isDirtyAgainstDisk}
-      onGrantPermission={() => {
-        void store.fs.grantPermission(activeMeta).then((ok) => {
-          if (ok) void store.switchProject(activeMeta.id);
-        });
-      }}
-      onPullFromDisk={() => {
-        void store
-          .pullFromDisk()
-          .then((res) => showToast({ body: res.message, uniqueID: 'disk-pull' }))
-          .catch((err) =>
-            showToast({
-              body: err instanceof Error ? err.message : '拉取失败',
-              uniqueID: 'disk-pull-err',
-            }),
-          );
-      }}
-      onPushToDisk={() => {
-        void store
-          .pushToDisk()
-          .then((msg) => showToast({ body: msg, uniqueID: 'disk-push' }))
-          .catch((err: unknown) => {
-            if (err instanceof Error && err.name === 'DiskConflictError') {
-              // W08: explicit, informed overwrite only.
-              confirmDialog.show({
-                title: '磁盘文件已在外部被修改',
-                description: `${err.message}\n\n仍要用当前版本覆盖磁盘文件吗？外部修改将丢失。`,
-                actionLabel: '覆盖磁盘文件',
-                onAction: () => {
-                  confirmDialog.hide();
-                  void store
-                    .pushToDisk({ force: true })
-                    .then((msg) => showToast({ body: msg, uniqueID: 'disk-push' }))
-                    .catch((e: unknown) =>
-                      showToast({
-                        body: e instanceof Error ? e.message : '写回失败',
-                        uniqueID: 'disk-push-err',
-                      }),
-                    );
-                },
-              });
-              return;
-            }
-            showToast({
-              body: err instanceof Error ? err.message : '写回失败',
-              uniqueID: 'disk-push-err',
+  const diskSyncProps = {
+    meta: activeMeta,
+    relativePath: activeDoc?.relativePath ?? null,
+    permission: store.fs.permission,
+    isDirtyAgainstDisk: store.isDirtyAgainstDisk,
+    onGrantPermission: () => {
+      void store.fs.grantPermission(activeMeta).then((ok) => {
+        if (ok) void store.switchProject(activeMeta.id);
+      });
+    },
+    onPullFromDisk: () => {
+      void store
+        .pullFromDisk()
+        .then((res) => showToast({ body: res.message, uniqueID: 'disk-pull' }))
+        .catch((err) =>
+          showToast({
+            body: err instanceof Error ? err.message : '拉取失败',
+            uniqueID: 'disk-pull-err',
+          }),
+        );
+    },
+    onPushToDisk: () => {
+      void store
+        .pushToDisk()
+        .then((msg) => showToast({ body: msg, uniqueID: 'disk-push' }))
+        .catch((err: unknown) => {
+          if (err instanceof Error && err.name === 'DiskConflictError') {
+            // W08: explicit, informed overwrite only.
+            confirmDialog.show({
+              title: '磁盘文件已在外部被修改',
+              description: `${err.message}\n\n仍要用当前版本覆盖磁盘文件吗？外部修改将丢失。`,
+              actionLabel: '覆盖磁盘文件',
+              onAction: () => {
+                confirmDialog.hide();
+                void store
+                  .pushToDisk({ force: true })
+                  .then((msg) => showToast({ body: msg, uniqueID: 'disk-push' }))
+                  .catch((e: unknown) =>
+                    showToast({
+                      body: e instanceof Error ? e.message : '写回失败',
+                      uniqueID: 'disk-push-err',
+                    }),
+                  );
+              },
             });
+            return;
+          }
+          showToast({
+            body: err instanceof Error ? err.message : '写回失败',
+            uniqueID: 'disk-push-err',
           });
-      }}
-      onCompareWithDisk={() => {
-        if (!headRevision) return;
-        store.setCompareBaseId(DISK_VIRTUAL_REVISION_ID);
-        store.setCompareTargetId(headRevision.id);
-        setSection('diff');
-        if (isMobileViewport) setMobileTab('diff');
-      }}
-    />
-  );
+        });
+    },
+    onCompareWithDisk: () => {
+      if (!headRevision) return;
+      store.setCompareBaseId(DISK_VIRTUAL_REVISION_ID);
+      store.setCompareTargetId(headRevision.id);
+      setSection('diff');
+      if (isMobileViewport) setMobileTab('diff');
+    },
+  };
+
+  const diskSyncControl = hasInlineDiskSyncControl(activeMeta, store.fs.permission) ? (
+    <DiskSyncControl {...diskSyncProps} />
+  ) : undefined;
+  const diskSyncBanner = <DiskSyncBanner {...diskSyncProps} />;
 
   const chatPanelNode = (
     <AgentChatPanel
@@ -533,6 +536,7 @@ export default function ShellSideNavWorkbench({
             onRenameGroup={store.renameProjectGroup}
             onDeleteGroup={store.deleteProjectGroup}
             onMoveGroup={store.moveProjectGroup}
+            onReorderGroup={store.reorderProjectGroup}
             onToggleGroup={store.toggleProjectGroupCollapsed}
             onMoveProjectToGroup={store.moveProjectToGroup}
             onSelectSection={(next) => {
@@ -603,7 +607,8 @@ export default function ShellSideNavWorkbench({
                   isFolderProject={isFolderProject}
                   isInspectorOpen={isInspectorOpen}
                   review={review}
-                  diskSyncBar={diskSyncBar}
+                  diskSyncControl={diskSyncControl}
+                  diskSyncBar={diskSyncBanner}
                   onOpenTreeDrawer={() => setIsTreeDrawerOpen(true)}
                   onToggleInspector={() => setIsInspectorOpen((v) => !v)}
                   onOpenPolicySettings={() => openSettings('policy')}
@@ -639,10 +644,12 @@ export default function ShellSideNavWorkbench({
                       </HStack>
                     }
                     endContent={
-                      <HStack gap={1.5} vAlign="center" style={{ flexShrink: 0 }}>
+                      <HStack gap={1} vAlign="center" style={{ flexShrink: 0 }}>
+                        {diskSyncControl}
                         <span className="deai-desktop-only">
                           <Button
                             label={isInspectorOpen ? '收起侧栏' : '展开侧栏'}
+                            size="sm"
                             variant="ghost"
                             icon={<Icon icon={ViewColumnsIcon} size="sm" />}
                             onClick={() => setIsInspectorOpen((v) => !v)}
@@ -652,7 +659,7 @@ export default function ShellSideNavWorkbench({
                     }
                   />
 
-                  {diskSyncBar}
+                  {diskSyncBanner}
 
                   {!activeDoc || !headRevision ? (
                     <div className="deai-scroll-area">

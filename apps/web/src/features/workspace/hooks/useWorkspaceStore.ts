@@ -43,6 +43,11 @@ import { flattenFilePaths } from '../../../infra/fs/localFs';
 import { loadHiddenDocumentVcs, loadHiddenProjectConfig } from '../../../infra/fs/hiddenWorkspace';
 import type { FsDirectoryHandle, FsFileHandle, StoredHandleBundle } from '../../../infra/fs/types';
 import { migrateLegacyNotes } from '../../editor/legacyNotes';
+import {
+  moveProjectInGroupMap,
+  reorderProjectGroups,
+  type GroupDropPosition,
+} from '../../../app/shell-side-nav/projectGroupOps';
 import { useLocalFsBridge } from './useLocalFsBridge';
 import {
   createBook,
@@ -1270,10 +1275,8 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
   const moveProjectToGroup = useCallback(
     (projectId: string, groupId: string | null) => {
       const { groups, map } = groupsRef.current;
-      const next = { ...map };
-      if (groupId && groups.some((g) => g.id === groupId)) next[projectId] = groupId;
-      else delete next[projectId];
-      commitGroups(groups, next);
+      const next = moveProjectInGroupMap(groups, map, projectId, groupId);
+      commitGroups(next.groups, next.map);
     },
     [commitGroups],
   );
@@ -1286,6 +1289,16 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       if (i < 0 || j < 0 || j >= groups.length) return;
       const next = [...groups];
       [next[i], next[j]] = [next[j]!, next[i]!];
+      commitGroups(next, map);
+    },
+    [commitGroups],
+  );
+
+  const reorderProjectGroup = useCallback(
+    (sourceGroupId: string, targetGroupId: string, position: GroupDropPosition) => {
+      const { groups, map } = groupsRef.current;
+      const next = reorderProjectGroups(groups, sourceGroupId, targetGroupId, position);
+      if (next === groups) return;
       commitGroups(next, map);
     },
     [commitGroups],
@@ -1352,6 +1365,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     deleteProjectGroup,
     moveProjectToGroup,
     moveProjectGroup,
+    reorderProjectGroup,
     toggleProjectGroupCollapsed,
     isDirtyAgainstDisk,
     notice,

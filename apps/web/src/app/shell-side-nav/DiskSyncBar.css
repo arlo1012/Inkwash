@@ -1,13 +1,79 @@
 /* Styles used only by DiskSyncBar.tsx. */
 
-.deai-disk-sync-bar {
+.deai-sync-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.deai-sync-menu-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.deai-sync-menu-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deai-sync-menu-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--color-text-secondary);
+}
+
+.deai-disk-sync-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 7px 20px;
+  min-block-size: 42px;
+  padding: 6px 20px;
   border-bottom: 1px solid var(--color-border);
-  background-color: var(--color-background-body);
+  background-color: var(--color-background-yellow);
   flex-shrink: 0;
+}
+
+.deai-sync-banner-text {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-yellow);
+  white-space: nowrap;
+}
+
+.deai-sync-banner-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+}
+
+@container workspace (max-width: 767px) {
+  .deai-disk-sync-banner {
+    padding: 6px 12px;
+  }
+  .deai-sync-banner-path {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .deai-disk-sync-banner {
+    border-bottom-color: CanvasText;
+  }
 }

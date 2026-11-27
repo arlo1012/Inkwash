@@ -6,18 +6,27 @@
   }
 }
 
+/* Hairline vertical separator between toolbar control groups (border-based for forced-colors safety). */
+.deai-toolbar-sep {
+  display: inline-block;
+  inline-size: 0;
+  block-size: 18px;
+  border-inline-start: 1px solid var(--color-border-emphasized);
+  margin-inline: 2px;
+  flex-shrink: 0;
+}
+
 /* ============================================================================
  * Scheme A: Pure Editorial Document Canvas + Unified Right Inspector Sidebar
  * ============================================================================ */
 .deai-review-strip {
-  height: 40px;
-  min-height: 40px;
+  min-block-size: 40px;
   box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 20px;
+  padding: 4px 20px;
   border-bottom: 1px solid var(--color-border);
   background-color: var(--color-background-body);
   flex-shrink: 0;
@@ -50,7 +59,7 @@
 
 @container workspace (max-width: 767px) {
   .deai-review-strip {
-    padding: 0 8px;
+    padding: 4px 8px;
   }
   .deai-review-strip-left {
     display: none;
@@ -95,7 +104,9 @@
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
   color: var(--color-text-secondary);
-} /* ============================================================================
+}
+
+/* ============================================================================
  * Reading-first document canvas, Word-style margin balloons & review UI
  * Typography comes from reader settings via --reader-* custom properties.
  * ========================================================================== */
@@ -106,53 +117,110 @@
   min-height: 0;
   width: 100%;
 }
+
 .deai-canvas-host {
   position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-} /* ---------- floating action bar (selection / editing) ---------- */
-.deai-float-bar {
-  position: absolute;
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
-  z-index: 15;
-  display: flex;
+}
+
+/* ---------- docked bottom action bar (selection / paragraph editing) ---------- */
+.deai-dock-bar {
+  flex-shrink: 0;
+  min-block-size: 48px;
+  box-sizing: border-box;
+  border-top: 1px solid var(--color-border-emphasized);
+  background-color: var(--color-background-body);
+  box-shadow: 0 -2px 10px rgba(15, 23, 42, 0.06);
+  container-type: inline-size;
+  container-name: dockbar;
+  z-index: 4;
+}
+
+.deai-dock-group {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: calc(100% - 32px);
-  box-sizing: border-box;
-  padding: 6px 8px 6px 14px;
-  border-radius: 12px;
-  border: 1px solid var(--color-border);
-  background: var(--color-background-surface);
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16);
-  overflow-x: auto;
-  white-space: nowrap;
+  min-width: 0;
 }
-.deai-float-bar-title {
+
+.deai-dock-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.deai-dock-title {
   font-weight: 600;
   font-size: 13.5px;
+  color: var(--color-text-primary);
+  white-space: nowrap;
 }
-.deai-float-bar-ranges {
-  max-width: 220px;
+
+.deai-dock-ranges {
+  max-inline-size: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-.deai-float-bar-spacer {
-  flex: 1;
-  min-width: 8px;
-} /* ---------- full-document editor uses reader typography ---------- */
+
+.deai-dock-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container dockbar (max-width: 640px) {
+  .deai-dock-ranges,
+  .deai-dock-shortcut {
+    display: none;
+  }
+}
+
+@container dockbar (max-width: 360px) {
+  .deai-dock-actions .deai-toolbar-sep {
+    opacity: 0;
+    margin-inline: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes deai-dock-enter {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .deai-dock-bar {
+    animation: deai-dock-enter 140ms ease-out;
+  }
+}
+
+@media (forced-colors: active) {
+  .deai-toolbar-sep {
+    border-inline-start-color: CanvasText;
+  }
+  .deai-dock-bar {
+    border-top-color: CanvasText;
+    box-shadow: none;
+  }
+}
+
+/* ---------- full-document editor uses reader typography ---------- */
 .deai-full-editor-host {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-}
-@container workspace (max-width: 767px) {
-  .deai-float-bar {
-    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
-  }
 }
