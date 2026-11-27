@@ -32,7 +32,7 @@ export function ChatTurnItem({ turn, modelName, onInspectRevisionDiff }: ChatTur
             padding: '6px 10px',
             borderRadius: 10,
             backgroundColor: 'var(--color-background-body)',
-            border: '1px solid var(--color-border-subtle)',
+            border: '1px solid var(--color-border)',
           }}
         >
           <summary style={{ cursor: 'pointer', fontSize: 13.5, opacity: 0.75 }}>

@@ -215,7 +215,7 @@ export function FolderFileTreePanel({
         gap={1.5}
         style={{
           padding: '10px 12px',
-          borderBottom: '1px solid var(--color-border-subtle)',
+          borderBottom: '1px solid var(--color-border)',
           flexShrink: 0,
         }}
       >

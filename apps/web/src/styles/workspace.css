@@ -138,7 +138,7 @@ li {
   justify-content: space-between;
   gap: 12px;
   padding: 0 20px;
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border);
   background-color: var(--color-background-surface);
   flex-shrink: 0;
   container-type: inline-size;
@@ -160,7 +160,7 @@ li {
   min-height: 48px;
   box-sizing: border-box;
   padding: 8px 20px;
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border);
   background-color: var(--color-background-surface);
   flex-shrink: 0;
 }
@@ -172,7 +172,7 @@ li {
   gap: 12px;
   flex-wrap: wrap;
   padding: 8px 20px;
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border);
   background-color: var(--color-background-body);
   font-size: 13.5px;
   color: var(--color-text-secondary);
@@ -222,7 +222,7 @@ li {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--color-border-subtle);
+  border-right: 1px solid var(--color-border);
   background-color: var(--color-background-surface);
 }
 
@@ -316,7 +316,7 @@ li {
   gap: 10px;
   flex-wrap: wrap;
   padding: 7px 20px;
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border);
   background-color: var(--color-background-body);
   flex-shrink: 0;
 }
@@ -342,7 +342,7 @@ li {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-left: 1px solid var(--color-border-subtle);
+  border-left: 1px solid var(--color-border);
   background-color: var(--color-background-surface);
   overflow: hidden;
 }
@@ -426,7 +426,7 @@ li {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px;
-    border-top: 1px solid var(--color-border-subtle);
+    border-top: 1px solid var(--color-border);
     background-color: var(--color-background-surface);
     padding: 6px max(8px, env(safe-area-inset-right, 0px))
       max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
@@ -469,7 +469,7 @@ li {
   justify-content: space-between;
   gap: 12px;
   padding: 0 20px;
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border);
   background-color: var(--color-background-body);
   flex-shrink: 0;
 }
@@ -824,7 +824,7 @@ li {
   gap: 5px;
   padding: 2px 8px;
   border-radius: 999px;
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border);
   background-color: var(--color-background-surface);
   color: var(--color-text-secondary);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -842,7 +842,7 @@ li {
 .deai-doc-marker-pill:hover,
 .deai-doc-marker-pill[data-active='true'] {
   color: var(--color-text-primary);
-  border-color: var(--color-border-strong, var(--color-text-secondary));
+  border-color: var(--color-border-emphasized));
   background-color: var(--color-background-muted);
 }
 
@@ -899,7 +899,7 @@ li {
 .deai-quick-note-trigger:hover {
   color: var(--color-text-primary);
   background-color: var(--color-background-muted);
-  border-color: var(--color-border-subtle);
+  border-color: var(--color-border);
 }
 
 /* ============================================================================
@@ -962,7 +962,7 @@ li {
   display: flex;
   flex-direction: column;
   border-radius: 12px;
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border);
   background-color: var(--color-background-surface);
   box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
   overflow: hidden;
@@ -992,7 +992,7 @@ li {
   gap: 12px;
   flex-wrap: wrap;
   padding: 10px 24px;
-  border-top: 1px solid var(--color-border-subtle);
+  border-top: 1px solid var(--color-border);
   background-color: var(--color-background-surface);
   flex-shrink: 0;
 }
@@ -1005,7 +1005,7 @@ li {
 
 .deai-batch-footer {
   padding: 10px 20px;
-  border-top: 1px solid var(--color-border-subtle);
+  border-top: 1px solid var(--color-border);
   background-color: var(--color-background-surface);
   flex-shrink: 0;
 }
@@ -1044,7 +1044,7 @@ li {
 }
 
 .deai-diff-frame {
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border);
   border-radius: 10px;
   overflow: hidden;
   background-color: var(--color-background-surface);
@@ -1053,7 +1053,7 @@ li {
 .deai-diff-split-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr);
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border);
   background-color: var(--color-background-muted);
   font-size: 13.5px;
 }
@@ -1076,14 +1076,14 @@ li {
 }
 
 .deai-diff-gutter-head {
-  border-inline: 1px solid var(--color-border-subtle);
+  border-inline: 1px solid var(--color-border);
   background-color: var(--color-background-muted);
 }
 
 .deai-diff-split-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr);
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .deai-diff-split-row:last-child {
@@ -1122,7 +1122,7 @@ li {
   align-items: flex-end;
   gap: 4px;
   padding: 12px 8px;
-  border-right: 1px solid var(--color-border-subtle);
+  border-right: 1px solid var(--color-border);
   background-color: var(--color-background-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12.5px;
@@ -1136,7 +1136,7 @@ li {
   padding: 1px 4px;
   border-radius: 4px;
   background-color: var(--color-background-surface);
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border);
 }
 
 .deai-diff-cell-body {
@@ -1150,7 +1150,7 @@ li {
   align-items: flex-start;
   justify-content: center;
   padding-top: 8px;
-  border-inline: 1px solid var(--color-border-subtle);
+  border-inline: 1px solid var(--color-border);
   background-color: var(--color-background-muted);
 }
 
@@ -1184,13 +1184,13 @@ li {
   align-items: center;
   gap: 8px;
   padding: 10px 14px;
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border);
   background-color: var(--color-background-muted);
 }
 
 .deai-diff-unified-row {
   display: flex;
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .deai-diff-unified-row[data-status='modified'] {
@@ -1211,7 +1211,7 @@ li {
   display: flex;
   justify-content: space-between;
   padding: 14px 8px;
-  border-right: 1px solid var(--color-border-subtle);
+  border-right: 1px solid var(--color-border);
   background-color: var(--color-background-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12.5px;
@@ -1230,7 +1230,7 @@ li {
 .deai-diff-empty {
   padding: 40px 24px;
   text-align: center;
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border);
   border-radius: 10px;
   background-color: var(--color-background-surface);
 }
@@ -1253,7 +1253,7 @@ li {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border);
   background-color: var(--color-background-surface);
 }
 
@@ -1271,7 +1271,7 @@ li {
   font-size: 13px;
   font-weight: 600;
   color: var(--color-text-secondary);
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border);
   background-color: var(--color-background-muted);
   flex-shrink: 0;
 }
@@ -1288,7 +1288,7 @@ li {
   gap: 16px;
   padding: 0 20px;
   min-height: 44px;
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border);
   cursor: pointer;
   font-size: 14px;
 }
@@ -1416,7 +1416,7 @@ li {
   gap: 6px;
   padding: 12px 14px;
   border-radius: 10px;
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border);
   background-color: var(--color-background-surface);
   cursor: pointer;
   transition:
@@ -1425,7 +1425,7 @@ li {
 }
 
 .deai-provider-item:hover {
-  border-color: var(--color-border-strong, var(--color-text-secondary));
+  border-color: var(--color-border-emphasized));
 }
 
 .deai-provider-item[data-selected='true'] {
@@ -1490,7 +1490,7 @@ li {
   gap: 8px;
   padding: 12px;
   border-radius: 10px;
-  border: 1px dashed var(--color-border-subtle);
+  border: 1px dashed var(--color-border);
   background-color: var(--color-background-surface);
 }
 
@@ -1500,7 +1500,7 @@ li {
   gap: 4px;
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border);
   background: transparent;
   color: var(--color-text-primary);
   text-align: left;
@@ -1513,7 +1513,7 @@ li {
 
 .deai-provider-preset-btn:hover {
   background-color: var(--color-background-muted);
-  border-color: var(--color-border-strong, var(--color-text-secondary));
+  border-color: var(--color-border-emphasized));
 }
 
 .deai-provider-preset-top {
@@ -1554,7 +1554,7 @@ li {
   }
   .deai-diff-center-gutter {
     border-inline: none;
-    border-block: 1px solid var(--color-border-subtle);
+    border-block: 1px solid var(--color-border);
     padding: 4px;
     justify-content: flex-end;
   }

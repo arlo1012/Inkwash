@@ -159,7 +159,7 @@ export function ProviderParametersSection({ profile, onUpdate }: ProviderParamet
               style={{
                 padding: '2px 6px 2px 10px',
                 borderRadius: 999,
-                border: '1px solid var(--color-border-subtle)',
+                border: '1px solid var(--color-border)',
                 backgroundColor: 'var(--color-background-surface)',
               }}
             >

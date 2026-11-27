@@ -80,7 +80,7 @@ function EntityTagEditor({
                     style={{
                       padding: '2px 4px 2px 12px',
                       borderRadius: 999,
-                      border: '1px solid var(--color-border-subtle)',
+                      border: '1px solid var(--color-border)',
                       backgroundColor: 'var(--color-background-surface)',
                     }}
                   >

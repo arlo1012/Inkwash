@@ -30,7 +30,7 @@
   --reader-bg: var(--color-background-surface);
   --reader-fg: var(--color-text-primary);
   --reader-muted: var(--color-text-secondary);
-  --reader-line: var(--color-border-subtle);
+  --reader-line: var(--color-border);
   --reader-sel: rgba(59, 130, 246, 0.1);
   --reader-sel-strong: rgba(59, 130, 246, 0.55);
   --reader-active: rgba(15, 23, 42, 0.035);
@@ -120,6 +120,7 @@
 
 .deai-reader-page {
   position: relative;
+  isolation: isolate;
   min-width: 0;
   font-family: var(--reader-font);
   font-size: var(--reader-size);
@@ -130,29 +131,32 @@
 .deai-rp {
   position: relative;
   margin: 0 0 var(--reader-gap);
-  border-radius: 4px;
+}
+
+/* State tint is a flat band that also covers half of the paragraph gap on each side,
+   so consecutive highlighted paragraphs read as one continuous block (no per-line or
+   per-paragraph rounded patches). */
+.deai-rp::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: calc(var(--reader-gap) / -2) -10px;
+  background: transparent;
+  pointer-events: none;
   transition: background-color 120ms ease;
 }
 
-.deai-rp[data-active='true'] {
+.deai-rp[data-active='true']::before,
+.deai-rp[data-hover='true']::before {
   background-color: var(--reader-active);
-  box-shadow: 0 0 0 6px var(--reader-active);
 }
 
-.deai-rp[data-selected='true'] {
+.deai-rp[data-selected='true']::before {
   background-color: var(--reader-sel);
-  box-shadow: 0 0 0 6px var(--reader-sel);
 }
 
-.deai-rp[data-composing='true'] {
+.deai-rp[data-composing='true']::before {
   background-color: var(--reader-note);
-  box-shadow: 0 0 0 6px var(--reader-note);
-}
-
-/* Hovering a balloon / marker lights up its paragraphs (and vice versa). */
-.deai-rp[data-hover='true']:not([data-selected='true']) {
-  background-color: var(--reader-active);
-  box-shadow: 0 0 0 6px var(--reader-active);
 }
 
 /* Left gutter lives in the page's left padding so the text column never moves. */
@@ -280,25 +284,22 @@
 .deai-rp-mark {
   color: inherit;
   background: transparent;
-  border-radius: 2px;
   padding: 0;
+  text-underline-offset: 5px;
+  text-decoration-skip-ink: none;
 }
 
+/* AI hot spots: Word-like wavy underline instead of per-line background boxes. */
 .deai-rp-mark[data-heat='warn'] {
-  background-color: var(--reader-warn);
+  text-decoration: underline wavy 1px var(--reader-warn-line);
 }
 
 .deai-rp-mark[data-heat='hot'] {
-  background-color: var(--reader-hot);
+  text-decoration: underline wavy 1px var(--reader-hot-line);
 }
 
 .deai-rp-mark[data-note='true'] {
   text-decoration: underline 2px var(--reader-note-line);
-  text-underline-offset: 4px;
-}
-
-.deai-rp-mark[data-note='true'][data-heat='none'] {
-  background-color: var(--reader-note);
 }
 
 /* ---------- text selection mini toolbar ---------- */
@@ -395,14 +396,14 @@
 
 .deai-balloon:hover,
 .deai-balloon[data-hover='true'] {
-  border-color: var(--reader-line, var(--color-border-subtle));
+  border-color: var(--reader-line, var(--color-border));
   background: var(--reader-card, var(--color-background-surface));
 }
 
 .deai-balloon[data-active='true'],
 .deai-margin-pop .deai-balloon {
   cursor: default;
-  border-color: var(--reader-line, var(--color-border-subtle));
+  border-color: var(--reader-line, var(--color-border));
   background: var(--reader-card, var(--color-background-surface));
   box-shadow: 0 8px 28px rgba(15, 23, 42, 0.14);
   z-index: 2;
@@ -456,7 +457,7 @@
   align-items: center;
   justify-content: center;
   border-radius: 4px;
-  border: 1.5px solid var(--color-border-strong, #9ca3af);
+  border: 1.5px solid var(--color-border-emphasized);
   box-sizing: border-box;
   color: transparent;
   background: var(--color-background-surface);
@@ -645,7 +646,7 @@ button.deai-balloon-range:hover .deai-balloon-dot,
   resize: vertical;
   padding: 7px 9px;
   border-radius: 7px;
-  border: 1px solid var(--reader-line, var(--color-border-subtle));
+  border: 1px solid var(--reader-line, var(--color-border));
   background: var(--reader-bg, var(--color-background-body));
   color: var(--reader-fg, var(--color-text-primary));
   font: inherit;
@@ -673,7 +674,7 @@ button.deai-balloon-range:hover .deai-balloon-dot,
   box-sizing: border-box;
   padding: 6px 8px 6px 14px;
   border-radius: 12px;
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border);
   background: var(--color-background-surface);
   box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16);
   overflow-x: auto;
@@ -712,7 +713,7 @@ button.deai-balloon-range:hover .deai-balloon-dot,
 .deai-reader-swatch {
   height: 40px;
   border-radius: 8px;
-  border: 1.5px solid var(--color-border-subtle);
+  border: 1.5px solid var(--color-border);
   cursor: pointer;
   font: inherit;
   font-size: 12px;

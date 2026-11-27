@@ -265,7 +265,7 @@ export function DiagnosticsDashboard({
                       style={{
                         padding: '3px 10px',
                         borderRadius: 999,
-                        border: '1px solid var(--color-border-subtle)',
+                        border: '1px solid var(--color-border)',
                       }}
                     >
                       <Text type="body">{name}</Text>
