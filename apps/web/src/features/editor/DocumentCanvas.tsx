@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -402,6 +403,58 @@ export function DocumentCanvas({
     />
   );
 
+  // Handlers for the memoized rows: one stable object that always calls the latest logic,
+  // so a keystroke or selection change elsewhere doesn't re-render all paragraphs.
+  const rowLogic = {
+    mouseEnter: (n: number) => {
+      onRowMouseEnter(n);
+      setHover([], itemsByParaForHover.get(n) ?? []);
+    },
+    mouseLeave: () => setHover([], []),
+    gutterMouseDown: (e: ReactMouseEvent, n: number) => onGutterMouseDown(e, n),
+    textClick: (e: ReactMouseEvent, n: number) => {
+      if (e.metaKey || e.ctrlKey) {
+        e.preventDefault();
+        review.toggleParagraph(n);
+        return;
+      }
+      if (e.shiftKey && review.selectedNums.length > 0) {
+        const sel = window.getSelection();
+        if (!sel || sel.isCollapsed) {
+          review.extendSelectionTo(n);
+          return;
+        }
+      }
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed) return;
+      review.focusParagraph(n);
+    },
+    textDoubleClick: (e: ReactMouseEvent, n: number) => {
+      e.preventDefault();
+      window.getSelection()?.removeAllRanges();
+      setTip(null);
+      review.startEdit(n);
+    },
+    setEditDraft: (v: string) => review.setEditDraft(v),
+    saveEdit: () => review.saveEdit(),
+    cancelEdit: () => review.cancelEdit(),
+  };
+  const rowLogicRef = useRef(rowLogic);
+  rowLogicRef.current = rowLogic;
+  const rowActions = useMemo<RowActions>(
+    () => ({
+      mouseEnter: (n) => rowLogicRef.current.mouseEnter(n),
+      mouseLeave: () => rowLogicRef.current.mouseLeave(),
+      gutterMouseDown: (e, n) => rowLogicRef.current.gutterMouseDown(e, n),
+      textClick: (e, n) => rowLogicRef.current.textClick(e, n),
+      textDoubleClick: (e, n) => rowLogicRef.current.textDoubleClick(e, n),
+      setEditDraft: (v) => rowLogicRef.current.setEditDraft(v),
+      saveEdit: () => rowLogicRef.current.saveEdit(),
+      cancelEdit: () => rowLogicRef.current.cancelEdit(),
+    }),
+    [],
+  );
+
   const renderRow = (blk: ParagraphBlock) => {
     const n = blk.number;
     if (editing && n > editing.from && n <= editing.to) return null;
@@ -409,99 +462,25 @@ export function DocumentCanvas({
     const info = itemByPara.get(n);
     const meta = built.paraMeta[n - 1];
     const showHeat = settings.heat === 'all' || (settings.heat === 'active' && activeNums.has(n));
-    const slices = isEditingHere
-      ? []
-      : paintParagraph(
-          blk.text,
-          blk.start,
-          review.leadingWs,
-          showHeat ? heatWindows : null,
-          windowThreshold,
-          quotesByPara.get(n) ?? [],
-        );
-
     return (
-      <div
+      <ParagraphRow
         key={n}
-        id={`doc-para-${n}`}
-        className="deai-rp"
-        data-para={n}
-        data-selected={review.isSelected(n) ? 'true' : 'false'}
-        data-active={activeNums.has(n) || review.activeParagraph === n ? 'true' : 'false'}
-        data-issue={info?.severity ?? 'none'}
-        data-editing={isEditingHere ? 'true' : 'false'}
-        data-composing={compose && n >= compose.from && n <= compose.to ? 'true' : 'false'}
-        onMouseEnter={() => {
-          onRowMouseEnter(n);
-          setHover([], itemsByParaForHover.get(n) ?? []);
-        }}
-        onMouseLeave={() => setHover([], [])}
-      >
-        <div
-          className="deai-rp-gutter"
-          onMouseDown={(e) => onGutterMouseDown(e, n)}
-          title="单击选中 / 拖动连选 / Shift+单击扩展选区"
-        >
-          {settings.showNumbers && <span className="deai-rp-num">{n}</span>}
-          <span className="deai-rp-heat" data-issue={info?.severity ?? meta?.heat ?? 'none'} />
-          <span className="deai-rp-check" aria-hidden />
-        </div>
-        <div className="deai-rp-body">
-          {isEditingHere && editing ? (
-            <InlineRangeEditor
-              value={editing.draft}
-              onChange={review.setEditDraft}
-              onSave={review.saveEdit}
-              onCancel={review.cancelEdit}
-            />
-          ) : (
-            <p
-              className="deai-rp-text"
-              onClick={(e) => {
-                if (e.metaKey || e.ctrlKey) {
-                  e.preventDefault();
-                  review.toggleParagraph(n);
-                  return;
-                }
-                if (e.shiftKey && review.selectedNums.length > 0) {
-                  const sel = window.getSelection();
-                  if (!sel || sel.isCollapsed) {
-                    review.extendSelectionTo(n);
-                    return;
-                  }
-                }
-                const sel = window.getSelection();
-                if (sel && !sel.isCollapsed) return;
-                review.focusParagraph(n);
-              }}
-              onDoubleClick={(e) => {
-                e.preventDefault();
-                window.getSelection()?.removeAllRanges();
-                setTip(null);
-                review.startEdit(n);
-              }}
-            >
-              {slices.map((sl, idx) =>
-                sl.heat === 'none' && !sl.note ? (
-                  <span key={idx}>{sl.text}</span>
-                ) : (
-                  <mark
-                    key={idx}
-                    className="deai-rp-mark"
-                    data-heat={sl.heat}
-                    data-note={sl.note ? 'true' : 'false'}
-                    title={
-                      sl.aiProb !== undefined ? `局部 AI 概率 ${sl.aiProb.toFixed(2)}` : '批注引用'
-                    }
-                  >
-                    {sl.text}
-                  </mark>
-                ),
-              )}
-            </p>
-          )}
-        </div>
-      </div>
+        n={n}
+        text={blk.text}
+        start={blk.start}
+        leadingWs={review.leadingWs}
+        heatWindows={showHeat ? heatWindows : null}
+        windowThreshold={windowThreshold}
+        quotes={quotesByPara.get(n) ?? EMPTY_QUOTES}
+        isSelected={review.isSelected(n)}
+        isActive={activeNums.has(n) || review.activeParagraph === n}
+        issue={info?.severity ?? 'none'}
+        heatIssue={info?.severity ?? meta?.heat ?? 'none'}
+        isComposing={Boolean(compose && n >= compose.from && n <= compose.to)}
+        showNumbers={settings.showNumbers}
+        editDraft={isEditingHere && editing ? editing.draft : null}
+        actions={rowActions}
+      />
     );
   };
 
@@ -596,3 +575,121 @@ export function DocumentCanvas({
     </div>
   );
 }
+
+type PaintArgs = Parameters<typeof paintParagraph>;
+
+const EMPTY_QUOTES: PaintArgs[5] = [];
+
+interface RowActions {
+  mouseEnter: (n: number) => void;
+  mouseLeave: () => void;
+  gutterMouseDown: (e: ReactMouseEvent, n: number) => void;
+  textClick: (e: ReactMouseEvent, n: number) => void;
+  textDoubleClick: (e: ReactMouseEvent, n: number) => void;
+  setEditDraft: (v: string) => void;
+  saveEdit: () => void;
+  cancelEdit: () => void;
+}
+
+interface ParagraphRowProps {
+  n: number;
+  text: string;
+  start: number;
+  leadingWs: PaintArgs[2];
+  heatWindows: PaintArgs[3];
+  windowThreshold: number;
+  quotes: PaintArgs[5];
+  isSelected: boolean;
+  isActive: boolean;
+  issue: string;
+  heatIssue: string;
+  isComposing: boolean;
+  showNumbers: boolean;
+  /** Draft text when this paragraph is being edited in place, otherwise null. */
+  editDraft: string | null;
+  actions: RowActions;
+}
+
+/** One paragraph of the reader. Memoized: re-renders only when its own inputs change. */
+const ParagraphRow = memo(function ParagraphRow({
+  n,
+  text,
+  start,
+  leadingWs,
+  heatWindows,
+  windowThreshold,
+  quotes,
+  isSelected,
+  isActive,
+  issue,
+  heatIssue,
+  isComposing,
+  showNumbers,
+  editDraft,
+  actions,
+}: ParagraphRowProps) {
+  const isEditing = editDraft !== null;
+  const slices = useMemo(
+    () =>
+      isEditing ? [] : paintParagraph(text, start, leadingWs, heatWindows, windowThreshold, quotes),
+    [isEditing, text, start, leadingWs, heatWindows, windowThreshold, quotes],
+  );
+  return (
+    <div
+      id={`doc-para-${n}`}
+      className="deai-rp"
+      data-para={n}
+      data-selected={isSelected ? 'true' : 'false'}
+      data-active={isActive ? 'true' : 'false'}
+      data-issue={issue}
+      data-editing={isEditing ? 'true' : 'false'}
+      data-composing={isComposing ? 'true' : 'false'}
+      onMouseEnter={() => actions.mouseEnter(n)}
+      onMouseLeave={actions.mouseLeave}
+    >
+      <div
+        className="deai-rp-gutter"
+        onMouseDown={(e) => actions.gutterMouseDown(e, n)}
+        title="单击选中 / 拖动连选 / Shift+单击扩展选区"
+      >
+        {showNumbers && <span className="deai-rp-num">{n}</span>}
+        <span className="deai-rp-heat" data-issue={heatIssue} />
+        <span className="deai-rp-check" aria-hidden />
+      </div>
+      <div className="deai-rp-body">
+        {isEditing ? (
+          <InlineRangeEditor
+            value={editDraft}
+            onChange={actions.setEditDraft}
+            onSave={actions.saveEdit}
+            onCancel={actions.cancelEdit}
+          />
+        ) : (
+          <p
+            className="deai-rp-text"
+            onClick={(e) => actions.textClick(e, n)}
+            onDoubleClick={(e) => actions.textDoubleClick(e, n)}
+          >
+            {slices.map((sl, idx) =>
+              sl.heat === 'none' && !sl.note ? (
+                <span key={idx}>{sl.text}</span>
+              ) : (
+                <mark
+                  key={idx}
+                  className="deai-rp-mark"
+                  data-heat={sl.heat}
+                  data-note={sl.note ? 'true' : 'false'}
+                  title={
+                    sl.aiProb !== undefined ? `局部 AI 概率 ${sl.aiProb.toFixed(2)}` : '批注引用'
+                  }
+                >
+                  {sl.text}
+                </mark>
+              ),
+            )}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+});

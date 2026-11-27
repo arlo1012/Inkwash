@@ -82,7 +82,12 @@ export default function ShellSideNavWorkbench({
   const [renamingProject, setRenamingProject] = useState<{ id: string; title: string } | null>(
     null,
   );
-  const [chatDraft, setChatDraft] = useState('');
+  // The composer owns its text; the page only keeps a copy (ref) so it survives the pane
+  // unmounting (E03). Keeping it out of state means typing never re-renders the workbench.
+  const chatDraftRef = useRef('');
+  const setChatDraft = useCallback((v: string) => {
+    chatDraftRef.current = v;
+  }, []);
   const [chatContextNums, setChatContextNums] = useState<number[]>([]);
   const [chatFocusToken, setChatFocusToken] = useState(0);
   const [isChatHistoryOpen, setIsChatHistoryOpen] = useState(false);
@@ -94,6 +99,13 @@ export default function ShellSideNavWorkbench({
     minSize: 360,
     maxSize: 720,
     autoSaveId: 'deai-studio-inspector-width-v2',
+  });
+
+  const treeResize = useResizable({
+    defaultSize: 260,
+    minSize: 200,
+    maxSize: 560,
+    autoSaveId: 'deai-studio-filetree-width',
   });
 
   // E05: callback ref so the observer binds when the workbench actually mounts.
@@ -446,7 +458,7 @@ export default function ShellSideNavWorkbench({
       activeProfile={activeProfile}
       profiles={store.providerState.profiles}
       pendingApproval={agent.pendingApproval}
-      draft={chatDraft}
+      draft={chatDraftRef.current}
       onDraftChange={setChatDraft}
       contextNums={chatContextNums}
       onClearContext={() => setChatContextNums([])}
@@ -545,7 +557,25 @@ export default function ShellSideNavWorkbench({
         <div className="deai-shell-main">
           <div className="deai-shell-body">
             {/* Folder Project File Tree on the LEFT of the content area */}
-            {isFolderProject && <div className="deai-tree-desktop-slot">{renderFileTree()}</div>}
+            {isFolderProject && (
+              <>
+                <div
+                  className="deai-tree-desktop-slot"
+                  style={{ '--deai-tree-width': `${treeResize.size}px` } as CSSProperties}
+                >
+                  {renderFileTree()}
+                </div>
+                <span className="deai-tree-desktop-slot-handle">
+                  <ResizeHandle
+                    direction="horizontal"
+                    resizable={treeResize.props}
+                    pillPlacement="end"
+                    label="调整文件树宽度"
+                    className="deai-resize-handle"
+                  />
+                </span>
+              </>
+            )}
 
             {/* Center Workspace Canvas */}
             <section
@@ -756,89 +786,95 @@ export default function ShellSideNavWorkbench({
         </Drawer>
       )}
 
-      <BusinessSettingsDialog
-        isOpen={isSettingsOpen}
-        initialPanel={settingsPanel}
-        onOpenChange={setIsSettingsOpen}
-        projectMeta={activeMeta}
-        activeDocument={activeDoc}
-        fsPermission={store.fs.permission}
-        hasWorkspaceDir={store.fs.hasWorkspaceDir}
-        executionMode={store.executionMode}
-        maxLoopSteps={store.maxLoopSteps}
-        autoRescan={store.autoRescan}
-        profiles={store.providerState.profiles}
-        activeProfileId={store.providerState.activeProfileId}
-        themeMode={themeMode}
-        isChatOpen={isInspectorOpen}
-        capabilities={capabilities}
-        onSaveProfiles={store.saveProfiles}
-        onChangePolicy={store.updatePolicy}
-        onResetFilePolicyOverride={store.resetFilePolicyOverride}
-        onChangeExecutionMode={store.changeExecutionMode}
-        onChangeMaxLoopSteps={store.changeMaxLoopSteps}
-        onChangeAutoRescan={store.changeAutoRescan}
-        onUpdateProjectMeta={store.updateProjectMeta}
-        onGrantFsPermission={async () => {
-          const ok = await store.fs.grantPermission(activeMeta);
-          if (ok) await store.switchProject(activeMeta.id);
-        }}
-        onAttachCompanionDir={async () => {
-          try {
-            const ok = await store.fs.attachCompanionDir(activeMeta);
-            if (ok) {
-              await store.updateProjectMeta({ useHiddenWorkspace: true });
-              const backed = await store.backupActiveToHidden();
+      {isSettingsOpen && (
+        <BusinessSettingsDialog
+          isOpen={isSettingsOpen}
+          initialPanel={settingsPanel}
+          onOpenChange={setIsSettingsOpen}
+          projectMeta={activeMeta}
+          activeDocument={activeDoc}
+          fsPermission={store.fs.permission}
+          hasWorkspaceDir={store.fs.hasWorkspaceDir}
+          executionMode={store.executionMode}
+          maxLoopSteps={store.maxLoopSteps}
+          autoRescan={store.autoRescan}
+          profiles={store.providerState.profiles}
+          activeProfileId={store.providerState.activeProfileId}
+          themeMode={themeMode}
+          isChatOpen={isInspectorOpen}
+          capabilities={capabilities}
+          onSaveProfiles={store.saveProfiles}
+          onChangePolicy={store.updatePolicy}
+          onResetFilePolicyOverride={store.resetFilePolicyOverride}
+          onChangeExecutionMode={store.changeExecutionMode}
+          onChangeMaxLoopSteps={store.changeMaxLoopSteps}
+          onChangeAutoRescan={store.changeAutoRescan}
+          onUpdateProjectMeta={store.updateProjectMeta}
+          onGrantFsPermission={async () => {
+            const ok = await store.fs.grantPermission(activeMeta);
+            if (ok) await store.switchProject(activeMeta.id);
+          }}
+          onAttachCompanionDir={async () => {
+            try {
+              const ok = await store.fs.attachCompanionDir(activeMeta);
+              if (ok) {
+                await store.updateProjectMeta({ useHiddenWorkspace: true });
+                const backed = await store.backupActiveToHidden();
+                showToast({
+                  body: backed
+                    ? '已启用 .deai-studio/ 隐藏工作区，并备份了当前文稿的历史与对话'
+                    : '已启用隐藏工作区，但当前文稿备份失败，请检查目录写入权限',
+                  uniqueID: 'hidden-ok',
+                });
+              }
+            } catch (err) {
+              if (err instanceof DOMException && err.name === 'AbortError') return;
               showToast({
-                body: backed
-                  ? '已启用 .deai-studio/ 隐藏工作区，并备份了当前文稿的历史与对话'
-                  : '已启用隐藏工作区，但当前文稿备份失败，请检查目录写入权限',
-                uniqueID: 'hidden-ok',
+                body: err instanceof Error ? err.message : '目录授权失败',
+                uniqueID: 'hidden-err',
               });
             }
-          } catch (err) {
-            if (err instanceof DOMException && err.name === 'AbortError') return;
-            showToast({
-              body: err instanceof Error ? err.message : '目录授权失败',
-              uniqueID: 'hidden-err',
-            });
-          }
-        }}
-        onUpdateEntities={store.updateKnownEntities}
-        onChangeThemeMode={onChangeThemeMode}
-        onToggleChatOpen={setIsInspectorOpen}
-        onRequireLogin={onRequireLogin}
-        onLogout={() => void handleLogout()}
-      />
+          }}
+          onUpdateEntities={store.updateKnownEntities}
+          onChangeThemeMode={onChangeThemeMode}
+          onToggleChatOpen={setIsInspectorOpen}
+          onRequireLogin={onRequireLogin}
+          onLogout={() => void handleLogout()}
+        />
+      )}
 
-      <NewProjectDialog
-        isOpen={isNewProjectOpen}
-        onOpenChange={setIsNewProjectOpen}
-        onCreateManual={async (title, content) => {
-          const created = await store.createManualProject(title, content);
-          setIsNewProjectOpen(false);
-          setSection('article');
-          showToast({ body: `已创建手动文稿「${created.title}」`, uniqueID: 'new-manual' });
-        }}
-        onCreateLinkedFile={async (params) => {
-          const created = await store.createLinkedFileProject(params);
-          setIsNewProjectOpen(false);
-          setSection('article');
-          showToast({ body: `已关联本地文件「${created.title}」`, uniqueID: 'new-file' });
-        }}
-        onCreateLinkedFolder={async (params) => {
-          const created = await store.createLinkedFolderProject(params);
-          setIsNewProjectOpen(false);
-          setSection('article');
-          showToast({ body: `已关联本地文件夹「${created.title}」`, uniqueID: 'new-folder' });
-        }}
-      />
+      {isNewProjectOpen && (
+        <NewProjectDialog
+          isOpen={isNewProjectOpen}
+          onOpenChange={setIsNewProjectOpen}
+          onCreateManual={async (title, content) => {
+            const created = await store.createManualProject(title, content);
+            setIsNewProjectOpen(false);
+            setSection('article');
+            showToast({ body: `已创建手动文稿「${created.title}」`, uniqueID: 'new-manual' });
+          }}
+          onCreateLinkedFile={async (params) => {
+            const created = await store.createLinkedFileProject(params);
+            setIsNewProjectOpen(false);
+            setSection('article');
+            showToast({ body: `已关联本地文件「${created.title}」`, uniqueID: 'new-file' });
+          }}
+          onCreateLinkedFolder={async (params) => {
+            const created = await store.createLinkedFolderProject(params);
+            setIsNewProjectOpen(false);
+            setSection('article');
+            showToast({ body: `已关联本地文件夹「${created.title}」`, uniqueID: 'new-folder' });
+          }}
+        />
+      )}
 
-      <RenameProjectDialog
-        project={renamingProject}
-        onClose={() => setRenamingProject(null)}
-        onConfirm={store.renameProject}
-      />
+      {renamingProject && (
+        <RenameProjectDialog
+          project={renamingProject}
+          onClose={() => setRenamingProject(null)}
+          onConfirm={store.renameProject}
+        />
+      )}
     </div>
   );
 }

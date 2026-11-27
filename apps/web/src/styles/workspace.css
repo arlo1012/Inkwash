@@ -64,28 +64,6 @@ li {
   color: var(--color-text-secondary);
 }
 
-.deai-subtle-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 0;
-  border: none;
-  background: transparent;
-  color: var(--color-text-secondary);
-  font: inherit;
-  font-size: 13.5px;
-  line-height: 1.5;
-  cursor: pointer;
-  text-align: left;
-  transition: color 140ms ease;
-}
-
-.deai-subtle-link:hover {
-  color: var(--color-text-primary);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
 .deai-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 13px;
@@ -189,11 +167,6 @@ li {
   font-weight: 600;
 }
 
-.deai-stat-mod {
-  color: #1d4ed8;
-  font-weight: 600;
-}
-
 /* Balanced reading / editor column & airy open empty hero */
 .deai-reading-shell {
   width: 100%;
@@ -217,7 +190,7 @@ li {
  * Folder Project File Tree (left side of main content area)
  * ============================================================================ */
 .deai-tree-desktop-slot {
-  width: 248px;
+  width: var(--deai-tree-width, 260px);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -228,6 +201,11 @@ li {
 
 .deai-tree-mobile-trigger {
   display: none;
+}
+
+.deai-tree-desktop-slot-handle {
+  display: flex;
+  flex-shrink: 0;
 }
 
 .deai-file-tree-pane {
@@ -252,46 +230,52 @@ li {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px 6px;
+  padding: 6px 6px 12px;
 }
 
-.deai-tree-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--color-text-primary);
-  font: inherit;
-  font-size: 14px;
-  text-align: left;
-  cursor: pointer;
-  min-block-size: 34px;
+.deai-tree-search {
+  flex-shrink: 0;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border);
 }
 
-.deai-tree-row:hover:not(:disabled) {
-  background-color: var(--color-background-muted);
+.deai-tree-count {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
-.deai-tree-row[data-active='true'] {
-  background-color: var(--color-background-interactive-selected, rgba(59, 130, 246, 0.14));
-  font-weight: 600;
+/* A dot on the filter icon when the extension filter is not the default. */
+.deai-tree-filter-trigger {
+  position: relative;
+  display: inline-flex;
 }
 
-.deai-tree-row:disabled {
-  opacity: 0.48;
-  cursor: not-allowed;
+.deai-tree-filter-trigger[data-custom='true']::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background-color: var(--color-accent);
+  pointer-events: none;
 }
 
 .deai-tree-label {
-  flex: 1;
+  display: block;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Let TreeList rows truncate long file names instead of overflowing into the status dot. */
+.deai-file-tree-pane .astryx-tree-list-item-label {
+  min-width: 0;
+  overflow: hidden;
 }
 
 .deai-tree-indicators {
@@ -334,8 +318,7 @@ li {
   background-color: var(--color-background-surface);
 }
 
-.deai-inspector-pane,
-.deai-chat-pane {
+.deai-inspector-pane {
   width: var(--deai-inspector-width, 440px);
   flex-shrink: 0;
   min-width: 0;
@@ -345,18 +328,6 @@ li {
   border-left: 1px solid var(--color-border);
   background-color: var(--color-background-surface);
   overflow: hidden;
-}
-
-.deai-chat-empty-state {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 28px 20px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: 12px;
 }
 
 .deai-resize-handle {
@@ -381,7 +352,8 @@ li {
 
 /* Collapse inline folder tree to drawer below 1100px */
 @container workspace (max-width: 1100px) {
-  .deai-tree-desktop-slot {
+  .deai-tree-desktop-slot,
+  .deai-tree-desktop-slot-handle {
     display: none;
   }
   .deai-tree-mobile-trigger {
@@ -401,8 +373,7 @@ li {
     flex-direction: column;
   }
   .deai-main-pane,
-  .deai-inspector-pane,
-  .deai-chat-pane {
+  .deai-inspector-pane {
     width: 100% !important;
     flex: 1;
     border-left: none;
@@ -601,307 +572,6 @@ li {
   color: var(--color-text-secondary);
 }
 
-.deai-doc-canvas {
-  padding: 24px 28px 64px;
-}
-
-.deai-fidelity-notice {
-  max-width: 740px;
-  margin: 0 auto 14px;
-  padding: 9px 14px;
-  border-radius: 8px;
-  border: 1px solid rgba(217, 119, 6, 0.3);
-  background-color: rgba(217, 119, 6, 0.06);
-  font-size: 13.5px;
-  line-height: 1.55;
-  color: var(--color-text-primary);
-}
-
-.deai-mode-toggle-slot {
-  display: inline-flex;
-  min-width: 106px;
-  justify-content: center;
-}
-
-/* Pure Centered Editorial Reading Sheet (tight, comfortable book rhythm) */
-.deai-editorial-sheet {
-  width: 100%;
-  max-width: 820px;
-  margin-inline: auto;
-}
-
-.deai-doc-clean-group {
-  display: flex;
-  flex-direction: column;
-}
-
-/* Whisper-quiet 2.5px left hairline indicator for annotated ranges (zero loud color slabs!) */
-.deai-doc-annotated-group {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-}
-
-.deai-doc-annotated-group::before {
-  content: '';
-  position: absolute;
-  left: 60px;
-  right: 84px;
-  top: 2px;
-  bottom: 5px;
-  border-left: 2.5px solid #d97706;
-  border-radius: 0 6px 6px 0;
-  background-color: transparent;
-  pointer-events: none;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease;
-}
-
-.deai-doc-annotated-group[data-severity='hot']::before {
-  border-left-color: #dc2626;
-}
-
-.deai-doc-annotated-group[data-severity='note']::before {
-  border-left-color: #3b82f6;
-}
-
-.deai-doc-annotated-group:hover::before {
-  background-color: rgba(217, 119, 6, 0.035);
-}
-
-.deai-doc-annotated-group[data-severity='hot']:hover::before {
-  background-color: rgba(220, 38, 38, 0.035);
-}
-
-.deai-doc-annotated-group[data-severity='note']:hover::before {
-  background-color: rgba(59, 130, 246, 0.035);
-}
-
-.deai-doc-annotated-group[data-active='true']::before {
-  background-color: rgba(217, 119, 6, 0.065);
-}
-
-.deai-doc-annotated-group[data-severity='hot'][data-active='true']::before {
-  background-color: rgba(220, 38, 38, 0.06);
-}
-
-.deai-doc-annotated-group[data-severity='note'][data-active='true']::before {
-  background-color: rgba(59, 130, 246, 0.06);
-}
-
-/* Compact, natural novel paragraph cadence (3px row gap + 2px vertical padding) */
-.deai-doc-para-row {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin-bottom: 3px;
-}
-
-/* Always-visible paragraph number; Astryx CheckboxInput shown ONLY on hover or when checked */
-.deai-doc-para-gutter {
-  width: 52px;
-  flex-shrink: 0;
-  height: 27px;
-  margin-top: 2px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 5px;
-}
-
-.deai-doc-para-cb {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 110ms ease;
-}
-
-.deai-doc-para-row:hover .deai-doc-para-cb,
-.deai-doc-para-row:focus-within .deai-doc-para-cb,
-.deai-doc-para-cb[data-checked='true'] {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.deai-doc-para-num {
-  min-width: 22px;
-  padding: 2px 3px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  text-align: right;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-secondary);
-  opacity: 0.55;
-  cursor: pointer;
-  user-select: none;
-  transition:
-    opacity 110ms ease,
-    background-color 110ms ease,
-    color 110ms ease;
-}
-
-.deai-doc-para-num:hover,
-.deai-doc-para-row:hover .deai-doc-para-num,
-.deai-doc-para-row[data-selected='true'] .deai-doc-para-num {
-  opacity: 1;
-  color: var(--color-text-primary);
-}
-
-.deai-doc-para-num:hover {
-  background-color: var(--color-background-muted);
-}
-
-.deai-doc-para-content {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  padding-left: 8px;
-  border-radius: 6px;
-  transition: background-color 110ms ease;
-}
-
-.deai-doc-para-row[data-selected='true'] .deai-doc-para-content,
-.deai-doc-para-row[data-composing='true'] .deai-doc-para-content {
-  background-color: rgba(59, 130, 246, 0.075);
-}
-
-/* Identical typography metrics between reading <p> and inline <textarea> -> ZERO height jump */
-.deai-doc-para-text,
-.deai-inline-para-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  margin: 0;
-  padding: 2px 10px;
-  font-family: inherit;
-  font-size: 15.5px;
-  line-height: 1.72;
-  color: var(--color-text-primary);
-  white-space: pre-wrap;
-  word-break: break-word;
-  border-radius: 6px;
-}
-
-.deai-doc-para-text {
-  cursor: text;
-}
-
-.deai-doc-para-text:hover {
-  background-color: rgba(128, 128, 128, 0.05);
-}
-
-.deai-inline-para-active {
-  display: block;
-  border: none;
-  outline: 1.5px solid #3b82f6;
-  outline-offset: -1px;
-  background-color: rgba(59, 130, 246, 0.045);
-  resize: none;
-  overflow: hidden;
-}
-
-/* Slim Right-Edge Quiet Marker Slot (never overlaps prose) */
-.deai-doc-para-trail {
-  width: 76px;
-  flex-shrink: 0;
-  min-height: 27px;
-  margin-top: 2px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-}
-
-.deai-doc-marker-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--color-border);
-  background-color: var(--color-background-surface);
-  color: var(--color-text-secondary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.4;
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    border-color 120ms ease,
-    background-color 120ms ease,
-    color 120ms ease;
-}
-
-.deai-doc-marker-pill:hover,
-.deai-doc-marker-pill[data-active='true'] {
-  color: var(--color-text-primary);
-  border-color: var(--color-border-emphasized);
-  background-color: var(--color-background-muted);
-}
-
-.deai-doc-marker-pill[data-severity='hot'][data-active='true'] {
-  border-color: rgba(220, 38, 38, 0.45);
-  background-color: rgba(220, 38, 38, 0.08);
-  color: #b91c1c;
-}
-
-.deai-doc-marker-pill[data-severity='note'][data-active='true'] {
-  border-color: rgba(59, 130, 246, 0.45);
-  background-color: rgba(59, 130, 246, 0.08);
-  color: #1d4ed8;
-}
-
-.deai-doc-marker-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background-color: #d97706;
-  flex-shrink: 0;
-}
-
-.deai-doc-marker-dot[data-severity='hot'] {
-  background-color: #dc2626;
-}
-
-.deai-doc-marker-dot[data-severity='note'] {
-  background-color: #3b82f6;
-}
-
-.deai-quick-note-trigger {
-  opacity: 0;
-  padding: 2px 7px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--color-text-secondary);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    opacity 110ms ease,
-    background-color 110ms ease,
-    color 110ms ease;
-}
-
-.deai-doc-para-row:hover .deai-quick-note-trigger,
-.deai-quick-note-trigger:focus-visible {
-  opacity: 1;
-}
-
-.deai-quick-note-trigger:hover {
-  color: var(--color-text-primary);
-  background-color: var(--color-background-muted);
-  border-color: var(--color-border);
-}
-
 /* ============================================================================
  * Unified Right Inspector Sidebar (Review Annotations & AI Assistant)
  * ============================================================================ */
@@ -1001,29 +671,6 @@ li {
   font-size: 13px;
   font-weight: 500;
   color: #b45309;
-}
-
-.deai-batch-footer {
-  padding: 10px 20px;
-  border-top: 1px solid var(--color-border);
-  background-color: var(--color-background-surface);
-  flex-shrink: 0;
-}
-
-.deai-hot-window-mark {
-  background-color: rgba(220, 38, 38, 0.09);
-  border-bottom: 1.5px solid rgba(220, 38, 38, 0.45);
-  border-radius: 2px;
-  padding: 0 1px;
-  color: inherit;
-}
-
-.deai-warn-window-mark {
-  background-color: rgba(217, 119, 6, 0.1);
-  border-bottom: 1.5px solid rgba(217, 119, 6, 0.42);
-  border-radius: 2px;
-  padding: 0 1px;
-  color: inherit;
 }
 
 /* ============================================================================

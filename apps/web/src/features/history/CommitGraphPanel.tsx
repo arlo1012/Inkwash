@@ -7,6 +7,7 @@ import {
   MagnifyingGlassIcon,
 } from '@heroicons/react/24/outline';
 import { Badge } from '@astryxdesign/core/Badge';
+import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
@@ -54,6 +55,8 @@ function formatCompactTime(iso: string): string {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+const PREVIEW_HUNK_LIMIT = 40;
+
 export function CommitGraphPanel({
   project,
   onRestoreRevision,
@@ -63,6 +66,13 @@ export function CommitGraphPanel({
 }: CommitGraphPanelProps) {
   const [search, setSearch] = useState('');
   const [selectedRevId, setSelectedRevId] = useState<string>(project.headRevisionId);
+  /** Preview renders at most this many changed blocks until expanded (large rewrites). */
+  const [previewLimit, setPreviewLimit] = useState(PREVIEW_HUNK_LIMIT);
+  const [prevSelected, setPrevSelected] = useState(selectedRevId);
+  if (prevSelected !== selectedRevId) {
+    setPrevSelected(selectedRevId);
+    setPreviewLimit(PREVIEW_HUNK_LIMIT);
+  }
   const importRef = useRef<HTMLInputElement | null>(null);
 
   const versionMap = useMemo(() => buildVersionNumberMap(project), [project]);
@@ -94,6 +104,15 @@ export function CommitGraphPanel({
   const previewDiff = useMemo(
     () => (parentRev ? computeArticleDiff(parentRev, selectedRev, project.knownEntities) : null),
     [parentRev, project.knownEntities, selectedRev],
+  );
+  const previewHunks = useMemo(
+    () =>
+      !previewDiff
+        ? []
+        : previewDiff.stats.changedHunks > 0
+          ? previewDiff.hunks.filter((h) => h.status !== 'unchanged')
+          : previewDiff.hunks.slice(0, 6),
+    [previewDiff],
   );
 
   const handleExportBundle = () => {
@@ -298,16 +317,19 @@ export function CommitGraphPanel({
 
         {parentRev && previewDiff && (
           <div className="deai-history-preview-scroll">
+            {previewHunks.length > previewLimit && (
+              <Banner
+                status="info"
+                title={`本次共 ${previewHunks.length} 处变动，预览先显示前 ${previewLimit} 处`}
+                description="完整内容可用「全屏双栏对比」查看，或在下方展开全部。"
+              />
+            )}
             <IdeaDiffGrid
               baseRev={parentRev}
               targetRev={selectedRev}
               baseLabel={parentTag ?? undefined}
               targetLabel={selectedTag}
-              hunks={
-                previewDiff.stats.changedHunks > 0
-                  ? previewDiff.hunks.filter((h) => h.status !== 'unchanged')
-                  : previewDiff.hunks.slice(0, 6)
-              }
+              hunks={previewHunks.slice(0, previewLimit)}
               layoutMode="split"
               activeChangeHunkId={null}
               canRevert={Boolean(onRevertHunk && selectedRev.id === project.headRevisionId)}
@@ -323,6 +345,15 @@ export function CommitGraphPanel({
                   : undefined
               }
             />
+            {previewHunks.length > previewLimit && (
+              <HStack hAlign="center" style={{ padding: 12 }}>
+                <Button
+                  label={`显示其余 ${previewHunks.length - previewLimit} 处`}
+                  variant="secondary"
+                  onClick={() => setPreviewLimit(Number.POSITIVE_INFINITY)}
+                />
+              </HStack>
+            )}
           </div>
         )}
       </div>

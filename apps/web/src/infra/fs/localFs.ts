@@ -194,10 +194,60 @@ function fileExtension(name: string): string {
   return idx > 0 ? name.slice(idx).toLowerCase() : '';
 }
 
+const CN_DIGITS: Record<string, number> = {
+  零: 0,
+  〇: 0,
+  一: 1,
+  二: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+};
+const CN_UNITS: Record<string, number> = { 十: 10, 百: 100, 千: 1000, 万: 10000 };
+
+/** Parses a Chinese numeral run such as 十二 / 一百零五 / 两千; returns null if malformed. */
+export function parseChineseNumeral(text: string): number | null {
+  let total = 0;
+  let section = 0;
+  let digit: number | null = null;
+  for (const ch of text) {
+    if (ch in CN_DIGITS) {
+      digit = CN_DIGITS[ch]!;
+    } else if (ch in CN_UNITS) {
+      const unit = CN_UNITS[ch]!;
+      if (unit === 10000) {
+        total += (section + (digit ?? 0)) * unit;
+        section = 0;
+      } else {
+        section += (digit ?? 1) * unit; // 十二 → 12
+      }
+      digit = null;
+    } else {
+      return null;
+    }
+  }
+  return total + section + (digit ?? 0);
+}
+
+/** Sort key where Chinese numerals become digits, so 第二卷 < 第十卷 and 第一卷 < 第二卷. */
+function naturalKey(name: string): string {
+  return name.replace(/[零〇一二两三四五六七八九十百千万]+/g, (run) => {
+    const n = parseChineseNumeral(run);
+    return n === null ? run : String(n);
+  });
+}
+
 function sortNodes(nodes: FsNode[]): FsNode[] {
   return [...nodes].sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === 'dir' ? -1 : 1;
-    return COLLATOR.compare(a.name, b.name);
+    return (
+      COLLATOR.compare(naturalKey(a.name), naturalKey(b.name)) || COLLATOR.compare(a.name, b.name)
+    );
   });
 }
 

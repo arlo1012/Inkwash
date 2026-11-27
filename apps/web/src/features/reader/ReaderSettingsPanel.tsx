@@ -1,3 +1,5 @@
+import { memo } from 'react';
+import { useStableCallbacks } from '../../lib/useStableCallbacks';
 import { Button } from '@astryxdesign/core/Button';
 import { VStack } from '@astryxdesign/core/Layout';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
@@ -22,7 +24,11 @@ export interface ReaderSettingsPanelProps {
 const THEMES: ReaderTheme[] = ['paper', 'white', 'green', 'sepia', 'night'];
 
 /** Web-novel style reading preferences (typography, page width, background, review overlays). */
-export function ReaderSettingsPanel({ settings, onChange, onReset }: ReaderSettingsPanelProps) {
+const ReaderSettingsPanelInner = memo(function ReaderSettingsPanelInner({
+  settings,
+  onChange,
+  onReset,
+}: ReaderSettingsPanelProps) {
   return (
     <VStack gap={3} style={{ width: 300 }}>
       <div className="deai-reader-setting-row">
@@ -154,4 +160,9 @@ export function ReaderSettingsPanel({ settings, onChange, onReset }: ReaderSetti
       <Button label="恢复默认" variant="ghost" size="sm" onClick={onReset} />
     </VStack>
   );
+});
+
+/** Lives inside an always-mounted popover, so keep it from re-rendering with the editor. */
+export function ReaderSettingsPanel(props: ReaderSettingsPanelProps) {
+  return <ReaderSettingsPanelInner {...useStableCallbacks(props)} />;
 }

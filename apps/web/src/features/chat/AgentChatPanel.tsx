@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type FC } from 'react';
+import { memo, useEffect, useMemo, useRef, type FC } from 'react';
 import { AssistantRuntimeProvider, useAui, useAuiState } from '@assistant-ui/react';
 import {
   ListChecksIcon,
@@ -32,6 +32,7 @@ import {
 import type { ChatBook } from './chatThreads';
 import { DeaiModelSelector } from './DeaiModelSelector';
 import { useDeaiChatRuntime } from './useDeaiChatRuntime';
+import { useStableCallbacks } from '../../lib/useStableCallbacks';
 
 export interface AgentChatPanelProps {
   turns: ChatTurn[];
@@ -106,7 +107,7 @@ const ComposerBridge: FC<{
   return null;
 };
 
-export function AgentChatPanel(props: AgentChatPanelProps) {
+const AgentChatPanelInner = memo(function AgentChatPanelInner(props: AgentChatPanelProps) {
   const {
     turns,
     book,
@@ -214,6 +215,11 @@ export function AgentChatPanel(props: AgentChatPanelProps) {
       </ChatTurnLookupContext.Provider>
     </AssistantRuntimeProvider>
   );
+});
+
+/** Memoized: typing elsewhere or selecting paragraphs does not re-render the chat. */
+export function AgentChatPanel(props: AgentChatPanelProps) {
+  return <AgentChatPanelInner {...useStableCallbacks(props)} />;
 }
 
 type SlotState = { props: AgentChatPanelProps; hasContext: boolean; contextLabel: string };

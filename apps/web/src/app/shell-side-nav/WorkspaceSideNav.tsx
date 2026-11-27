@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import {
   ArrowsRightLeftIcon,
   ChartBarIcon,
@@ -25,6 +25,7 @@ import type { ProjectGroup } from '../../infra/storage/db';
 import type { SettingsPanelId } from '../settings-dialog/registry';
 import { NameDialog, type NameDialogRequest } from './NameDialog';
 import { ProjectNavItem } from './ProjectNavItem';
+import { useStableCallbacks } from '../../lib/useStableCallbacks';
 
 export type WorkspaceSection = 'article' | 'diff' | 'history' | 'diagnostics';
 
@@ -57,7 +58,7 @@ const VIEW_ITEMS: Array<{ id: WorkspaceSection; label: string; icon: typeof Docu
   { id: 'diagnostics', label: '收敛趋势', icon: ChartBarIcon },
 ];
 
-export function WorkspaceSideNav(props: WorkspaceSideNavProps) {
+const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: WorkspaceSideNavProps) {
   const {
     activeSection,
     projects,
@@ -278,4 +279,9 @@ export function WorkspaceSideNav(props: WorkspaceSideNavProps) {
       {confirm.element}
     </SideNav>
   );
+});
+
+/** Memoized side nav: re-renders only when its data changes, not on every workbench update. */
+export function WorkspaceSideNav(props: WorkspaceSideNavProps) {
+  return <WorkspaceSideNavInner {...useStableCallbacks(props)} />;
 }

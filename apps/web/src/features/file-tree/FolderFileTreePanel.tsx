@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
+  AdjustmentsHorizontalIcon,
   ArrowPathIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
+  ArrowsPointingInIcon,
+  ArrowsPointingOutIcon,
   DocumentTextIcon,
   FolderIcon,
   FolderOpenIcon,
@@ -13,10 +14,12 @@ import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { Popover } from '@astryxdesign/core/Popover';
 import { Selector } from '@astryxdesign/core/Selector';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
+import { TreeList, type TreeListItemData } from '@astryxdesign/core/TreeList';
 import { normalizeExtensions } from '@deai-studio/core';
 import type { FsNode } from '../../infra/fs/types';
 import type { FileScanBadge } from '../workspace/hooks/useWorkspaceStore';
@@ -67,6 +70,21 @@ function filterNodesByQuery(nodes: FsNode[], q: string): FsNode[] {
   return out;
 }
 
+function countFiles(node: FsNode): number {
+  if (node.kind === 'file') return 1;
+  return (node.children ?? []).reduce((n, c) => n + countFiles(c), 0);
+}
+
+function collectDirPaths(nodes: FsNode[], out: string[] = []): string[] {
+  for (const n of nodes) {
+    if (n.kind === 'dir') {
+      out.push(n.path);
+      if (n.children) collectDirPaths(n.children, out);
+    }
+  }
+  return out;
+}
+
 export function FolderFileTreePanel({
   folderName,
   nodes,
@@ -84,21 +102,14 @@ export function FolderFileTreePanel({
   const [search, setSearch] = useState('');
   const [customExtInput, setCustomExtInput] = useState('');
   const [isCustomSelected, setIsCustomSelected] = useState(false);
-  const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(() => new Set());
+  /** TreeList owns per-row expansion; this sets the initial state and remounts it on change. */
+  const [expandAll, setExpandAll] = useState(true);
+  const [treeEpoch, setTreeEpoch] = useState(0);
 
   const filteredNodes = useMemo(
     () => filterNodesByQuery(nodes, search.trim().toLowerCase()),
     [nodes, search],
   );
-
-  const toggleDir = (dirPath: string) => {
-    setCollapsedDirs((prev) => {
-      const next = new Set(prev);
-      if (next.has(dirPath)) next.delete(dirPath);
-      else next.add(dirPath);
-      return next;
-    });
-  };
 
   const matchedPreset = PRESET_FILTER_GROUPS.find(
     (g) =>
@@ -135,48 +146,46 @@ export function FolderFileTreePanel({
     }
   };
 
-  const renderTree = (list: FsNode[], depth: number) =>
+  const allDirPaths = useMemo(() => collectDirPaths(nodes), [nodes]);
+  const totalFiles = useMemo(() => nodes.reduce((n, c) => n + countFiles(c), 0), [nodes]);
+  const isFiltering = Boolean(search.trim());
+  const isDefaultFilter = matchedPreset?.key === 'md-txt';
+  const filterLabel = matchedPreset ? matchedPreset.label : allowedExtensions.join(', ');
+
+  const toItems = (list: FsNode[]): TreeListItemData[] =>
     list.map((node) => {
       if (node.kind === 'dir') {
-        const isCollapsed = collapsedDirs.has(node.path) && !search.trim();
-        return (
-          <div key={node.path}>
-            <button
-              type="button"
-              className="deai-tree-row"
-              style={{ paddingInlineStart: 8 + depth * 14 }}
-              onClick={() => toggleDir(node.path)}
-            >
-              <Icon icon={isCollapsed ? ChevronRightIcon : ChevronDownIcon} size="sm" />
-              <Icon icon={isCollapsed ? FolderIcon : FolderOpenIcon} size="sm" />
-              <span className="deai-tree-label">{node.name}</span>
-            </button>
-            {!isCollapsed && node.children && renderTree(node.children, depth + 1)}
-          </div>
-        );
+        return {
+          id: `d:${node.path}`,
+          label: (
+            <span className="deai-tree-label" title={node.path}>
+              {node.name}
+            </span>
+          ),
+          startContent: <Icon icon={FolderIcon} size="sm" color="secondary" />,
+          endContent: <span className="deai-tree-count">{countFiles(node)}</span>,
+          isExpanded: isFiltering || expandAll,
+          children: toItems(node.children ?? []),
+        };
       }
-
       const isActive = node.path === activeFilePath;
       const badge = fileBadges[node.path] ?? 'unscanned';
       const dotVariant = badge === 'clean' ? 'success' : badge === 'warn' ? 'warning' : 'neutral';
-
-      return (
-        <button
-          key={node.path}
-          type="button"
-          className="deai-tree-row"
-          data-active={isActive ? 'true' : 'false'}
-          disabled={isAgentRunning && !isActive}
-          title={
-            isAgentRunning && !isActive
-              ? '当前文件有对话助手正在执行，请等待完成或停止后再切换文件'
-              : node.path
-          }
-          style={{ paddingInlineStart: 22 + depth * 14 }}
-          onClick={() => onSelectFile(node.path)}
-        >
-          <Icon icon={DocumentTextIcon} size="sm" />
-          <span className="deai-tree-label">{node.name}</span>
+      const isLocked = isAgentRunning && !isActive;
+      return {
+        id: `f:${node.path}`,
+        label: (
+          <span
+            className="deai-tree-label"
+            title={
+              isLocked ? '当前文件有对话助手正在执行，请等待完成或停止后再切换文件' : node.path
+            }
+          >
+            {node.name}
+          </span>
+        ),
+        startContent: <Icon icon={DocumentTextIcon} size="sm" color="secondary" />,
+        endContent: (
           <span className="deai-tree-indicators">
             {isActive && isDirtyActiveFile && (
               <span className="deai-unsynced-dot" title="工作台修改尚未写回本地磁盘" />
@@ -186,9 +195,57 @@ export function FolderFileTreePanel({
               label={badge === 'clean' ? '已达标' : badge === 'warn' ? '待优化' : '未检测'}
             />
           </span>
-        </button>
-      );
+        ),
+        isSelected: isActive,
+        isDisabled: isLocked,
+        onClick: () => onSelectFile(node.path),
+      };
     });
+
+  const filterSettings = (
+    <VStack gap={2} style={{ width: 260 }}>
+      <Text type="body" weight="semibold">
+        显示哪些文件
+      </Text>
+      <Selector
+        label="文件后缀过滤"
+        isLabelHidden
+        size="sm"
+        width="100%"
+        value={selectedFilterKey}
+        options={FILTER_OPTIONS}
+        onChange={handleFilterChange}
+      />
+      {showCustomInput && (
+        <HStack gap={1} vAlign="center">
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <TextInput
+              label="自定义后缀"
+              isLabelHidden
+              size="sm"
+              width="100%"
+              placeholder={
+                !matchedPreset ? `当前：${allowedExtensions.join(', ')}` : '如 .md, .rst'
+              }
+              value={customExtInput}
+              onChange={setCustomExtInput}
+              onEnter={applyCustomExts}
+            />
+          </div>
+          <Button
+            label="应用"
+            size="sm"
+            variant="secondary"
+            isDisabled={!customExtInput.trim()}
+            onClick={applyCustomExts}
+          />
+        </HStack>
+      )}
+      <Text type="body" color="secondary">
+        已忽略以 . 开头的目录与隐藏工作区；修改后立即重新扫描目录。
+      </Text>
+    </VStack>
+  );
 
   return (
     <aside className="deai-file-tree-pane" aria-label="项目文件目录">
@@ -199,10 +256,39 @@ export function FolderFileTreePanel({
             {folderName}
           </span>
         </HStack>
-        <HStack gap={1} vAlign="center" style={{ flexShrink: 0 }}>
+        <HStack gap={0.5} vAlign="center" style={{ flexShrink: 0 }}>
           {permission === 'fallback' && <span className="deai-meta-text">只读</span>}
           <IconButton
+            label={expandAll ? '全部折叠' : '全部展开'}
+            tooltip={expandAll ? '全部折叠' : '全部展开'}
+            variant="ghost"
+            size="sm"
+            isDisabled={allDirPaths.length === 0}
+            icon={
+              <Icon icon={expandAll ? ArrowsPointingInIcon : ArrowsPointingOutIcon} size="sm" />
+            }
+            onClick={() => {
+              setExpandAll((v) => !v);
+              setTreeEpoch((n) => n + 1);
+            }}
+          />
+          <Popover label="文件过滤设置" placement="below" alignment="end" content={filterSettings}>
+            <span
+              className="deai-tree-filter-trigger"
+              data-custom={isDefaultFilter ? 'false' : 'true'}
+            >
+              <IconButton
+                label={`文件过滤：${filterLabel}`}
+                tooltip={`文件过滤：${filterLabel}`}
+                variant="ghost"
+                size="sm"
+                icon={<Icon icon={AdjustmentsHorizontalIcon} size="sm" />}
+              />
+            </span>
+          </Popover>
+          <IconButton
             label="刷新本地目录"
+            tooltip="刷新本地目录"
             variant="ghost"
             size="sm"
             icon={<Icon icon={ArrowPathIcon} size="sm" />}
@@ -211,18 +297,11 @@ export function FolderFileTreePanel({
         </HStack>
       </div>
 
-      <VStack
-        gap={1.5}
-        style={{
-          padding: '10px 12px',
-          borderBottom: '1px solid var(--color-border)',
-          flexShrink: 0,
-        }}
-      >
+      <div className="deai-tree-search">
         <TextInput
           label="筛选文件名"
           isLabelHidden
-          placeholder="搜索文件…"
+          placeholder={`搜索 ${totalFiles} 个文件…`}
           size="sm"
           width="100%"
           hasClear
@@ -230,43 +309,7 @@ export function FolderFileTreePanel({
           value={search}
           onChange={setSearch}
         />
-
-        <Selector
-          label="筛选文件后缀"
-          isLabelHidden
-          size="sm"
-          width="100%"
-          value={selectedFilterKey}
-          options={FILTER_OPTIONS}
-          onChange={handleFilterChange}
-        />
-
-        {showCustomInput && (
-          <HStack gap={1} vAlign="center">
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <TextInput
-                label="自定义后缀过滤"
-                isLabelHidden
-                size="sm"
-                width="100%"
-                placeholder={
-                  !matchedPreset ? `当前：${allowedExtensions.join(', ')}` : '如 .md, .rst'
-                }
-                value={customExtInput}
-                onChange={setCustomExtInput}
-                onEnter={applyCustomExts}
-              />
-            </div>
-            <Button
-              label="应用"
-              size="sm"
-              variant="secondary"
-              isDisabled={!customExtInput.trim()}
-              onClick={applyCustomExts}
-            />
-          </HStack>
-        )}
-      </VStack>
+      </div>
 
       <div className="deai-tree-scroll">
         {permission === 'prompt' || permission === 'denied' ? (
@@ -285,11 +328,18 @@ export function FolderFileTreePanel({
         ) : filteredNodes.length === 0 ? (
           <VStack gap={1} padding={3}>
             <Text type="body" color="secondary">
-              当前过滤条件（{allowedExtensions.join(', ')}）下暂无匹配文件。
+              {isFiltering
+                ? `没有文件名包含「${search.trim()}」的文件。`
+                : `当前过滤条件（${allowedExtensions.join(', ')}）下暂无匹配文件，可点右上角过滤图标调整。`}
             </Text>
           </VStack>
         ) : (
-          renderTree(filteredNodes, 0)
+          <TreeList
+            key={`${treeEpoch}:${isFiltering ? 'search' : 'browse'}`}
+            aria-label={folderName}
+            density="compact"
+            items={toItems(filteredNodes)}
+          />
         )}
       </div>
     </aside>
