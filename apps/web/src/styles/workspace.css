@@ -842,7 +842,7 @@ li {
 .deai-doc-marker-pill:hover,
 .deai-doc-marker-pill[data-active='true'] {
   color: var(--color-text-primary);
-  border-color: var(--color-border-emphasized));
+  border-color: var(--color-border-emphasized);
   background-color: var(--color-background-muted);
 }
 
@@ -1425,7 +1425,7 @@ li {
 }
 
 .deai-provider-item:hover {
-  border-color: var(--color-border-emphasized));
+  border-color: var(--color-border-emphasized);
 }
 
 .deai-provider-item[data-selected='true'] {
@@ -1513,7 +1513,7 @@ li {
 
 .deai-provider-preset-btn:hover {
   background-color: var(--color-background-muted);
-  border-color: var(--color-border-emphasized));
+  border-color: var(--color-border-emphasized);
 }
 
 .deai-provider-preset-top {
