@@ -140,9 +140,13 @@ export function ArticleWorkspace({
     [policy, scan],
   );
   const { paragraphs, review: built, selectedNums, selectedRanges, editing } = review;
-  const problemRanges = useMemo(
-    () => mergeParagraphNumbers(built.problemNums),
-    [built.problemNums],
+  const aiProblemNums = useMemo(
+    () => [...new Set(built.aiItems.flatMap((it) => it.nums))].sort((a, b) => a - b),
+    [built.aiItems],
+  );
+  const aiProblemRanges = useMemo(
+    () => mergeParagraphNumbers(aiProblemNums),
+    [aiProblemNums],
   );
 
   const [filter, setFilter] = useState<ReviewFilter>('all');
@@ -571,10 +575,10 @@ export function ArticleWorkspace({
                 onClick={review.selectAllProblems}
               />
             )}
-            {!isBusy && liveRouting && !liveRouting.targetMet && built.problemNums.length > 0 && (
+            {!isBusy && liveRouting && !liveRouting.targetMet && aiProblemNums.length > 0 && (
               <Button
                 label={
-                  policy.deaiMode === 'engine-auto' && problemRanges.length <= 12
+                  policy.deaiMode === 'engine-auto' && aiProblemRanges.length <= 12
                     ? '一键精修'
                     : '助手精修'
                 }
@@ -583,7 +587,7 @@ export function ArticleWorkspace({
                 icon={
                   <Icon
                     icon={
-                      policy.deaiMode === 'engine-auto' && problemRanges.length <= 12
+                      policy.deaiMode === 'engine-auto' && aiProblemRanges.length <= 12
                         ? WrenchScrewdriverIcon
                         : SparklesIcon
                     }
@@ -591,17 +595,17 @@ export function ArticleWorkspace({
                   />
                 }
                 tooltip={
-                  policy.deaiMode === 'engine-auto' && problemRanges.length <= 12
-                    ? `对全部 ${built.problemNums.length} 个异味段直接调用定点精修`
-                    : `把全部 ${built.problemNums.length} 个异味段交给审校助手针对性精修`
+                  policy.deaiMode === 'engine-auto' && aiProblemRanges.length <= 12
+                    ? `对全部 ${aiProblemNums.length} 个异味段直接调用定点精修`
+                    : `把全部 ${aiProblemNums.length} 个异味段交给审校助手针对性精修`
                 }
                 onClick={() => {
-                  if (policy.deaiMode === 'engine-auto' && problemRanges.length <= 12) {
-                    review.patchViaEngine(problemRanges);
+                  if (policy.deaiMode === 'engine-auto' && aiProblemRanges.length <= 12) {
+                    review.patchViaEngine(aiProblemRanges);
                   } else {
                     review.askAgent(
-                      built.problemNums,
-                      `请针对标出的 ${built.problemNums.length} 个问题段落去除异味、保持原有情节与人物声口，改完后复检。`,
+                      aiProblemNums,
+                      `请针对标出的 ${aiProblemNums.length} 个异味段落去除异味、保持原有情节与人物声口，改完后复检。`,
                       true,
                     );
                   }

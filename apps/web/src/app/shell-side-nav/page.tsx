@@ -332,7 +332,7 @@ export default function ShellSideNavWorkbench({
     if (agent.isAgentRunning || deai.isDeaiBusy) {
       showToast({
         body: agent.isAgentRunning
-          ? 'AI 助手正在处理当前文稿，请等待完成或中止后再切换'
+          ? '审校助手正在处理当前文稿，请等待完成或中止后再切换'
           : `${deai.busyLabel ?? '引擎任务'}进行中，请等待完成后再切换文件/项目`,
         uniqueID: 'switch-guard',
       });

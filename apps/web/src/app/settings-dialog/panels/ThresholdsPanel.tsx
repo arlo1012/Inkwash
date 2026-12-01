@@ -19,6 +19,10 @@ export interface ThresholdsPanelProps {
 }
 
 export function ThresholdsPanel({ policy, onChangePolicy }: ThresholdsPanelProps) {
+  const isOff = policy.targetLevel === 'off';
+  const segValue = Math.min(0.6, Math.max(0.03, policy.skipThresholdSegment));
+  const winValue = Math.min(0.8, Math.max(0.08, policy.skipThresholdWindowMax));
+
   return (
     <VStack gap={4} align="stretch">
       <SettingsCard title="检测达标门控">
@@ -34,9 +38,10 @@ export function ThresholdsPanel({ policy, onChangePolicy }: ThresholdsPanelProps
                 min={0.03}
                 max={0.6}
                 step={0.01}
-                value={policy.skipThresholdSegment}
+                value={segValue}
+                isDisabled={isOff}
                 valueDisplay="text"
-                formatValue={(v: number) => v.toFixed(2)}
+                formatValue={(v: number) => (isOff ? '已关闭' : v.toFixed(2))}
                 onChange={(v: number) =>
                   onChangePolicy({ ...policy, skipThresholdSegment: Number(v.toFixed(2)) })
                 }
@@ -57,9 +62,10 @@ export function ThresholdsPanel({ policy, onChangePolicy }: ThresholdsPanelProps
                 min={0.08}
                 max={0.8}
                 step={0.01}
-                value={policy.skipThresholdWindowMax}
+                value={winValue}
+                isDisabled={isOff}
                 valueDisplay="text"
-                formatValue={(v: number) => v.toFixed(2)}
+                formatValue={(v: number) => (isOff ? '已关闭' : v.toFixed(2))}
                 onChange={(v: number) => {
                   const rounded = Number(v.toFixed(2));
                   onChangePolicy({

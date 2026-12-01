@@ -32,6 +32,9 @@ export const PolicyQuickPanel = memo(function PolicyQuickPanel({
 }: PolicyQuickPanelProps) {
   const modeMeta = DEAI_MODES[policy.deaiMode];
   const levelMeta = DEAI_TARGET_LEVELS[policy.targetLevel];
+  const isOff = policy.targetLevel === 'off';
+  const segValue = Math.min(0.6, Math.max(0.03, policy.skipThresholdSegment));
+  const winValue = Math.min(0.8, Math.max(0.08, policy.skipThresholdWindowMax));
 
   return (
     <VStack gap={3} style={{ width: 320 }}>
@@ -80,10 +83,10 @@ export const PolicyQuickPanel = memo(function PolicyQuickPanel({
         min={0.03}
         max={0.6}
         step={0.01}
-        value={policy.skipThresholdSegment}
-        isDisabled={policy.targetLevel === 'off'}
+        value={segValue}
+        isDisabled={isOff}
         valueDisplay="text"
-        formatValue={(v: number) => v.toFixed(2)}
+        formatValue={(v: number) => (isOff ? '已关闭' : v.toFixed(2))}
         onChange={(v: number) => onChange({ ...policy, skipThresholdSegment: Number(v.toFixed(2)) })}
       />
 
@@ -92,10 +95,10 @@ export const PolicyQuickPanel = memo(function PolicyQuickPanel({
         min={0.08}
         max={0.8}
         step={0.01}
-        value={policy.skipThresholdWindowMax}
-        isDisabled={policy.targetLevel === 'off'}
+        value={winValue}
+        isDisabled={isOff}
         valueDisplay="text"
-        formatValue={(v: number) => v.toFixed(2)}
+        formatValue={(v: number) => (isOff ? '已关闭' : v.toFixed(2))}
         onChange={(v: number) => {
           const rounded = Number(v.toFixed(2));
           onChange({
