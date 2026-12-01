@@ -1,35 +1,27 @@
 /* Styles used only by ArticleWorkspace.tsx. */
 
-@container topbar (max-width: 640px) {
+@container topbar (max-width: 1080px) {
   .deai-topbar-meta {
     display: none;
   }
-}
-
-/* Hairline vertical separator between toolbar control groups (border-based for forced-colors safety). */
-.deai-toolbar-sep {
-  display: inline-block;
-  inline-size: 0;
-  block-size: 18px;
-  border-inline-start: 1px solid var(--color-border-emphasized);
-  margin-inline: 2px;
-  flex-shrink: 0;
 }
 
 /* ============================================================================
  * Scheme A: Pure Editorial Document Canvas + Unified Right Inspector Sidebar
  * ============================================================================ */
 .deai-review-strip {
-  min-block-size: 40px;
+  min-block-size: 36px;
   box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 4px 20px;
-  border-bottom: 1px solid var(--color-border);
+  padding: 0 20px;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 48%, transparent);
   background-color: var(--color-background-body);
   flex-shrink: 0;
+  /* Dock TabList's active underline cleanly onto the strip's bottom border. */
+  --_tab-indicator-bottom: -4px;
 }
 
 .deai-review-strip-left {
@@ -48,6 +40,7 @@
 }
 
 .deai-review-strip-right {
+  align-self: stretch;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -59,7 +52,7 @@
 
 @container workspace (max-width: 767px) {
   .deai-review-strip {
-    padding: 4px 8px;
+    padding: 0 8px;
   }
   .deai-review-strip-left {
     display: none;
@@ -129,14 +122,24 @@
 /* ---------- docked bottom action bar (selection / paragraph editing) ---------- */
 .deai-dock-bar {
   flex-shrink: 0;
-  min-block-size: 48px;
+  min-block-size: 46px;
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   border-top: 1px solid var(--color-border-emphasized);
   background-color: var(--color-background-body);
   box-shadow: 0 -2px 10px rgba(15, 23, 42, 0.06);
   container-type: inline-size;
   container-name: dockbar;
   z-index: 4;
+}
+
+.deai-dock-bar > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1;
 }
 
 .deai-dock-group {

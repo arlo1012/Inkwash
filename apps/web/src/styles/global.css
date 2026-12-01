@@ -10,11 +10,87 @@
   --deai-target-size: 28px;
   --deai-mobile-nav-h: 58px;
   --deai-topbar-h: 52px;
+  --deai-scrollbar-thumb: rgba(100, 116, 139, 0.24);
+  --deai-scrollbar-track: transparent;
+}
+
+/* Re-bind against Astryx theme ink inside Theme roots (including dialogs/popovers). */
+.deai-shell-root,
+[role='dialog'] {
+  --deai-scrollbar-thumb: color-mix(in srgb, var(--color-text-secondary, #64748b) 24%, transparent);
+  --deai-scrollbar-track: transparent;
+}
+
+@media (prefers-contrast: more) {
+  :root,
+  .deai-shell-root,
+  [role='dialog'] {
+    --deai-scrollbar-thumb: var(--color-text-primary, #000000);
+    --deai-scrollbar-track: var(--color-background-surface, #ffffff);
+  }
 }
 
 @media (pointer: coarse) {
   :root {
     --deai-target-size: 44px;
+  }
+}
+
+/* Global thin, light scrollbars: invisible at rest, revealed only while hovering that scroll area.
+ * Keep scrollbar-width constant so revealing the thumb never shifts text layout; never animate
+ * scrollbar-color to avoid WebKit flicker. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+@media (hover: hover) {
+  *:hover,
+  *:focus-visible {
+    scrollbar-color: var(--deai-scrollbar-thumb) var(--deai-scrollbar-track);
+  }
+}
+
+@media (hover: none) {
+  * {
+    scrollbar-color: var(--deai-scrollbar-thumb) var(--deai-scrollbar-track);
+  }
+}
+
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-button {
+    display: none;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: var(--deai-scrollbar-track);
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: transparent;
+    border-radius: 9999px;
+  }
+
+  @media (hover: hover) {
+    *:hover::-webkit-scrollbar-thumb,
+    *:focus-visible::-webkit-scrollbar-thumb {
+      background: var(--deai-scrollbar-thumb);
+    }
+  }
+
+  @media (hover: none) {
+    *::-webkit-scrollbar-thumb {
+      background: var(--deai-scrollbar-thumb);
+    }
   }
 }
 
@@ -81,10 +157,34 @@ li {
   flex-direction: column;
   justify-content: center;
   flex-shrink: 0;
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 48%, transparent);
   background-color: var(--color-background-surface);
   container-type: inline-size;
   container-name: topbar;
+}
+
+/* Astryx Section renders an inner height:100% wrapper; center the toolbar vertically inside it. */
+.deai-pane-topbar > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1;
+}
+
+/* Hairline vertical separator between toolbar control groups (border-based for forced-colors safety). */
+.deai-toolbar-sep {
+  display: inline-block;
+  inline-size: 0;
+  block-size: 18px;
+  border-inline-start: 1px solid var(--color-border-emphasized);
+  margin-inline: 2px;
+  flex-shrink: 0;
+}
+
+@media (forced-colors: active) {
+  .deai-toolbar-sep {
+    border-inline-start-color: CanvasText;
+  }
 }
 
 .deai-sub-toolbar {

@@ -36,6 +36,8 @@ export interface AppPreferences {
   projectGroups?: ProjectGroup[];
   /** projectId → groupId; projects not listed are ungrouped. */
   projectGroupMap?: Record<string, string>;
+  /** Pinned project IDs displayed at the top of the sidebar, in pin order. */
+  pinnedProjectIds?: string[];
   /** Bumped when stored defaults must be migrated. */
   prefsVersion?: number;
 }

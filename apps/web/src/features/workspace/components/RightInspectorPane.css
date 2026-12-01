@@ -1,7 +1,8 @@
 /* Styles used only by RightInspectorPane.tsx. */
 
 /* ============================================================================
- * Unified Right Inspector Sidebar (Review Annotations & AI Assistant)
+ * Unified Right Inspector Sidebar (AI Assistant)
+ * Inherits the subtle ChatGPT-style chat surface from .deai-inspector-pane.
  * ============================================================================ */
 .deai-inspector-shell {
   display: flex;
@@ -9,7 +10,11 @@
   flex: 1;
   min-height: 0;
   width: 100%;
-  background-color: var(--color-background-surface);
+  background-color: transparent;
+}
+
+.deai-inspector-shell .deai-pane-topbar {
+  background-color: transparent;
 }
 
 .deai-inspector-single-body {
@@ -20,12 +25,15 @@
   width: 100%;
   overflow: hidden;
 }
+
 .deai-inspector-tabpane {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-} /* Keep long thread titles from pushing the header icons out. */
+}
+
+/* Keep long thread titles from pushing the header icons out. */
 .deai-inspector-thread-title {
   min-width: 0;
   overflow: hidden;
@@ -34,6 +42,7 @@
   font-size: 13px;
   color: var(--color-text-secondary);
 }
+
 .deai-inspector-thread-title::before {
   content: '·';
   margin-right: 6px;

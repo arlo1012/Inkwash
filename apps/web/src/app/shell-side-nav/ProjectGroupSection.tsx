@@ -1,24 +1,33 @@
 import { useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { ChevronRightIcon } from '@heroicons/react/24/outline';
+import { ChevronRightIcon, PlusIcon } from '@heroicons/react/24/outline';
 import { ContextMenu } from '@astryxdesign/core/ContextMenu';
 import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { useSideNavCollapse } from '@astryxdesign/core/SideNav';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import type { ProjectMeta } from '@deai-studio/core';
 import type { ProjectGroup } from '../../infra/storage/db';
-import type { GroupDropPosition } from './projectGroupOps';
+import {
+  GROUP_DEFAULT_VISIBLE_LIMIT,
+  sliceGroupMembers,
+  type GroupDropPosition,
+} from './projectGroupOps';
 
 export interface ProjectGroupSectionProps {
   group: ProjectGroup;
   groupIndex: number;
   totalGroups: number;
   members: ProjectMeta[];
+  activeProjectId: string;
+  isSearching: boolean;
   isDraggingThisGroup: boolean;
   isDraggingProject: boolean;
   isProjectDropActive: boolean;
   groupReorderDropPosition: GroupDropPosition | null;
   onToggle: () => void;
+  onNewSession: () => void;
   onRename: () => void;
   onMove: (delta: -1 | 1) => void;
   onDelete: () => void;
@@ -31,20 +40,24 @@ export interface ProjectGroupSectionProps {
 }
 
 /**
- * Lightweight collapsible project group header (left chevron + title + muted count) with indented
- * children and vertical hierarchy guide line. Never uses FolderIcon so groups cannot be confused
- * with linked-folder projects.
+ * Collapsible Manual Project node inside 「项目」:
+ * - Custom name, holds multiple independent sessions (文稿/会话) underneath
+ * - Hover reveals [+] (instant new session) and [...] menu
+ * - Auto-folds beyond 5 sessions with an inline "展开更多" disclosure
  */
 export function ProjectGroupSection({
   group,
   groupIndex,
   totalGroups,
   members,
+  activeProjectId,
+  isSearching,
   isDraggingThisGroup,
   isDraggingProject,
   isProjectDropActive,
   groupReorderDropPosition,
   onToggle,
+  onNewSession,
   onRename,
   onMove,
   onDelete,
@@ -60,24 +73,29 @@ export function ProjectGroupSection({
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const [isContextMenuOpen, setIsContextMenuOpen] = useState(false);
+  const [isShowingAll, setIsShowingAll] = useState(false);
 
-  const isExpanded = !group.isCollapsed;
+  const isExpanded = isSearching || !group.isCollapsed;
   const isAnyMenuOpen = isMoreMenuOpen || isContextMenuOpen;
-  const menuLabel = `分组「${group.name}」操作`;
+  const menuLabel = `手动项目「${group.name}」操作`;
 
   const menuItems = useMemo<DropdownMenuOption[]>(
     () => [
-      { label: '重命名分组', onClick: onRename },
+      {
+        label: '新建会话',
+        icon: <Icon icon={PlusIcon} size="sm" />,
+        onClick: onNewSession,
+      },
+      { type: 'divider' },
+      { label: '重命名项目', onClick: onRename },
       { label: '上移', isDisabled: groupIndex === 0, onClick: () => onMove(-1) },
       { label: '下移', isDisabled: groupIndex === totalGroups - 1, onClick: () => onMove(1) },
       { type: 'divider' },
-      { label: '删除分组', variant: 'destructive', onClick: onDelete },
+      { label: '删除项目', variant: 'destructive', onClick: onDelete },
     ],
-    [groupIndex, onDelete, onMove, onRename, totalGroups],
+    [groupIndex, onDelete, onMove, onNewSession, onRename, totalGroups],
   );
 
-  // In collapsed icon-only rail mode, skip group headers and surface member projects directly
-  // so every project remains one click away with its native rail icon tooltip.
   if (isRailCollapsed) {
     return <>{members.map(renderProject)}</>;
   }
@@ -94,6 +112,13 @@ export function ProjectGroupSection({
     e.stopPropagation();
     onDragEnd();
   };
+
+  const { visible: visibleMembers, hiddenCount } = sliceGroupMembers(
+    members,
+    activeProjectId,
+    isSearching || isShowingAll,
+    GROUP_DEFAULT_VISIBLE_LIMIT,
+  );
 
   return (
     <div
@@ -113,7 +138,7 @@ export function ProjectGroupSection({
       >
         <div
           className="deai-group-header"
-          draggable={!isAnyMenuOpen}
+          draggable={!isAnyMenuOpen && !isSearching}
           data-menu-open={isMoreMenuOpen || undefined}
           data-context-open={isContextMenuOpen || undefined}
           onDragStart={handleHeaderDragStart}
@@ -133,12 +158,17 @@ export function ProjectGroupSection({
               aria-hidden="true"
             />
             <span className="deai-group-name">{group.name}</span>
-            <span className="deai-group-count">
-              {members.length}
-              <span className="deai-sr-only"> 个项目</span>
-            </span>
           </button>
+
           <div className="deai-nav-row-actions">
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label={`在「${group.name}」新建会话`}
+              tooltip="新建会话"
+              icon={<Icon icon={PlusIcon} size="sm" />}
+              onClick={onNewSession}
+            />
             <MoreMenu
               size="sm"
               label={menuLabel}
@@ -151,7 +181,7 @@ export function ProjectGroupSection({
 
       <Tooltip
         anchorRef={toggleRef}
-        content={`${group.name} · ${members.length} 个项目`}
+        content={`手动项目：${group.name} · ${members.length} 个会话`}
         placement="end"
         delay={500}
         isEnabled={!isDraggingThisGroup && !isDraggingProject && !isAnyMenuOpen}
@@ -165,16 +195,37 @@ export function ProjectGroupSection({
           className="deai-group-children"
           data-drop-project={isProjectDropActive || undefined}
         >
-          {members.length > 0 ? (
-            members.map(renderProject)
+          {visibleMembers.length > 0 ? (
+            <>
+              {visibleMembers.map(renderProject)}
+              {hiddenCount > 0 ? (
+                <button
+                  type="button"
+                  className="deai-group-more"
+                  onClick={() => setIsShowingAll(true)}
+                >
+                  展开更多（还有 {hiddenCount} 个会话）
+                </button>
+              ) : !isSearching && isShowingAll && members.length > GROUP_DEFAULT_VISIBLE_LIMIT ? (
+                <button
+                  type="button"
+                  className="deai-group-more"
+                  onClick={() => setIsShowingAll(false)}
+                >
+                  收起
+                </button>
+              ) : null}
+            </>
           ) : (
-            <div
+            <button
+              type="button"
               className="deai-group-empty"
               data-drag-inviting={isDraggingProject || undefined}
               data-drop-active={isProjectDropActive || undefined}
+              onClick={onNewSession}
             >
-              拖入项目至此
-            </div>
+              <span className="deai-group-empty-label">暂无会话 · 点此新建</span>
+            </button>
           )}
         </div>
       )}

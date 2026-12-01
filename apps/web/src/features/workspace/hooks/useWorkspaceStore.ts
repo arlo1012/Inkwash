@@ -145,6 +145,8 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     groups: [],
     map: {},
   });
+  const [pinnedProjectIds, setPinnedProjectIds] = useState<string[]>([]);
+  const pinnedRef = useRef<string[]>([]);
   const [autoRescan, setAutoRescan] = useState<AutoRescanPrefs>({
     afterManualEdit: true,
     afterEnginePatch: true,
@@ -670,6 +672,8 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       groupsRef.current = { groups: prefs.projectGroups ?? [], map: prefs.projectGroupMap ?? {} };
       setProjectGroups(groupsRef.current.groups);
       setProjectGroupMap(groupsRef.current.map);
+      pinnedRef.current = prefs.pinnedProjectIds ?? [];
+      setPinnedProjectIds(pinnedRef.current);
       setAutoRescan({
         afterManualEdit: prefs.autoRescanAfterManualEdit ?? true,
         afterEnginePatch: prefs.autoRescanAfterEnginePatch ?? true,
@@ -715,6 +719,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
         autoRescanAfterEnginePatch: boolean;
         projectGroups: ProjectGroup[];
         projectGroupMap: Record<string, string>;
+        pinnedProjectIds: string[];
       }>,
     ) => {
       void patchAppPreferences(patch);
@@ -988,6 +993,19 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
   const removeProject = useCallback(
     async (projectId: string) => {
       await deleteProjectCascade(projectId);
+      if (pinnedRef.current.includes(projectId)) {
+        const nextPinned = pinnedRef.current.filter((id) => id !== projectId);
+        pinnedRef.current = nextPinned;
+        setPinnedProjectIds(nextPinned);
+        persistPreferences({ pinnedProjectIds: nextPinned });
+      }
+      if (groupsRef.current.map[projectId]) {
+        const nextMap = { ...groupsRef.current.map };
+        delete nextMap[projectId];
+        groupsRef.current = { ...groupsRef.current, map: nextMap };
+        setProjectGroupMap(nextMap);
+        persistPreferences({ projectGroupMap: nextMap });
+      }
       const remaining = projectMetas.filter((p) => p.id !== projectId);
       if (remaining.length > 0) {
         setProjectMetas(remaining);
@@ -1304,6 +1322,19 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     [commitGroups],
   );
 
+  const togglePinProject = useCallback(
+    (projectId: string) => {
+      const prev = pinnedRef.current;
+      const next = prev.includes(projectId)
+        ? prev.filter((id) => id !== projectId)
+        : [projectId, ...prev];
+      pinnedRef.current = next;
+      setPinnedProjectIds(next);
+      persistPreferences({ pinnedProjectIds: next });
+    },
+    [persistPreferences],
+  );
+
   const toggleProjectGroupCollapsed = useCallback(
     (groupId: string) => {
       const { groups, map } = groupsRef.current;
@@ -1360,6 +1391,8 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     autoRescan,
     projectGroups,
     projectGroupMap,
+    pinnedProjectIds,
+    togglePinProject,
     createProjectGroup,
     renameProjectGroup,
     deleteProjectGroup,

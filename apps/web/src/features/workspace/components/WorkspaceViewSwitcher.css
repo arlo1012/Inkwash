@@ -1,0 +1,28 @@
+/* Styles used only by WorkspaceViewSwitcher.tsx. */
+
+.deai-view-switcher {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.deai-view-switcher-seg {
+  display: inline-flex;
+  align-items: center;
+}
+
+.deai-view-switcher-menu {
+  display: none;
+  align-items: center;
+}
+
+/* Collapse segmented switcher to a single compact dropdown inside narrow split panes */
+@container topbar (max-width: 720px) {
+  .deai-view-switcher-seg {
+    display: none;
+  }
+
+  .deai-view-switcher-menu {
+    display: inline-flex;
+  }
+}

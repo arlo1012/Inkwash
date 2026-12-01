@@ -251,7 +251,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
       <ThreadPrimitive.Viewport
         turnAnchor="top"
         data-slot="aui_thread-viewport"
-        className="tw:relative tw:flex tw:flex-1 tw:flex-col tw:overflow-x-auto tw:overflow-y-scroll tw:scroll-smooth"
+        className="tw:relative tw:flex tw:flex-1 tw:flex-col tw:overflow-x-hidden tw:overflow-y-auto tw:scroll-smooth"
       >
         <div
           className={cn(
@@ -279,9 +279,9 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
 
           <ThreadPrimitive.ViewportFooter
             className={cn(
-              "tw:aui-thread-viewport-footer tw:bg-background tw:flex tw:flex-col tw:gap-4 tw:overflow-visible tw:pb-4 tw:md:pb-6",
+              "tw:aui-thread-viewport-footer tw:bg-background tw:relative tw:flex tw:flex-col tw:gap-4 tw:overflow-visible tw:pt-2 tw:pb-4 tw:md:pb-6",
               !isEmpty &&
-                "tw:sticky tw:bottom-0 tw:mt-auto tw:rounded-t-(--composer-radius)",
+                "tw:sticky tw:bottom-0 tw:mt-auto tw:rounded-t-(--composer-radius) tw:before:pointer-events-none tw:before:absolute tw:before:inset-x-0 tw:before:-top-8 tw:before:h-8 tw:before:bg-gradient-to-t tw:before:from-background tw:before:to-transparent",
             )}
           >
             <ThreadScrollToBottom />

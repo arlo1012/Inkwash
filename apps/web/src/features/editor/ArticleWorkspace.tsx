@@ -34,6 +34,8 @@ import { Popover } from '@astryxdesign/core/Popover';
 import { formatParagraphRanges, type RevisionNode } from '@deai-studio/core';
 import { ReaderSettingsPanel } from '../reader/ReaderSettingsPanel';
 import { readerCssVars, useReaderSettings } from '../reader/readerSettings';
+import type { WorkspaceSection } from '../../app/shell-side-nav/WorkspaceSideNav';
+import { WorkspaceViewSwitcher } from '../workspace/components/WorkspaceViewSwitcher';
 import type { ReviewItem } from './annotations';
 import type { MarginMode } from './MarginBalloons';
 import type { ArticleReviewController } from './useArticleReviewState';
@@ -43,6 +45,8 @@ import './editor.css';
 import './ArticleWorkspace.css';
 
 export interface ArticleWorkspaceProps {
+  activeSection: WorkspaceSection;
+  onSelectSection: (section: WorkspaceSection) => void;
   revision: RevisionNode;
   versionTag: string;
   windowThreshold: number;
@@ -68,6 +72,8 @@ const STAGE_CHROME = 72 + 24 + 24;
 const MIN_TEXT_W = 440;
 
 export function ArticleWorkspace({
+  activeSection,
+  onSelectSection,
   revision,
   versionTag,
   windowThreshold,
@@ -125,9 +131,10 @@ export function ArticleWorkspace({
   };
 
   // E01: never silently drop or misplace an unsaved full-text draft.
-  const leaveFullDocEdit = () => {
+  const leaveFullDocEdit = (afterLeave?: () => void) => {
     if (draftText === revision.content) {
       setIsFullDocEdit(false);
+      afterLeave?.();
       return;
     }
     confirmDialog.show({
@@ -137,8 +144,18 @@ export function ArticleWorkspace({
       onAction: () => {
         confirmDialog.hide();
         setIsFullDocEdit(false);
+        afterLeave?.();
       },
     });
+  };
+
+  const handleSelectSection = (next: WorkspaceSection) => {
+    if (next === activeSection) return;
+    if (isFullDocEdit) {
+      leaveFullDocEdit(() => onSelectSection(next));
+      return;
+    }
+    onSelectSection(next);
   };
 
   const commitFullDoc = () => {
@@ -249,6 +266,11 @@ export function ArticleWorkspace({
             <Text type="body" weight="semibold" maxLines={1} style={{ minWidth: 0 }}>
               {docTitle}
             </Text>
+            <span className="deai-toolbar-sep" role="separator" aria-orientation="vertical" />
+            <WorkspaceViewSwitcher
+              activeSection={activeSection}
+              onSelectSection={handleSelectSection}
+            />
             {paragraphs.length > 0 && (
               <span
                 className="deai-meta-text deai-topbar-meta"
@@ -506,7 +528,7 @@ export function ArticleWorkspace({
             isDirty={isDirty}
             onChangeDraft={setDraftText}
             onChangeCommitMessage={setCommitMsg}
-            onCancel={leaveFullDocEdit}
+            onCancel={() => leaveFullDocEdit()}
             onSave={saveFullDoc}
           />
         </div>

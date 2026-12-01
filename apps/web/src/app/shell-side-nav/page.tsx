@@ -40,6 +40,7 @@ import {
 } from '../../features/workspace/components/MobileBottomNav';
 import { RightInspectorPane } from '../../features/workspace/components/RightInspectorPane';
 import { NewProjectDialog } from '../../features/workspace/components/NewProjectDialog';
+import { WorkspaceViewSwitcher } from '../../features/workspace/components/WorkspaceViewSwitcher';
 import BusinessSettingsDialog from '../settings-dialog/page';
 import type { SettingsPanelId } from '../settings-dialog/registry';
 import { WorkspaceSideNav, type WorkspaceSection } from './WorkspaceSideNav';
@@ -54,13 +55,6 @@ export interface ShellSideNavWorkbenchProps {
   onRequireLogin: () => void;
   onCapabilitiesRefresh: () => Promise<void>;
 }
-
-const SECTION_TITLES: Record<WorkspaceSection, string> = {
-  article: '正文与热力图',
-  diff: '版本对比',
-  history: '修改历史',
-  diagnostics: '收敛趋势',
-};
 
 const inspectorWidthVar = (size: number): CSSProperties =>
   ({ '--deai-inspector-width': `${size}px` }) as CSSProperties;
@@ -78,6 +72,14 @@ export default function ShellSideNavWorkbench({
   const store = useWorkspaceStore(themeMode);
   const [section, setSection] = useState<WorkspaceSection>('article');
   const [mobileTab, setMobileTab] = useState<MobileTab>('article');
+  const handleSelectSection = useCallback((next: WorkspaceSection) => {
+    setSection(next);
+    if (next === 'article' || next === 'diff' || next === 'history') {
+      setMobileTab(next);
+    } else {
+      setMobileTab('article');
+    }
+  }, []);
   const [viewportWidth, setViewportWidth] = useState(1440);
   const [isInspectorOpen, setIsInspectorOpen] = useState(true);
   const [isTreeDrawerOpen, setIsTreeDrawerOpen] = useState(false);
@@ -526,12 +528,13 @@ export default function ShellSideNavWorkbench({
         height="fill"
         sideNav={
           <WorkspaceSideNav
-            activeSection={section}
             projects={store.projectMetas}
             activeProjectId={activeMeta.id}
             capabilities={capabilities}
             groups={store.projectGroups}
             groupMap={store.projectGroupMap}
+            pinnedProjectIds={store.pinnedProjectIds}
+            onTogglePinProject={store.togglePinProject}
             onCreateGroup={(name, moveId) => void store.createProjectGroup(name, moveId)}
             onRenameGroup={store.renameProjectGroup}
             onDeleteGroup={store.deleteProjectGroup}
@@ -539,17 +542,25 @@ export default function ShellSideNavWorkbench({
             onReorderGroup={store.reorderProjectGroup}
             onToggleGroup={store.toggleProjectGroupCollapsed}
             onMoveProjectToGroup={store.moveProjectToGroup}
-            onSelectSection={(next) => {
-              setSection(next);
-              if (next === 'article' || next === 'diff' || next === 'history') {
-                setMobileTab(next);
-              } else {
-                setMobileTab('article');
-              }
-            }}
             onNewProject={() => {
               if (!guardSwitch()) return;
               setIsNewProjectOpen(true);
+            }}
+            onNewQuickDoc={() => {
+              if (!guardSwitch()) return;
+              void store.createManualProject('未命名文稿', '').then(() => {
+                setSection('article');
+              });
+            }}
+            onNewSessionInGroup={(groupId) => {
+              if (!guardSwitch()) return;
+              const existingCount = store.projectMetas.filter(
+                (p) => store.projectGroupMap[p.id] === groupId,
+              ).length;
+              void store.createManualProject(`会话 ${existingCount + 1}`, '').then((created) => {
+                store.moveProjectToGroup(created.id, groupId);
+                setSection('article');
+              });
             }}
             onSwitchProject={(id) => {
               if (!guardSwitch()) return;
@@ -598,6 +609,8 @@ export default function ShellSideNavWorkbench({
               {isArticleView && activeDoc && headRevision ? (
                 <ArticleWorkspace
                   key={activeDoc.id}
+                  activeSection={section}
+                  onSelectSection={handleSelectSection}
                   revision={headRevision}
                   versionTag={headVersionTag}
                   windowThreshold={effectivePolicy.skipThresholdWindowMax}
@@ -636,11 +649,14 @@ export default function ShellSideNavWorkbench({
                           {activeDoc ? activeDoc.title : activeMeta.title}
                         </Text>
                         <span
-                          className="deai-meta-text"
-                          style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
-                        >
-                          / {SECTION_TITLES[section]}
-                        </span>
+                          className="deai-toolbar-sep"
+                          role="separator"
+                          aria-orientation="vertical"
+                        />
+                        <WorkspaceViewSwitcher
+                          activeSection={section}
+                          onSelectSection={handleSelectSection}
+                        />
                       </HStack>
                     }
                     endContent={
@@ -750,7 +766,6 @@ export default function ShellSideNavWorkbench({
                 resizable={activeResize.props}
                 isReversed
                 pillPlacement="start"
-                hasDivider
                 label="调整右侧栏宽度"
                 className="deai-resize-handle"
               />
@@ -867,11 +882,13 @@ export default function ShellSideNavWorkbench({
         <NewProjectDialog
           isOpen={isNewProjectOpen}
           onOpenChange={setIsNewProjectOpen}
-          onCreateManual={async (title, content) => {
-            const created = await store.createManualProject(title, content);
+          onCreateManualProject={async ({ projectName, sessionTitle, initialContent }) => {
+            const gid = store.createProjectGroup(projectName);
+            const created = await store.createManualProject(sessionTitle, initialContent);
+            if (gid) store.moveProjectToGroup(created.id, gid);
             setIsNewProjectOpen(false);
             setSection('article');
-            showToast({ body: `已创建手动文稿「${created.title}」`, uniqueID: 'new-manual' });
+            showToast({ body: `已创建手动项目「${projectName}」`, uniqueID: 'new-manual' });
           }}
           onCreateLinkedFile={async (params) => {
             const created = await store.createLinkedFileProject(params);

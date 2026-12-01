@@ -32,7 +32,12 @@ import type { FsDirectoryHandle, FsFileHandle } from '../../../infra/fs/types';
 export interface NewProjectDialogProps {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
-  onCreateManual: (title: string, initialContent: string) => Promise<void>;
+  /** Creates a named manual project container with an initial session inside it. */
+  onCreateManualProject: (params: {
+    projectName: string;
+    sessionTitle: string;
+    initialContent: string;
+  }) => Promise<void>;
   onCreateLinkedFile: (params: {
     title: string;
     fileName: string;
@@ -56,7 +61,7 @@ export interface NewProjectDialogProps {
 export function NewProjectDialog({
   isOpen,
   onOpenChange,
-  onCreateManual,
+  onCreateManualProject,
   onCreateLinkedFile,
   onCreateLinkedFolder,
 }: NewProjectDialogProps) {
@@ -67,6 +72,7 @@ export function NewProjectDialog({
 
   const [sourceType, setSourceType] = useState<ProjectSourceType>('manual');
   const [title, setTitle] = useState('');
+  const [sessionTitle, setSessionTitle] = useState('');
   const [manualContent, setManualContent] = useState('');
 
   // Type 2: Linked file state
@@ -93,6 +99,7 @@ export function NewProjectDialog({
   const resetForm = () => {
     setSourceType('manual');
     setTitle('');
+    setSessionTitle('');
     setManualContent('');
     setPickedFile(null);
     setCompanionDir(null);
@@ -182,7 +189,16 @@ export function NewProjectDialog({
 
   const handleSubmit = async () => {
     if (sourceType === 'manual') {
-      await onCreateManual(title, manualContent);
+      const projectName = title.trim();
+      if (!projectName) {
+        showToast({ body: '请先输入手动项目名称', uniqueID: 'need-project-name' });
+        return;
+      }
+      await onCreateManualProject({
+        projectName,
+        sessionTitle: sessionTitle.trim() || '会话 1',
+        initialContent: manualContent,
+      });
       resetForm();
       return;
     }
@@ -234,7 +250,7 @@ export function NewProjectDialog({
         header={
           <DialogHeader
             title="新建项目"
-            subtitle="支持手动复制文稿、关联本地单文件或关联本地项目文件夹"
+            subtitle="支持手动项目（多会话）、关联本地文件或关联本地文件夹（带目录文件树）"
             hasDivider
             onOpenChange={(open) => {
               if (!open) resetForm();
@@ -246,7 +262,7 @@ export function NewProjectDialog({
           <LayoutContent padding={4}>
             <VStack gap={4} hAlign="stretch">
               <SegmentedControl
-                label="项目来源类型"
+                label="项目类型"
                 value={sourceType}
                 onChange={(v) => {
                   if (v === 'manual' || v === 'file' || v === 'folder') {
@@ -256,17 +272,17 @@ export function NewProjectDialog({
               >
                 <SegmentedControlItem
                   value="manual"
-                  label="手动文稿（默认）"
+                  label="手动项目"
                   icon={<Icon icon={DocumentTextIcon} size="sm" />}
                 />
                 <SegmentedControlItem
                   value="file"
-                  label="关联本地文件"
+                  label="关联文件"
                   icon={<Icon icon={DocumentArrowUpIcon} size="sm" />}
                 />
                 <SegmentedControlItem
                   value="folder"
-                  label="关联本地文件夹"
+                  label="关联文件夹"
                   icon={<Icon icon={FolderOpenIcon} size="sm" />}
                 />
               </SegmentedControl>
@@ -275,23 +291,31 @@ export function NewProjectDialog({
                 label="项目名称"
                 placeholder={
                   sourceType === 'folder'
-                    ? '留空则自动使用文件夹名'
+                    ? '自定义名称（留空则自动使用文件夹名）'
                     : sourceType === 'file'
-                      ? '留空则自动使用文件名'
-                      : '输入文稿标题（可选）'
+                      ? '自定义名称（留空则自动使用文件名）'
+                      : '输入手动项目名称，如：长篇连载、公众号合集'
                 }
                 value={title}
                 onChange={setTitle}
               />
 
               {sourceType === 'manual' && (
-                <TextArea
-                  label="初始正文（可选，也可进入工作台后再粘贴或导入）"
-                  rows={10}
-                  placeholder="粘贴待优化的中文文章（以空行分段）..."
-                  value={manualContent}
-                  onChange={setManualContent}
-                />
+                <VStack gap={3} hAlign="stretch">
+                  <TextInput
+                    label="首个会话名称（可选，创建后可在项目下继续新增多个会话）"
+                    placeholder="留空默认「会话 1」"
+                    value={sessionTitle}
+                    onChange={setSessionTitle}
+                  />
+                  <TextArea
+                    label="首个会话初始正文（可选，也可进入工作台后再粘贴或导入）"
+                    rows={8}
+                    placeholder="粘贴待优化的中文文章（以空行分段）..."
+                    value={manualContent}
+                    onChange={setManualContent}
+                  />
+                </VStack>
               )}
 
               {sourceType === 'file' && (

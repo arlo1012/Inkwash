@@ -1,17 +1,6 @@
 import { memo, useState } from 'react';
-import {
-  ArrowsRightLeftIcon,
-  ChartBarIcon,
-  ClockIcon,
-  Cog6ToothIcon,
-  DocumentTextIcon,
-  PlusIcon,
-  SparklesIcon,
-  UserCircleIcon,
-} from '@heroicons/react/24/outline';
+import { Cog6ToothIcon, SparklesIcon, UserCircleIcon } from '@heroicons/react/24/outline';
 import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog';
-import { Button } from '@astryxdesign/core/Button';
-import { Divider } from '@astryxdesign/core/Divider';
 import { Icon } from '@astryxdesign/core/Icon';
 import { NavIcon } from '@astryxdesign/core/NavIcon';
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
@@ -27,17 +16,22 @@ import './WorkspaceSideNav.css';
 export type WorkspaceSection = 'article' | 'diff' | 'history' | 'diagnostics';
 
 export interface WorkspaceSideNavProps {
-  activeSection: WorkspaceSection;
   projects: ProjectMeta[];
   activeProjectId: string;
   capabilities: GatewayCapabilities;
   groups: ProjectGroup[];
   groupMap: Record<string, string>;
-  onSelectSection: (section: WorkspaceSection) => void;
+  pinnedProjectIds: string[];
+  /** Opens NewProjectDialog to create a formal project (手动项目 / 关联文件 / 关联文件夹). */
   onNewProject: () => void;
+  /** Immediately creates a temporary de-AI doc archived under today's date in 「更多」. */
+  onNewQuickDoc: () => void;
+  /** Immediately creates a new session inside an existing manual project. */
+  onNewSessionInGroup: (groupId: string) => void;
   onSwitchProject: (projectId: string) => void;
   onRenameProject: (project: ProjectMeta) => void;
   onDeleteProject: (projectId: string) => void;
+  onTogglePinProject: (projectId: string) => void;
   onCreateGroup: (name: string, moveProjectId?: string) => void;
   onRenameGroup: (groupId: string, name: string) => void;
   onDeleteGroup: (groupId: string) => void;
@@ -53,23 +47,17 @@ export interface WorkspaceSideNavProps {
   onRequireLogin: () => void;
 }
 
-const VIEW_ITEMS: Array<{ id: WorkspaceSection; label: string; icon: typeof DocumentTextIcon }> = [
-  { id: 'article', label: '正文与热力图', icon: DocumentTextIcon },
-  { id: 'diff', label: '版本对比', icon: ArrowsRightLeftIcon },
-  { id: 'history', label: '修改历史', icon: ClockIcon },
-  { id: 'diagnostics', label: '收敛趋势', icon: ChartBarIcon },
-];
-
 const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: WorkspaceSideNavProps) {
   const {
-    activeSection,
     projects,
     activeProjectId,
     capabilities,
     groups,
     groupMap,
-    onSelectSection,
+    pinnedProjectIds,
     onNewProject,
+    onNewQuickDoc,
+    onNewSessionInGroup,
     onOpenSettings,
     onRequireLogin,
   } = props;
@@ -77,11 +65,11 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
   const [nameRequest, setNameRequest] = useState<NameDialogRequest | null>(null);
   const confirm = useImperativeAlertDialog();
 
-  const askNewGroup = (moveProjectId?: string) =>
+  const askNewManualProject = (moveProjectId?: string) =>
     setNameRequest({
       key: `new-${Date.now()}`,
-      title: moveProjectId ? '新建分组并移入' : '新建分组',
-      label: '分组名称',
+      title: moveProjectId ? '新建手动项目并移入' : '新建手动项目',
+      label: '项目名称',
       initialValue: '',
       confirmLabel: '创建',
       onConfirm: (name) => props.onCreateGroup(name, moveProjectId),
@@ -90,17 +78,17 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
   const askRenameGroup = (group: ProjectGroup) =>
     setNameRequest({
       key: `rename-${group.id}-${Date.now()}`,
-      title: '重命名分组',
-      label: '分组名称',
+      title: '重命名项目',
+      label: '项目名称',
       initialValue: group.name,
       onConfirm: (name) => props.onRenameGroup(group.id, name),
     });
 
   const askDeleteGroup = (group: ProjectGroup) =>
     confirm.show({
-      title: `删除分组「${group.name}」？`,
-      description: '组内项目会移到「未分组」，不会删除任何项目。',
-      actionLabel: '删除分组',
+      title: `删除手动项目「${group.name}」？`,
+      description: '项目内的会话会移回「更多」按日期归档，不会删除任何文稿。',
+      actionLabel: '删除项目',
       onAction: () => {
         confirm.hide();
         props.onDeleteGroup(group.id);
@@ -147,40 +135,20 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
         </SideNavSection>
       }
     >
-      {/* Creating a project is an action, not a view of the current document: keep it apart. */}
-      <div className="deai-nav-create">
-        <Button
-          label="新建项目"
-          variant="primary"
-          width="100%"
-          icon={<Icon icon={PlusIcon} size="sm" />}
-          onClick={onNewProject}
-        />
-      </div>
-
-      <SideNavSection title="当前文稿">
-        {VIEW_ITEMS.map((v) => (
-          <SideNavItem
-            key={v.id}
-            label={v.label}
-            icon={v.icon}
-            isSelected={activeSection === v.id}
-            onClick={() => onSelectSection(v.id)}
-          />
-        ))}
-      </SideNavSection>
-
-      <Divider />
-
       <ProjectTreeSection
         projects={projects}
         activeProjectId={activeProjectId}
         groups={groups}
         groupMap={groupMap}
+        pinnedProjectIds={pinnedProjectIds}
+        onNewProject={onNewProject}
+        onNewQuickDoc={onNewQuickDoc}
+        onNewSessionInGroup={onNewSessionInGroup}
         onSwitchProject={props.onSwitchProject}
         onRenameProject={props.onRenameProject}
         onDeleteProject={props.onDeleteProject}
-        onRequestNewGroup={askNewGroup}
+        onTogglePinProject={props.onTogglePinProject}
+        onRequestNewManualProject={askNewManualProject}
         onRequestRenameGroup={askRenameGroup}
         onRequestDeleteGroup={askDeleteGroup}
         onMoveGroup={props.onMoveGroup}
