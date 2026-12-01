@@ -1,0 +1,91 @@
+{
+  "transport": "direct",
+  "deai_mode": "llm-first",
+  "target_level": "balanced",
+  "max_llm_attempts": 2,
+  "single_chapter_max_chars": 15000,
+  "hard_api_max_chars": 30000,
+  "timeouts_sec": {
+    "health": 210,
+    "scan": 210,
+    "surgical": 240,
+    "rewrite": 480
+  },
+  "scan_params": {
+    "include_windows": true,
+    "include_paragraphs": true,
+    "window_chars": 265,
+    "top_k_paragraphs": 12,
+    "temp": 0.9
+  },
+  "rewrite_params": {
+    "chunk_chars": 1200,
+    "top_p": 0.92,
+    "repetition_penalty": 1.04,
+    "surgical_second_pass": true,
+    "surgical_max_blocks": 12,
+    "max_elapsed_sec": 240,
+    "coalesce_micro_paragraphs": true,
+    "prev_context_chars": 180,
+    "max_length_drift_ratio": 0.35
+  },
+  "target_levels": {
+    "all-green": {
+      "label": "全绿（严格）",
+      "skip_threshold_segment": 0.2,
+      "skip_threshold_window_max": 0.38,
+      "target_window_pass_rate": 1.0,
+      "temperature": 0.65,
+      "surgical_threshold": 0.45,
+      "surgical_temperature": 0.76,
+      "surgical_max_rounds": 2,
+      "surgical_best_of": 3
+    },
+    "balanced": {
+      "label": "均衡（效率与原味兼顾）",
+      "skip_threshold_segment": 0.3,
+      "skip_threshold_window_max": 0.5,
+      "target_window_pass_rate": 0.85,
+      "temperature": 0.62,
+      "surgical_threshold": 0.5,
+      "surgical_temperature": 0.75,
+      "surgical_max_rounds": 2,
+      "surgical_best_of": 3
+    },
+    "relaxed": {
+      "label": "宽松（仅修重度 AI 味）",
+      "skip_threshold_segment": 0.45,
+      "skip_threshold_window_max": 0.65,
+      "target_window_pass_rate": 0.7,
+      "temperature": 0.58,
+      "surgical_threshold": 0.65,
+      "surgical_temperature": 0.72,
+      "surgical_max_rounds": 1,
+      "surgical_best_of": 2
+    },
+    "off": {
+      "label": "关闭自动去味（仅体检）",
+      "skip_threshold_segment": 1.0,
+      "skip_threshold_window_max": 1.0,
+      "target_window_pass_rate": 0.0
+    }
+  },
+  "category_labels": {
+    "none": "正常无明显AI味",
+    "formal_register": "书面化/失口语感",
+    "stiff_dialogue": "对白书面化/念稿感",
+    "flat_narrator": "叙述去口吻/语气平淡",
+    "overembellishment": "修饰过度/套话比喻",
+    "scene_padding": "场面注水/无效铺陈",
+    "redundant_explanation": "旁白冗余解释",
+    "formulaic_summary": "段尾总结升华",
+    "generic_lyricism": "空泛抒情/情绪贴标签",
+    "mechanical_pacing": "逐拍播报/机械节奏",
+    "semantic_repetition": "换说法重复强调"
+  },
+  "macro_bloat_categories": [
+    "scene_padding",
+    "redundant_explanation",
+    "semantic_repetition"
+  ]
+}

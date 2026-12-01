@@ -1,5 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GatewaySurgicalBatchRequestSchema, GatewaySurgicalRequestSchema } from '@deai-studio/core';
+import {
+  DEAI_TARGET_LEVELS,
+  GatewaySurgicalBatchRequestSchema,
+  GatewaySurgicalRequestSchema,
+} from '@deai-studio/core';
 import { loadGatewayConfig } from '../config.js';
 import { SerialTaskQueue } from './task-queue.js';
 import { DeaiUpstreamClient, type UpstreamLogger } from './upstream.js';
@@ -126,6 +133,36 @@ describe('upstream task boundaries', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('exposes only whitelisted non-sensitive service metadata from /health', async () => {
+    const upstream = new DeaiUpstreamClient(upstreamConfig(), new SerialTaskQueue(8), () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            status: 'ok',
+            version: 'test-ver',
+            run_name: 'test-run',
+            rewriter: 'test-rewriter',
+            detector: 'test-detector',
+            gpu: 'GPU-0',
+            secret_debug: 'should-be-stripped',
+          }),
+        ),
+      ),
+    );
+    const res = await upstream.health(false, 'alice');
+    expect(res).toEqual({
+      ok: true,
+      status: 'ready',
+      configured: true,
+      service: {
+        version: 'test-ver',
+        runName: 'test-run',
+        rewriter: 'test-rewriter',
+        detector: 'test-detector',
+      },
+    });
+  });
+
   it('uses the independent surgical timeout for both individual and batch requests', async () => {
     const timeout = vi.spyOn(AbortSignal, 'timeout');
     const fetchMock = vi.fn(() =>
@@ -154,5 +191,27 @@ describe('upstream task boundaries', () => {
       code: 'SERVICE_UNAVAILABLE',
       status: 502,
     });
+  });
+
+  it('keeps DEAI_TARGET_LEVELS in 1:1 parity with skills/inkwash/config/defaults.json', () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const defaultsPath = resolve(here, '../../../../skills/inkwash/config/defaults.json');
+    const skillDefaults = JSON.parse(readFileSync(defaultsPath, 'utf-8')) as {
+      deai_mode: string;
+      target_levels: Record<string, Record<string, unknown>>;
+    };
+    expect(skillDefaults.deai_mode).toBe('llm-first');
+    for (const [level, preset] of Object.entries(DEAI_TARGET_LEVELS)) {
+      const skillPreset = skillDefaults.target_levels[level]!;
+      expect(skillPreset).toBeDefined();
+      expect(skillPreset.skip_threshold_segment).toBe(preset.thresholds.skipThresholdSegment);
+      expect(skillPreset.skip_threshold_window_max).toBe(preset.thresholds.skipThresholdWindowMax);
+      expect(skillPreset.target_window_pass_rate).toBe(preset.thresholds.targetWindowPassRate);
+      if (preset.thresholds.surgicalThreshold !== undefined) {
+        expect(skillPreset.surgical_threshold).toBe(preset.thresholds.surgicalThreshold);
+        expect(skillPreset.surgical_max_rounds).toBe(preset.thresholds.surgicalMaxRounds);
+        expect(skillPreset.surgical_best_of).toBe(preset.thresholds.surgicalBestOf);
+      }
+    }
   });
 });

@@ -94,7 +94,7 @@ const RawEnvSchema = z.object({
   DEAI_UPSTREAM_BASE_URL: z.union([z.literal(''), z.string().url()]).default(''),
   DEAI_API_KEY: z.string().optional(),
   DEAI_API_KEY_FILE: z.string().optional(),
-  DEAI_SCAN_TIMEOUT_MS: IntEnv(120000, 5000, 600000),
+  DEAI_SCAN_TIMEOUT_MS: IntEnv(210000, 5000, 600000),
   DEAI_REWRITE_TIMEOUT_MS: IntEnv(480000, 10000, 900000),
   DEAI_MAX_QUEUE_DEPTH: IntEnv(8, 1, 64),
   DEAI_MAX_CONCURRENCY: IntEnv(1, 1, 16),

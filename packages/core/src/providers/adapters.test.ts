@@ -533,4 +533,83 @@ describe('provider completion and parameter guards', () => {
     expect(body.max_tokens).toBe(profile.parameters.maxTokens);
     expect(body.temperature).toBe(profile.parameters.temperature);
   });
+
+  it('retains Gemini thoughtSignature parts across tool continuations', async () => {
+    const events = [
+      {
+        candidates: [
+          {
+            content: {
+              parts: [
+                { thought: true, text: '思考一下' },
+                { thoughtSignature: 'sig_abc_123', text: '' },
+                {
+                  thoughtSignature: 'sig_fc_456',
+                  functionCall: { name: 'scan_article', args: { attempt: 0 } },
+                },
+              ],
+            },
+            finishReason: 'STOP',
+          },
+        ],
+      },
+    ];
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce(sseEvents(events))
+      .mockResolvedValueOnce(
+        sseEvents([{ candidates: [{ content: { parts: [{ text: 'done' }] }, finishReason: 'STOP' }] }]),
+      );
+    vi.stubGlobal('fetch', fetchSpy);
+    const profile = createProfileFromPreset('google-gemini', 'g');
+    const result = await collect(streamLlmCompletion({ profile, messages: [] }));
+    const opaque = result.find((event) => event.type === 'provider_content');
+    if (opaque?.type !== 'provider_content') throw new Error('missing gemini provider content');
+    expect(opaque.content.wireFormat).toBe('google-gemini');
+    expect(opaque.content.blocks).toEqual([
+      { thought: true, text: '思考一下' },
+      { thoughtSignature: 'sig_abc_123', text: '' },
+      {
+        thoughtSignature: 'sig_fc_456',
+        functionCall: { name: 'scan_article', args: { attempt: 0 } },
+      },
+    ]);
+    await collect(
+      streamLlmCompletion({
+        profile,
+        messages: [
+          { role: 'assistant', content: '', providerContent: opaque.content },
+          { role: 'tool', content: '{"ok":true}', toolCallId: 'c1', toolName: 'scan_article' },
+        ],
+      }),
+    );
+    const body = requestBody(fetchSpy.mock.calls[1]) as {
+      contents: Array<{ role: string; parts: Array<Record<string, unknown>> }>;
+    };
+    expect(body.contents[0]).toEqual({ role: 'model', parts: opaque.content.blocks });
+  });
+
+  it('supports gpt-6 reasoning detection, explicit reasoning_effort none, and extraBody', async () => {
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValue(sseEvents([{ choices: [{ delta: { content: 'OK' }, finish_reason: 'stop' }] }]));
+    vi.stubGlobal('fetch', fetchSpy);
+    const base = createProfileFromPreset('custom', 'c');
+    const profile = {
+      ...base,
+      wireFormat: 'openai-chat' as const,
+      model: 'gpt-6-mini',
+      parameters: {
+        ...base.parameters,
+        reasoningEffort: 'none' as const,
+        extraBody: { metadata: { call_source: 'deai' } },
+      },
+    };
+    await collect(streamLlmCompletion({ profile, messages: [] }));
+    const body = requestBody(fetchSpy.mock.calls[0]);
+    expect(body.max_completion_tokens).toBe(profile.parameters.maxTokens);
+    expect(body.temperature).toBeUndefined();
+    expect(body.reasoning_effort).toBe('none');
+    expect(body.metadata).toEqual({ call_source: 'deai' });
+  });
 });

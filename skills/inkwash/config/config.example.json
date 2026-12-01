@@ -1,0 +1,10 @@
+{
+  "transport": "direct",
+  "base_url": "https://<your-deai-service>.example.com",
+  "api_key_file": "/path/to/.api_key",
+  "deai_mode": "llm-first",
+  "target_level": "balanced",
+  "max_llm_attempts": 2,
+  "single_chapter_max_chars": 15000,
+  "lock_file": "~/.cache/inkwash/service.lock"
+}

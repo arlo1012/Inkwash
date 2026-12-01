@@ -5,7 +5,7 @@ export function openAiParameters(
   profile: ProviderProfile,
   format: 'chat' | 'responses',
 ): Record<string, unknown> {
-  const reasoningModel = /^(?:o[134](?:-|$)|gpt-5(?:[.-]|$))/i.test(
+  const reasoningModel = /^(?:o[1345](?:-|$)|gpt-[5-9](?:[.-]|$))/i.test(
     profile.model.split('/').pop() ?? profile.model,
   );
   const params = profile.parameters;

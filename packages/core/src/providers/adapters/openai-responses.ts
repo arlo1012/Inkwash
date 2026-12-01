@@ -122,6 +122,7 @@ export async function* streamOpenAiResponses(
 
   const { instructions, input } = toResponsesInput(messages);
   const body: Record<string, unknown> = {
+    ...(profile.parameters.extraBody ?? {}),
     model: profile.model,
     input,
     stream: true,

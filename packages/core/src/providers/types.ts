@@ -7,7 +7,7 @@ export interface LlmToolCall {
 }
 
 export interface LlmProviderContent {
-  wireFormat: 'anthropic-messages';
+  wireFormat: 'anthropic-messages' | 'google-gemini';
   blocks: Array<Record<string, unknown>>;
 }
 

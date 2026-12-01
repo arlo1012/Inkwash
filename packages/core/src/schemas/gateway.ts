@@ -108,10 +108,19 @@ export const RewriteJobStateSchema = z.object({
 });
 export type RewriteJobState = z.infer<typeof RewriteJobStateSchema>;
 
+export const GatewayHealthServiceMetaSchema = z.object({
+  version: z.string().optional(),
+  runName: z.string().optional(),
+  rewriter: z.string().optional(),
+  detector: z.string().optional(),
+});
+export type GatewayHealthServiceMeta = z.infer<typeof GatewayHealthServiceMetaSchema>;
+
 export const GatewayHealthResponseSchema = z.object({
   ok: z.boolean(),
   status: z.enum(['ready', 'initializing']).default('ready'),
   configured: z.boolean().default(false),
+  service: GatewayHealthServiceMetaSchema.optional(),
 });
 export type GatewayHealthResponse = z.infer<typeof GatewayHealthResponseSchema>;
 

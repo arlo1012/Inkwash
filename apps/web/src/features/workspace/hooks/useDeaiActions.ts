@@ -238,7 +238,10 @@ export function useDeaiActions(params: {
         );
 
         // A14: pair results by their declared index, never by array position.
-        const byIndex = new Map<number, string>();
+        const byIndex = new Map<
+          number,
+          { text: string; sim?: number | null; beforeAi?: number | null; afterAi?: number | null }
+        >();
         for (const r of res.data.results) {
           if (
             Number.isInteger(r.index) &&
@@ -246,31 +249,58 @@ export function useDeaiActions(params: {
             r.index < items.length &&
             !byIndex.has(r.index)
           ) {
-            byIndex.set(r.index, r.rewritten_text);
+            byIndex.set(r.index, {
+              text: r.rewritten_text,
+              sim: r.char_similarity,
+              beforeAi: r.jev_before_ai,
+              afterAi: r.jev_after_ai,
+            });
           }
         }
 
         const patches: Array<{ from: number; to: number; newText: string }> = [];
         const skippedReasons: string[] = [];
+        const stalledRanges: string[] = [];
         normalizedRanges.forEach((range, i) => {
-          const origSeg = items[i]!.text;
-          const candText = byIndex.get(i)?.trim() ?? '';
+          const origSeg = items[i]!.text.trim();
+          const entry = byIndex.get(i);
+          const candText = entry?.text?.trim() ?? '';
+          const label = range.to !== range.from ? `第${range.from}-${range.to}段` : `第${range.from}段`;
           const degen = detectDegeneration(origSeg, candText);
           if (!candText || degen.severe) {
             skippedReasons.push(
-              `第${range.from}-${range.to}段(${degen.issues.map((x) => x.message).join('；') || '无结果'})`,
+              `${label}(${degen.issues.map((x) => x.message).join('；') || '无结果'})`,
             );
-          } else {
-            patches.push({ from: range.from, to: range.to, newText: candText });
+            return;
           }
+          const sim = entry?.sim ?? computeTextSimilarity(origSeg, candText);
+          const unchanged =
+            candText.replace(/\s+/gu, '') === origSeg.replace(/\s+/gu, '') ||
+            (sim >= 0.97 &&
+              typeof entry?.beforeAi === 'number' &&
+              typeof entry?.afterAi === 'number' &&
+              entry.afterAi >= entry.beforeAi - 0.02);
+          if (unchanged) {
+            stalledRanges.push(label);
+            return;
+          }
+          patches.push({ from: range.from, to: range.to, newText: candText });
         });
 
         const rangeText = formatParagraphRanges(normalizedRanges);
         if (patches.length === 0) {
+          const stallMsg = stalledRanges.length
+            ? `选区 ${stalledRanges.join('、')} 在严格保真与对白约束下未能生成更优句式（可能为高密度短对话或需先精简结构）`
+            : '';
+          const skipMsg = skippedReasons.length ? `守卫拦截：${skippedReasons.join('；')}` : '';
+          const combined = [stallMsg, skipMsg].filter(Boolean).join('；');
           return {
             ok: false,
-            summary: `局部精修未能产出有效替换：${skippedReasons.join('；')}`,
-            notes: `所有选中段落均被质量守卫拦截：${skippedReasons.join('；')}`,
+            summary: `局部精修未产生有效改动：${combined}`,
+            notes: [
+              `局部精修未覆盖工作稿（${combined}）。`,
+              '【防死循环熔断提示】请勿对上述未变化段落再次重复调用 run_deai_patch；若确需压分，请改用 patch_paragraphs 手动合并过碎单句/删减冗余动作解释，或直接保留当前自然对白交由作者定稿。',
+            ].join('\n'),
             revisionId: null,
           };
         }
@@ -288,6 +318,11 @@ export function useDeaiActions(params: {
             fidelityDiff,
             warnings: [
               ...(skippedReasons.length ? [`跳过退化段：${skippedReasons.join('；')}`] : []),
+          ...(stalledRanges.length
+            ? [
+                `保真无变动选区（勿重复调用 run_deai_patch）：${stalledRanges.join('、')}`,
+              ]
+            : []),
               ...fidelityDiff.summaryLines,
             ],
           });
@@ -318,6 +353,11 @@ export function useDeaiActions(params: {
               ]
             : []),
           ...(skippedReasons.length ? [`跳过退化段：${skippedReasons.join('；')}`] : []),
+          ...(stalledRanges.length
+            ? [
+                `保真无变动选区（勿重复调用 run_deai_patch）：${stalledRanges.join('、')}`,
+              ]
+            : []),
           ...(fidelityDiff.summaryLines.length
             ? [`保真差分雷达：${fidelityDiff.summaryLines.join('；')}`]
             : ['保真差分雷达：未发现硬伤告警。']),
@@ -428,7 +468,7 @@ export function useDeaiActions(params: {
         }
         if (spRegressed) {
           warnings.push(
-            `说话人风险上升（${rw.jev_before?.speaker_error_prob ?? 'N/A'}→${rw.jev_after?.speaker_error_prob ?? 'N/A'}）`,
+            `参考预警：模型估算说话人风险上升（${rw.jev_before?.speaker_error_prob ?? 'N/A'}→${rw.jev_after?.speaker_error_prob ?? 'N/A'}），请结合保真雷达人工复核`,
           );
         }
 

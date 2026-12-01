@@ -112,7 +112,10 @@ export async function fetchProviderModels(
       id,
       label: item.name?.trim() || id,
       supportsTools: profile.wireFormat !== 'prompt-fallback',
-      supportsReasoning: /reasoner|o1|o3|o4|r1|thinking|opus|sonnet-4|gemini-2\.5|gpt-5/i.test(id),
+      supportsReasoning:
+        /reasoner|o[1345]|r1|thinking|opus|sonnet-4|gemini-(?:2\.5|3)|gpt-[5-9]|glm-[45]|kimi-k2/i.test(
+          id,
+        ),
       supportsStreaming: true,
     });
   }
@@ -125,7 +128,7 @@ export async function fetchProviderModels(
       id: rawId,
       label: item.displayName?.trim() || rawId,
       supportsTools: true,
-      supportsReasoning: /2\.5|thinking|pro/i.test(rawId),
+      supportsReasoning: /(?:2\.5|3\.|thinking|pro)/i.test(rawId),
       supportsStreaming: true,
     });
   }

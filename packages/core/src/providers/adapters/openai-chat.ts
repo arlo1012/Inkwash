@@ -94,13 +94,14 @@ export async function* streamOpenAiChat(req: LlmStreamRequest): AsyncGenerator<L
   applyCustomHeaders(headers, profile);
 
   const body: Record<string, unknown> = {
+    ...(profile.parameters.extraBody ?? {}),
     model: profile.model,
     messages: toOpenAiMessages(messages),
     stream: true,
     stream_options: { include_usage: true },
     ...openAiParameters(profile, 'chat'),
   };
-  if (profile.parameters.reasoningEffort && profile.parameters.reasoningEffort !== 'none') {
+  if (profile.parameters.reasoningEffort !== undefined) {
     body.reasoning_effort = profile.parameters.reasoningEffort;
   }
   const formattedTools = profile.supportsTools ? toOpenAiTools(tools) : undefined;

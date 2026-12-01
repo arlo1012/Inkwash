@@ -300,7 +300,7 @@ export function computeRoutingRecommendation(params: {
     const pct = `${(macroBloatRatio * 100).toFixed(1)}%`;
     const rangeText = formatParagraphRanges(macroBloatRanges);
     return {
-      route: 'llm_trim_then_v42',
+      route: 'llm_trim_then_engine',
       targetMet: false,
       policy: policyMeta,
       problemSpots,
@@ -313,7 +313,7 @@ export function computeRoutingRecommendation(params: {
   }
 
   return {
-    route: 'v42_direct',
+    route: 'engine_direct',
     targetMet: false,
     policy: policyMeta,
     problemSpots,

@@ -50,16 +50,31 @@ function extractTimeAnchors(text: string): Set<string> {
   return found;
 }
 
+const QUOTE_PAIR_STRIP_RE = /“[^“”\n]*”|‘[^‘’\n]*’|「[^「」\n]*」|『[^『』\n]*』|"[^"\n]*"/gu;
+
+const COMPOUND_WO_RE =
+  /(?:自我|忘我|无我|本我|超我|敌我|物我|大我|小我|故我|我方|我国|我军|我校|我院|你死我活|你争我吵|你追我赶|你来我往|你一言我一语|你推我搡|你侬我侬|尔虞我诈|我行我素|卿卿我我|时不我待|依然故我|不分彼此)/gu;
+
+const UNQUOTED_INNER_SPEECH_RE =
+  /(?:(?:仿佛|好像|像是|似乎)(?:在|正)?(?:对[^：:，,\n]{0,8})?(?:告诉|提醒|警告|暗示|表明|说)[^：:，,\n]{0,8}[：:，,][^。！？!?\n]*(?:[。！？!?]|$)|(?:(?:心里|心中|心底|暗自|暗暗|私下)(?:想道|心想|暗想|暗道|寻思|嘀咕|念叨|默念|盘算)|(?:心想|暗想|暗道|寻思))[：:，,]?[^。！？!?\n]{0,52}(?:[。！？!?]|$)|意思(?:很明白|再明白不过|很清楚)[：:，,][^。！？!?\n]*(?:[。！？!?]|$))/gu;
+
+function stripForNarration(value: string): string {
+  return value
+    .replace(QUOTE_PAIR_STRIP_RE, ' ')
+    .replace(UNQUOTED_INNER_SPEECH_RE, ' ')
+    .replace(COMPOUND_WO_RE, ' ');
+}
+
 function detectThirdPersonPronounLeak(
   orig: string,
   out: string,
 ): { count: number; snippets: string[] } | null {
-  const stripQuotes = (value: string) =>
-    value.replace(/“[^”\n]*”|「[^」\n]*」|『[^』\n]*』|"[^"\n]*"/gu, ' ');
-  const origNarration = stripQuotes(orig);
-  const outNarration = stripQuotes(out);
+  const origNarration = stripForNarration(orig);
+  const outNarration = stripForNarration(out);
   const origFirst = (origNarration.match(/我/gu) ?? []).length;
   if (origFirst > 0) return null;
+  const allMatches = outNarration.match(/我/gu) ?? [];
+  if (allMatches.length === 0) return null;
   const leaks: string[] = [];
   for (const match of outNarration.matchAll(/我/gu)) {
     const idx = match.index ?? 0;
@@ -70,9 +85,115 @@ function detectThirdPersonPronounLeak(
     if (snippet) leaks.push(snippet);
     if (leaks.length >= 4) break;
   }
-  return leaks.length
-    ? { count: (outNarration.match(/我/gu) ?? []).length, snippets: leaks }
-    : null;
+  return leaks.length ? { count: allMatches.length, snippets: leaks } : null;
+}
+
+function detectFirstPersonDrop(orig: string, out: string): { before: number; after: number } | null {
+  const origFirst = (stripForNarration(orig).match(/我/gu) ?? []).length;
+  const outFirst = (stripForNarration(out).match(/我/gu) ?? []).length;
+  if (origFirst >= 2 && outFirst === 0) {
+    return { before: origFirst, after: 0 };
+  }
+  return null;
+}
+
+function checkQuotePairing(text: string): { valid: boolean; reason: string } {
+  let depth = 0;
+  for (const ch of text) {
+    if (ch === '“') {
+      if (depth !== 0) {
+        return { valid: false, reason: '中文左双引号嵌套未闭合' };
+      }
+      depth = 1;
+    } else if (ch === '”') {
+      if (depth !== 1) {
+        return { valid: false, reason: '中文右双引号出现在左双引号之前或重复闭合' };
+      }
+      depth = 0;
+    }
+  }
+  if (depth !== 0) {
+    const openCount = (text.match(/“/gu) ?? []).length;
+    const closeCount = (text.match(/”/gu) ?? []).length;
+    return { valid: false, reason: `中文双引号未闭合(“=${openCount} vs ”=${closeCount})` };
+  }
+  const straightCount = (text.match(/"/gu) ?? []).length;
+  if (straightCount % 2 !== 0) {
+    return { valid: false, reason: `英文直双引号数量为奇数(${straightCount})` };
+  }
+  return { valid: true, reason: 'ok' };
+}
+
+function detectQuoteStructureBreak(orig: string, out: string): { reason: string } | null {
+  const origCheck = checkQuotePairing(orig);
+  if (!origCheck.valid) return null;
+  const outCheck = checkQuotePairing(out);
+  if (!outCheck.valid) {
+    return { reason: outCheck.reason };
+  }
+  return null;
+}
+
+const PAUSE_TIC_RE =
+  /没有立刻|没有出声|静了一瞬|静了片刻|停了一下|顿了一下|低头看了看|没有追问|没有接话|只是看着/gu;
+
+function detectPauseTicSpike(
+  orig: string,
+  out: string,
+): { before: number; after: number; terms: string[] } | null {
+  const origMatches = orig.match(PAUSE_TIC_RE) ?? [];
+  const outMatches = out.match(PAUSE_TIC_RE) ?? [];
+  if (outMatches.length >= 3 && outMatches.length >= origMatches.length + 2) {
+    const terms = [...new Set(outMatches)].slice(0, 6);
+    return { before: origMatches.length, after: outMatches.length, terms };
+  }
+  return null;
+}
+
+const CONCRETE_CONTAINER_RE =
+  /(?<noun>衣柜|木柜|铁柜|药柜|柜子|柜|抽屉|桌面|桌子|木桌|石桌|书桌|案几|床底|床头|床铺|枕头|枕|箱子|木箱|皮箱|铁箱|木盒|铁盒|锦盒|玉盒|纸盒|盒子|钱袋|布袋|麻袋|口袋|衣兜|帆布包|包裹|背包|书包|药罐|陶罐|瓦罐|铁罐|小罐|罐子|酒坛|坛子|瓷瓶|玉瓶|药瓶|瓶子|碗架|书架|货架|木架|架子|竹筐|背篓|药篓|铁锅|砂锅|灶台|水桶|木桶|脸盆|木盆|花盆|车厢|马车|船舱)(?<loc>里面|里头|当中|之内|上面|上头|之上|下面|底下|之下|外面|外头|之外|里|内|中|上|顶|下|底|外)(?![去来])/gu;
+
+function locativePole(loc: string): string {
+  if (['里', '内', '中', '里面', '里头', '当中', '之内'].includes(loc)) return 'IN';
+  if (['上', '顶', '上面', '上头', '之上'].includes(loc)) return 'ON';
+  if (['下', '底', '下面', '底下', '之下'].includes(loc)) return 'UNDER';
+  if (['外', '外面', '外头', '之外'].includes(loc)) return 'OUT';
+  return loc;
+}
+
+function collectContainerPoles(text: string): Map<string, Set<string>> {
+  const map = new Map<string, Set<string>>();
+  for (const match of text.matchAll(CONCRETE_CONTAINER_RE)) {
+    const noun = match.groups?.noun;
+    const loc = match.groups?.loc;
+    if (!noun || !loc) continue;
+    let set = map.get(noun);
+    if (!set) {
+      set = new Set<string>();
+      map.set(noun, set);
+    }
+    set.add(locativePole(loc));
+  }
+  return map;
+}
+
+function detectLocativeShift(
+  orig: string,
+  out: string,
+): Array<{ noun: string; before: string; after: string }> {
+  const origPoles = collectContainerPoles(orig);
+  const outPoles = collectContainerPoles(out);
+  const shifts: Array<{ noun: string; before: string; after: string }> = [];
+  for (const [noun, beforeSet] of origPoles.entries()) {
+    const afterSet = outPoles.get(noun);
+    if (!afterSet || beforeSet.size !== 1 || afterSet.size !== 1) continue;
+    const before = [...beforeSet][0]!;
+    const after = [...afterSet][0]!;
+    if (before !== after) {
+      shifts.push({ noun, before, after });
+    }
+  }
+  return shifts.slice(0, 6);
 }
 
 const COARSE_TERMS = ['扯淡', '卧槽', '我操', '他妈的', '妈的', '傻逼', '牛逼', '老子'];
@@ -125,6 +246,10 @@ export function computeFidelityDiff(
       : null;
 
   const pronounLeak = detectThirdPersonPronounLeak(orig, out);
+  const firstPersonDrop = detectFirstPersonDrop(orig, out);
+  const quoteStructureBreak = detectQuoteStructureBreak(orig, out);
+  const pauseTicSpike = detectPauseTicSpike(orig, out);
+  const locativeShift = detectLocativeShift(orig, out);
 
   const origQuotes = countDialogueQuotes(orig);
   const outQuotes = countDialogueQuotes(out);
@@ -165,6 +290,14 @@ export function computeFidelityDiff(
       : null;
 
   const summaryLines: string[] = [];
+  if (quoteStructureBreak) {
+    summaryLines.push(`对白引号结构破损：${quoteStructureBreak.reason}（请检查是否漏闭/吞并引号）`);
+  }
+  if (firstPersonDrop) {
+    summaryLines.push(
+      `疑似第一人称视角丢失：原稿旁白含「我」${firstPersonDrop.before} 处，改写后降至 0 处`,
+    );
+  }
   if (pronounLeak) {
     summaryLines.push(
       `疑似引号吞并/人称串位：第三人称旁白出现未加引号的「我」(${pronounLeak.count}处，如「${pronounLeak.snippets[0] ?? ''}」)`,
@@ -172,6 +305,16 @@ export function computeFidelityDiff(
   }
   if (injectedCoarse.length) {
     summaryLines.push(`疑似文风窜味：原稿未出现却新增粗口/糙词[${injectedCoarse.join('、')}]`);
+  }
+  if (locativeShift.length) {
+    summaryLines.push(
+      `空间方位极性翻转：${locativeShift.map((s) => `${s.noun}(${s.before}→${s.after})`).join('、')}`,
+    );
+  }
+  if (pauseTicSpike) {
+    summaryLines.push(
+      `停顿套话激增（${pauseTicSpike.before}→${pauseTicSpike.after}处）：${pauseTicSpike.terms.join('、')}`,
+    );
   }
   if (paragraphCollapse) {
     summaryLines.push(
@@ -222,6 +365,10 @@ export function computeFidelityDiff(
     injectedCoarse,
     paragraphCollapse,
     dialogueShift,
+    firstPersonDrop,
+    quoteStructureBreak,
+    pauseTicSpike,
+    ...(locativeShift.length ? { locativeShift } : {}),
     summaryLines,
   };
 }

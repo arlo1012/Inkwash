@@ -84,7 +84,7 @@ describe('lmev2 De-AI routing, alignment, and fidelity parity', () => {
     expect(r0.remainingLlmAttempts).toBe(2);
 
     const r2 = computeRoutingRecommendation({ summary, windows, policy, attempt: 2 });
-    expect(r2.route).toBe('v42_direct');
+    expect(r2.route).toBe('engine_direct');
   });
 
   it('never routes llm-only to cloud rewrite engine regardless of attempt count', () => {
@@ -159,7 +159,7 @@ describe('lmev2 De-AI routing, alignment, and fidelity parity', () => {
     expect(rec.suggestedParagraphs).toEqual([{ from: 4, to: 5 }]);
   });
 
-  it('routes high macro bloat ratio to llm_trim_then_v42 in engine-auto mode', () => {
+  it('routes high macro bloat ratio to llm_trim_then_engine in engine-auto mode', () => {
     const rec = computeRoutingRecommendation({
       summary: {
         chars: 2000,
@@ -197,7 +197,7 @@ describe('lmev2 De-AI routing, alignment, and fidelity parity', () => {
       },
       policy: defaultDeaiPolicy('all-green', 'engine-auto'),
     });
-    expect(rec.route).toBe('llm_trim_then_v42');
+    expect(rec.route).toBe('llm_trim_then_engine');
   });
 
   it('detects degeneration, pronoun leak, time shift, coarse slang, missing entities, and shallow copy', () => {
@@ -258,5 +258,51 @@ describe('lmev2 De-AI routing, alignment, and fidelity parity', () => {
     expect(spliced.content).toBe(
       '第一段绿段原文不变。\n\n第二段已按自然口吻重写。\n\n第三段绿段同样原封不动。',
     );
+  });
+
+  it('excludes compound 我 words, detects 1st-person drop, broken quotes, pause tics, and locative flips', () => {
+    const orig3rd = '上午林晚舟把账本锁进抽屉里面。“别吭声。”周掌柜压低声音。';
+    const clean3rd = '上午林晚舟自我安慰了两句，顺手把账本锁进抽屉里头，周掌柜低声叮嘱：“别吭声。”';
+    const cleanFid = computeFidelityDiff(orig3rd, clean3rd, ['林晚舟', '周掌柜']);
+    expect(cleanFid.pronounLeak).toBeNull();
+    expect(cleanFid.quoteStructureBreak).toBeNull();
+    expect(cleanFid.locativeShift).toBeUndefined();
+
+    // Neural speaker jump alone does NOT hard-reject an otherwise clean rewrite
+    const cleanEff = evaluateRewriteEffectiveness({
+      jevBefore: { chars: 500, segment_ai_prob: 0.94, speaker_error_prob: 0.25 },
+      jevAfter: {
+        chars: 500,
+        segment_ai_prob: 0.03,
+        speaker_error_prob: 0.88,
+        window_265: { count: 2, avg_ai_prob: 0.04, max_ai_prob: 0.06, pass_rate_lt05: 1, windows: [] },
+      },
+      similarity: 0.65,
+      fidelityDiff: cleanFid,
+      speakerRegressed: true,
+    });
+    expect(cleanEff.effective).toBe(true);
+
+    // Deterministic failures: broken quote + locative flip + pause tic spike
+    const bad3rd = '林晚舟没有立刻回答。她静了一瞬，又顿了一下，把账本搁到抽屉上面。“别吭声。周掌柜说。';
+    const badFid = computeFidelityDiff(orig3rd, bad3rd, ['林晚舟', '周掌柜']);
+    expect(badFid.quoteStructureBreak?.reason).toContain('未闭合');
+    expect(badFid.pauseTicSpike?.after).toBe(3);
+    expect(badFid.locativeShift).toEqual([{ noun: '抽屉', before: 'IN', after: 'ON' }]);
+    const badEff = evaluateRewriteEffectiveness({
+      jevBefore: { chars: 500, segment_ai_prob: 0.9 },
+      jevAfter: { chars: 500, segment_ai_prob: 0.05 },
+      similarity: 0.6,
+      fidelityDiff: badFid,
+    });
+    expect(badEff.effective).toBe(false);
+    expect(badEff.grade).toBe('fidelity_degraded');
+
+    // 1st-person POV drop triggers hard rejection
+    const orig1st = '我推门进了院子，我抬头看了眼屋檐。';
+    const dropped1st = '他推门进了院子，抬头看了眼屋檐。';
+    const dropFid = computeFidelityDiff(orig1st, dropped1st);
+    expect(dropFid.firstPersonDrop).toEqual({ before: 2, after: 0 });
+    expect(evaluateRewriteEffectiveness({ fidelityDiff: dropFid, similarity: 0.6 }).effective).toBe(false);
   });
 });

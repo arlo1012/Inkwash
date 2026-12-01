@@ -1,0 +1,1893 @@
+#!/usr/bin/env python3
+"""Unified, config-driven, version-agnostic De-AI CLI for novel chapters.
+
+Enforces single-chapter invocations, 4-layer config discovery (zero hardcoded
+service URLs, keys, or model versions), dual transport (direct service or
+deai-studio gateway), and deterministic local fidelity auditing aligned with
+@deai-studio/core. Zero third-party Python dependencies (stdlib only).
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import http.cookiejar
+import json
+import math
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+SKILL_ROOT = Path(__file__).resolve().parent.parent
+DEFAULTS_PATH = SKILL_ROOT / "config" / "defaults.json"
+GLOBAL_CONFIG_DEFAULT = Path.home() / ".config" / "inkwash" / "config.json"
+DEFAULT_LOCK_FILE = Path.home() / ".cache" / "inkwash" / "service.lock"
+
+DEAI_MODE_LABELS = {
+    "llm-first": "优先对话助手自改，兜底调引擎",
+    "engine-auto": "引擎自动处理",
+    "llm-only": "仅对话助手自改（不调用去味引擎）",
+}
+
+# ---------------------------------------------------------------------------
+# 1. Secret Redaction & 4-Layer Config Loader
+# ---------------------------------------------------------------------------
+
+
+def redact_secret(text: str, secret: str) -> str:
+    """Mask any raw API key occurrences before printing output or errors."""
+    s = (secret or "").strip()
+    if not s:
+        return text
+    return text.replace(s, "[REDACTED]")
+
+
+def load_defaults() -> dict[str, Any]:
+    """Load bundled version-agnostic defaults from config/defaults.json."""
+    with DEFAULTS_PATH.open("r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        elif v is not None:
+            out[k] = v
+    return out
+
+
+def _parse_dotenv(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+            val = val[1:-1]
+        values[key] = val
+    return values
+
+
+def _env_dict_to_config(env: dict[str, str]) -> dict[str, Any]:
+    """Map DEAI_* env / .deai.env keys into canonical nested config structure."""
+    cfg: dict[str, Any] = {}
+    if env.get("DEAI_TRANSPORT"):
+        cfg["transport"] = env["DEAI_TRANSPORT"].strip()
+    base_url = env.get("DEAI_BASE_URL") or env.get("DEAI_UPSTREAM_BASE_URL")
+    if base_url:
+        cfg["base_url"] = base_url.strip()
+    if env.get("DEAI_API_KEY"):
+        cfg["api_key"] = env["DEAI_API_KEY"].strip()
+    if env.get("DEAI_API_KEY_FILE"):
+        cfg["api_key_file"] = env["DEAI_API_KEY_FILE"].strip()
+    if env.get("DEAI_MODE"):
+        cfg["deai_mode"] = env["DEAI_MODE"].strip()
+    if env.get("DEAI_TARGET_LEVEL"):
+        cfg["target_level"] = env["DEAI_TARGET_LEVEL"].strip()
+    if env.get("DEAI_LOCK_FILE"):
+        cfg["lock_file"] = env["DEAI_LOCK_FILE"].strip()
+    if env.get("DEAI_MAX_LLM_ATTEMPTS"):
+        try:
+            cfg["max_llm_attempts"] = int(env["DEAI_MAX_LLM_ATTEMPTS"])
+        except ValueError:
+            pass
+    if env.get("DEAI_SINGLE_CHAPTER_MAX_CHARS"):
+        try:
+            cfg["single_chapter_max_chars"] = int(env["DEAI_SINGLE_CHAPTER_MAX_CHARS"])
+        except ValueError:
+            pass
+
+    timeouts: dict[str, int] = {}
+    for env_key, target_key in (
+        ("DEAI_HEALTH_TIMEOUT_MS", "health"),
+        ("DEAI_SCAN_TIMEOUT_MS", "scan"),
+        ("DEAI_SURGICAL_TIMEOUT_MS", "surgical"),
+        ("DEAI_REWRITE_TIMEOUT_MS", "rewrite"),
+    ):
+        if env.get(env_key):
+            try:
+                timeouts[target_key] = max(5, int(int(env[env_key]) / 1000))
+            except ValueError:
+                pass
+    if timeouts:
+        cfg["timeouts_sec"] = timeouts
+    return cfg
+
+
+def _find_project_config_files(start_dir: Path) -> list[tuple[str, Path]]:
+    """Walk upward from CWD to git root (or 4 levels) collecting .deai.json/.deai.env."""
+    home = Path.home().resolve()
+    cur = start_dir.resolve()
+    chain: list[Path] = []
+    for _ in range(6):
+        chain.append(cur)
+        if (cur / ".git").exists() or cur == home or cur.parent == cur:
+            break
+        cur = cur.parent
+
+    found: list[tuple[str, Path]] = []
+    # Apply outermost first so closer directory overrides outer directory.
+    for folder in reversed(chain):
+        json_path = folder / ".deai.json"
+        if json_path.is_file():
+            found.append(("project_json", json_path))
+        env_path = folder / ".deai.env"
+        if env_path.is_file():
+            found.append(("project_env", env_path))
+    return found
+
+
+def resolve_config(
+    *,
+    cwd: Path | None = None,
+    config_path: str | None = None,
+    cli_overrides: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Merge 4-layer config and resolve API secret cleanly without leaking it."""
+    cfg = load_defaults()
+    sources: list[dict[str, str]] = [{"layer": "defaults", "path": str(DEFAULTS_PATH)}]
+
+    global_candidate = (
+        Path(config_path).expanduser()
+        if config_path
+        else Path(os.environ.get("DEAI_CONFIG", str(GLOBAL_CONFIG_DEFAULT))).expanduser()
+    )
+    if global_candidate.is_file():
+        data = json.loads(global_candidate.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            cfg = _deep_merge(cfg, data)
+            sources.append({"layer": "global_json", "path": str(global_candidate)})
+    elif config_path:
+        raise FileNotFoundError(f"指定的配置文件不存在: {global_candidate}")
+
+    for kind, path in _find_project_config_files(cwd or Path.cwd()):
+        if kind == "project_json":
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                cfg = _deep_merge(cfg, data)
+                sources.append({"layer": kind, "path": str(path)})
+        else:
+            parsed_env = _parse_dotenv(path)
+            mapped = _env_dict_to_config(parsed_env)
+            if mapped:
+                cfg = _deep_merge(cfg, mapped)
+                sources.append({"layer": kind, "path": str(path)})
+
+    proc_mapped = _env_dict_to_config(dict(os.environ))
+    if proc_mapped:
+        cfg = _deep_merge(cfg, proc_mapped)
+        sources.append({"layer": "env", "path": "process.environ(DEAI_*)"})
+
+    if cli_overrides:
+        cleaned = {k: v for k, v in cli_overrides.items() if v is not None}
+        if cleaned:
+            cfg = _deep_merge(cfg, cleaned)
+            sources.append({"layer": "cli", "path": "argv"})
+
+    # Resolve Bearer API key dynamically without hardcoding.
+    api_key = ""
+    api_key_source = "none"
+    if isinstance(cfg.get("api_key"), str) and cfg["api_key"].strip():
+        api_key = cfg["api_key"].strip()
+        api_key_source = "env_or_config"
+    elif isinstance(cfg.get("api_key_file"), str) and cfg["api_key_file"].strip():
+        key_file = Path(cfg["api_key_file"]).expanduser()
+        if key_file.is_file():
+            api_key = key_file.read_text(encoding="utf-8").strip()
+            api_key_source = f"file:{key_file}"
+        else:
+            api_key_source = f"missing_file:{key_file}"
+    elif isinstance(cfg.get("api_key_env"), str) and cfg["api_key_env"].strip():
+        env_name = cfg["api_key_env"].strip()
+        val = os.environ.get(env_name, "").strip()
+        if val:
+            api_key = val
+            api_key_source = f"env:{env_name}"
+
+    meta = {
+        "sources": sources,
+        "api_key_configured": bool(api_key),
+        "api_key_source": api_key_source,
+        "_api_key_secret": api_key,
+    }
+    return cfg, meta
+
+
+# ---------------------------------------------------------------------------
+# 2. Single-Chapter Validation & Paragraph Utilities
+# ---------------------------------------------------------------------------
+
+_CHAPTER_HEADING_RE = re.compile(
+    r"^\s*(?:###?\s*)?第\s*[0-9零一二三四五六七八九十百千万两〇]+\s*[章节回卷集话](?:[\s　：:\-—].*)?$",
+    re.MULTILINE,
+)
+
+
+def validate_single_chapter(
+    text: str,
+    *,
+    max_chars: int = 15000,
+    hard_api_max_chars: int = 30000,
+    allow_long: bool = False,
+    force_single: bool = False,
+) -> dict[str, Any]:
+    """Enforce strict single-chapter input constraints."""
+    normalized = (text or "").replace("\r\n", "\n").strip()
+    non_ws = re.sub(r"\s+", "", normalized)
+    if len(non_ws) < 20:
+        raise ValueError("正文过短（非空白字符不足 20 字），请传入完整单章正文。")
+
+    effective_limit = hard_api_max_chars if allow_long else min(max_chars, hard_api_max_chars)
+    if len(normalized) > effective_limit:
+        raise ValueError(
+            f"输入长度 {len(normalized)} 字超过单章上限 {effective_limit} 字；"
+            "本工具仅支持单次处理单个章节，请在外层按章拆分后再调用（或检查 single_chapter_max_chars）。"
+        )
+
+    headings = [(m.start(), m.group(0).strip()) for m in _CHAPTER_HEADING_RE.finditer(normalized)]
+    if not force_single and len(headings) >= 2:
+        # Check if multiple headings are separated by meaningful story body (>=300 chars).
+        distinct_starts: list[int] = [headings[0][0]]
+        for pos, _ in headings[1:]:
+            if pos - distinct_starts[-1] >= 300:
+                distinct_starts.append(pos)
+        if len(distinct_starts) >= 2:
+            titles = " / ".join(h[1][:24] for h in headings[:3])
+            raise ValueError(
+                f"检测到多章拼接标题（{titles}），本工具严格限制单次仅传单章；"
+                "请拆成单章后逐章调用（如确系章内回忆标题，可加 --force-single）。"
+            )
+
+    return {"chars": len(normalized), "heading_count": len(headings)}
+
+
+def parse_paragraphs(raw_content: str) -> list[dict[str, Any]]:
+    """Split normalized text into 1-based paragraphs preserving exact character offsets."""
+    normalized = raw_content.replace("\r\n", "\n")
+    trimmed = normalized.strip()
+    if not trimmed:
+        return []
+
+    uses_double_newline = bool(re.search(r"\n[ \t]*\n", trimmed))
+    pattern = (
+        re.compile(r"[^\n]+(?:\n(?![ \t]*\n)[^\n]+)*")
+        if uses_double_newline
+        else re.compile(r"[^\n]+")
+    )
+    blocks: list[dict[str, Any]] = []
+    idx = 0
+    for match in pattern.finditer(normalized):
+        raw_text = match.group(0)
+        start = match.start()
+        text = raw_text.strip()
+        if not text:
+            continue
+        leading = raw_text.index(text)
+        exact_start = start + leading
+        idx += 1
+        blocks.append(
+            {
+                "number": idx,
+                "text": text,
+                "start": exact_start,
+                "end": exact_start + len(text),
+            }
+        )
+    return blocks
+
+
+def parse_para_spec(spec: str, total_paragraphs: int) -> list[dict[str, int]]:
+    """Parse '3,7-9,12' into non-overlapping sorted 1-based paragraph ranges."""
+    ranges: list[dict[str, int]] = []
+    for raw_part in (spec or "").split(","):
+        part = raw_part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            a_str, b_str = part.split("-", 1)
+            a, b = int(a_str.strip()), int(b_str.strip())
+        else:
+            a = int(part)
+            b = a
+        if a < 1 or b < a or b > total_paragraphs:
+            raise ValueError(f"段落范围越界：{part}（全文共 {total_paragraphs} 段）")
+        ranges.append({"from": a, "to": b})
+    if not ranges:
+        raise ValueError("未指定有效段号，请使用如 --paras 3,7-9")
+    ranges.sort(key=lambda r: (r["from"], r["to"]))
+    for prev, curr in zip(ranges, ranges[1:]):
+        if curr["from"] <= prev["to"]:
+            raise ValueError(f"段号范围重叠：{prev} 与 {curr}")
+    return ranges
+
+
+def merge_paragraph_numbers(numbers: list[int]) -> list[dict[str, int]]:
+    unique = sorted({n for n in numbers if isinstance(n, int) and n >= 1})
+    if not unique:
+        return []
+    ranges: list[dict[str, int]] = []
+    start = unique[0]
+    end = unique[0]
+    for n in unique[1:]:
+        if n <= end + 1:
+            end = n
+        else:
+            ranges.append({"from": start} if start == end else {"from": start, "to": end})
+            start = n
+            end = n
+    ranges.append({"from": start} if start == end else {"from": start, "to": end})
+    return ranges
+
+
+def format_paragraph_ranges(ranges: list[dict[str, int]] | None) -> str:
+    if not ranges:
+        return ""
+    parts = []
+    for r in ranges:
+        f = r["from"]
+        t = r.get("to")
+        parts.append(f"第{f}-{t}段" if t and t != f else f"第{f}段")
+    return "、".join(parts)
+
+
+def splice_paragraph_patches(
+    original_content: str, patches: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Splice paragraph replacements while keeping untouched green paragraphs byte-identical."""
+    normalized_content = original_content.replace("\r\n", "\n")
+    blocks = parse_paragraphs(normalized_content)
+    if not blocks:
+        raise ValueError("原文为空，无法局部拼回。")
+
+    sorted_patches = sorted(
+        (
+            {
+                "from": int(p["from"]),
+                "to": int(p.get("to") or p["from"]),
+                "new_text": str(p["new_text"]),
+            }
+            for p in patches
+        ),
+        key=lambda p: (p["from"], p["to"]),
+    )
+    for p in sorted_patches:
+        if p["from"] < 1 or p["to"] > len(blocks) or p["to"] < p["from"]:
+            raise ValueError(f"段落越界：{p['from']}-{p['to']}（共 {len(blocks)} 段）")
+        if not p["new_text"].strip():
+            raise ValueError("局部替换内容不能为空")
+    for prev, curr in zip(sorted_patches, sorted_patches[1:]):
+        if curr["from"] <= prev["to"]:
+            raise ValueError(f"局部替换区间重叠：{prev['from']}-{prev['to']} 与 {curr['from']}-{curr['to']}")
+
+    line_ending = "\r\n" if "\r\n" in original_content else "\n"
+    out_chunks: list[str] = []
+    cursor = 0
+    for p in sorted_patches:
+        first = blocks[p["from"] - 1]
+        last = blocks[p["to"] - 1]
+        text_start = first["start"]
+        line_start = normalized_content.rfind("\n", 0, text_start) + 1
+        indent = normalized_content[line_start:text_start]
+        start = line_start if not indent.strip() else text_start
+        end = last["end"]
+        replacement = p["new_text"].strip()
+        if start < text_start and replacement and not replacement[0].isspace():
+            replacement = indent + replacement
+        out_chunks.append(normalized_content[cursor:start])
+        out_chunks.append(replacement)
+        cursor = end
+    out_chunks.append(normalized_content[cursor:])
+    merged = "".join(out_chunks)
+    if line_ending == "\r\n":
+        merged = merged.replace("\n", "\r\n")
+    return {
+        "content": merged,
+        "patched_ranges": [{"from": p["from"], "to": p["to"]} for p in sorted_patches],
+    }
+
+
+# ---------------------------------------------------------------------------
+# 3. Span Alignment & Deterministic Routing Engine (Parity with packages/core)
+# ---------------------------------------------------------------------------
+
+
+def _align_span(
+    body_len: int, leading_ws: int, blocks: list[dict[str, Any]], start_char: Any, end_char: Any
+) -> dict[str, Any]:
+    if (
+        not isinstance(start_char, int)
+        or not isinstance(end_char, int)
+        or start_char < 0
+        or end_char <= start_char
+        or end_char > body_len
+    ):
+        return {"aligned": False, "paragraphs": [], "range": None}
+
+    abs_start = leading_ws + start_char
+    abs_end = leading_ws + end_char
+    numbers = [b["number"] for b in blocks if b["end"] > abs_start and b["start"] < abs_end]
+    if not numbers:
+        return {"aligned": False, "paragraphs": [], "range": None}
+    from_p, to_p = numbers[0], numbers[-1]
+    return {
+        "aligned": True,
+        "paragraphs": numbers,
+        "range": {"from": from_p} if from_p == to_p else {"from": from_p, "to": to_p},
+    }
+
+
+def align_scan_response(content: str, raw: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+    """Align raw scan character offsets onto 1-based paragraph numbers."""
+    normalized = content.replace("\r\n", "\n")
+    body = normalized.strip()
+    leading_ws = len(normalized) - len(normalized.lstrip())
+    blocks = parse_paragraphs(normalized)
+    body_len = len(body)
+    cat_labels = cfg.get("category_labels", {})
+
+    win_section = raw.get("window_265") or {}
+    windows: list[dict[str, Any]] = []
+    for item in win_section.get("windows") or []:
+        mapped = _align_span(body_len, leading_ws, blocks, item.get("start_char"), item.get("end_char"))
+        windows.append(
+            {
+                "index": item.get("index"),
+                "chars": item.get("chars"),
+                "ai_prob": item.get("ai_prob", 0.0),
+                "start_char": item.get("start_char"),
+                "end_char": item.get("end_char"),
+                "aligned": mapped["aligned"],
+                "paragraphs": mapped["paragraphs"],
+                "range": mapped["range"],
+                "preview": item.get("preview", ""),
+            }
+        )
+
+    def _map_para(item: dict[str, Any]) -> dict[str, Any]:
+        mapped = _align_span(body_len, leading_ws, blocks, item.get("start_char"), item.get("end_char"))
+        cat = item.get("top_category", "none")
+        return {
+            "para_index": item.get("para_index"),
+            "ai_prob": item.get("ai_prob", 0.0),
+            "top_category": cat,
+            "top_category_label": item.get("top_category_label") or cat_labels.get(cat, cat),
+            "top_category_prob": item.get("top_category_prob"),
+            "aligned": mapped["aligned"],
+            "paragraphs": mapped["paragraphs"],
+            "range": mapped["range"],
+            "preview": item.get("preview", ""),
+        }
+
+    paragraphs = [_map_para(p) for p in (raw.get("paragraphs") or [])]
+
+    defect_raw = raw.get("defect_summary")
+    defect_summary = None
+    if isinstance(defect_raw, dict):
+        defect_summary = {
+            "evaluated_paragraphs": defect_raw.get("evaluated_paragraphs", 0),
+            "flagged_paragraphs": defect_raw.get("flagged_paragraphs", 0),
+            "macro_bloat_paragraphs": defect_raw.get("macro_bloat_paragraphs", 0),
+            "style_ai_paragraphs": defect_raw.get("style_ai_paragraphs", 0),
+            "macro_bloat_ratio": defect_raw.get("macro_bloat_ratio", 0.0),
+            "macro_bloat_share_of_flagged": defect_raw.get("macro_bloat_share_of_flagged", 0.0),
+            "category_counts": defect_raw.get("category_counts") or {},
+            "macro_bloat_spans": [_map_para(s) for s in (defect_raw.get("macro_bloat_spans") or [])],
+        }
+
+    summary = {
+        "chars": raw.get("chars", body_len),
+        "segment_ai_prob": raw.get("segment_ai_prob", 0.0),
+        "segment_ai_max": raw.get("segment_ai_max"),
+        "speaker_error_prob": raw.get("speaker_error_prob"),
+        "sent_len_median": raw.get("sent_len_median"),
+        "sent_len_std": raw.get("sent_len_std"),
+        "window_count": win_section.get("count", len(windows)),
+        "window_avg_ai_prob": win_section.get("avg_ai_prob"),
+        "window_max_ai_prob": win_section.get("max_ai_prob"),
+        "window_pass_rate_lt05": win_section.get("pass_rate_lt05"),
+    }
+
+    return {
+        "total_paragraphs": len(blocks),
+        "service_elapsed_sec": raw.get("elapsed_sec"),
+        "summary": summary,
+        "windows": windows,
+        "paragraphs": paragraphs,
+        "defect_summary": defect_summary,
+    }
+
+
+def extract_problem_spots(
+    *,
+    windows: list[dict[str, Any]],
+    paragraphs: list[dict[str, Any]],
+    defect_summary: dict[str, Any] | None,
+    window_threshold: float,
+) -> list[dict[str, Any]]:
+    spots: list[dict[str, Any]] = []
+    hot_windows = sorted(
+        (w for w in windows if w["ai_prob"] >= window_threshold),
+        key=lambda w: w["ai_prob"],
+        reverse=True,
+    )
+    for w in hot_windows[:8]:
+        spots.append(
+            {
+                "kind": "window",
+                "window_index": w["index"],
+                "range": w["range"],
+                "ai_prob": w["ai_prob"],
+                "label": f"265字高AI味窗 (>={window_threshold})",
+                "preview": w.get("preview", ""),
+            }
+        )
+
+    para_pool = paragraphs or (defect_summary.get("macro_bloat_spans", []) if defect_summary else [])
+    para_cutoff = max(0.5, window_threshold)
+    flagged_paras = sorted(
+        (
+            p
+            for p in para_pool
+            if p["ai_prob"] >= para_cutoff and p.get("top_category") and p["top_category"] != "none"
+        ),
+        key=lambda p: p["ai_prob"],
+        reverse=True,
+    )
+    for p in flagged_paras[:10]:
+        spots.append(
+            {
+                "kind": "paragraph",
+                "para_index": p["para_index"],
+                "range": p["range"],
+                "ai_prob": p["ai_prob"],
+                "category": p["top_category"],
+                "label": p.get("top_category_label") or p["top_category"],
+                "category_prob": p.get("top_category_prob"),
+                "preview": p.get("preview", ""),
+            }
+        )
+    return spots
+
+
+def compute_routing(
+    aligned: dict[str, Any], cfg: dict[str, Any], *, attempt: int = 0
+) -> dict[str, Any]:
+    """Compute deterministic routing recommendation respecting mode & target level."""
+    target_level = cfg.get("target_level", "balanced")
+    deai_mode = cfg.get("deai_mode", "llm-first")
+    max_llm_attempts = int(cfg.get("max_llm_attempts", 2))
+    presets = cfg.get("target_levels", {})
+    if target_level not in presets:
+        raise ValueError(f"未知 target_level: {target_level}")
+    if deai_mode not in DEAI_MODE_LABELS:
+        raise ValueError(f"未知 deai_mode: {deai_mode}")
+
+    preset = dict(presets[target_level])
+    if isinstance(cfg.get("thresholds"), dict):
+        preset = _deep_merge(preset, cfg["thresholds"])
+
+    skip_seg = float(preset["skip_threshold_segment"])
+    skip_win_max = float(preset["skip_threshold_window_max"])
+    target_pass_rate = float(preset["target_window_pass_rate"])
+    best_of = int(preset.get("surgical_best_of", 3))
+
+    summary = aligned["summary"]
+    windows = aligned["windows"]
+    paragraphs = aligned["paragraphs"]
+    defect_summary = aligned.get("defect_summary")
+
+    seg_prob = float(summary["segment_ai_prob"])
+    win_max = max(
+        [w["ai_prob"] for w in windows],
+        default=summary["window_max_ai_prob"] if summary["window_max_ai_prob"] is not None else seg_prob,
+    )
+    hot_windows = [w for w in windows if w["ai_prob"] >= skip_win_max]
+    pass_rate = (
+        round((len(windows) - len(hot_windows)) / len(windows), 4)
+        if windows
+        else summary.get("window_pass_rate_lt05")
+    )
+    hot_para_ranges = merge_paragraph_numbers([p for w in hot_windows for p in w["paragraphs"]])
+    problem_spots = extract_problem_spots(
+        windows=windows,
+        paragraphs=paragraphs,
+        defect_summary=defect_summary,
+        window_threshold=skip_win_max,
+    )
+
+    macro_bloat_paras = defect_summary.get("macro_bloat_paragraphs", 0) if defect_summary else 0
+    evaluated_paras = defect_summary.get("evaluated_paragraphs", 0) if defect_summary else 0
+    macro_bloat_ratio = float(defect_summary.get("macro_bloat_ratio", 0.0)) if defect_summary else 0.0
+    macro_bloat_ranges = merge_paragraph_numbers(
+        [p for item in (defect_summary.get("macro_bloat_spans", []) if defect_summary else []) for p in item["paragraphs"]]
+    )
+
+    policy_meta = {
+        "target_level": target_level,
+        "target_level_label": preset.get("label", target_level),
+        "deai_mode": deai_mode,
+        "deai_mode_label": DEAI_MODE_LABELS[deai_mode],
+        "max_llm_attempts": max_llm_attempts,
+        "attempt": attempt,
+        "thresholds": {
+            "skip_threshold_segment": skip_seg,
+            "skip_threshold_window_max": skip_win_max,
+            "target_window_pass_rate": target_pass_rate,
+        },
+    }
+    metrics = {
+        "seg_prob": seg_prob,
+        "win_max": win_max,
+        "hot_window_count": len(hot_windows),
+        "window_pass_rate_at_target": pass_rate,
+        "macro_bloat_ratio": macro_bloat_ratio,
+        "macro_bloat_paragraphs": macro_bloat_paras,
+    }
+
+    if target_level == "off":
+        return {
+            "route": "keep",
+            "target_met": True,
+            "policy": policy_meta,
+            "problem_spots": problem_spots,
+            "label": "自动去味已关闭（仅体检）",
+            "reason": "当前仅开启问题诊断，不自动建议改写。",
+            "next_step": "按需查阅问题点，由作者或调用方自主决定是否修改或切换目标档位。",
+            "metrics": metrics,
+        }
+
+    if target_pass_rate >= 1.0:
+        target_met = seg_prob < skip_seg and win_max < skip_win_max
+    else:
+        target_met = (
+            seg_prob < skip_seg
+            and (pass_rate is None or pass_rate >= target_pass_rate)
+            and win_max < min(0.85, skip_win_max + 0.2)
+        )
+
+    if target_met:
+        flagged_nums: list[int] = []
+        for s in problem_spots:
+            r = s.get("range")
+            if r:
+                flagged_nums.extend(range(r["from"], (r.get("to") or r["from"]) + 1))
+        flagged_ranges = merge_paragraph_numbers(flagged_nums)
+        flagged_text = format_paragraph_ranges(flagged_ranges)
+        has_residual = len(problem_spots) > 0
+        return {
+            "route": "keep",
+            "target_met": True,
+            "policy": policy_meta,
+            "problem_spots": problem_spots,
+            **({"suggested_paragraphs": flagged_ranges} if flagged_ranges else {}),
+            "label": f"整体达标 · 另有 {len(problem_spots)} 处局部可精修"
+            if has_residual
+            else f"已达标 · {policy_meta['target_level_label']}",
+            "reason": (
+                f"整段 AI 概率 {seg_prob} < {skip_seg}，265 字短窗最高 {win_max}"
+                f"{'（过检率 ' + f'{pass_rate * 100:.1f}%' + '）' if pass_rate is not None else ''}，"
+                f"整体满足「{policy_meta['target_level_label']}」标准"
+                f"{f'；局部段落（{flagged_text}）仍有提示' if has_residual and flagged_text else ''}。"
+            ),
+            "next_step": (
+                f"整体已达标，可直接定稿；若用户要求继续微调局部提示段（{flagged_text or '见 problem_spots'}），"
+                "尊重用户意愿执行局部修改即可。"
+                if has_residual
+                else "整体已达标，可直接定稿；如用户仍指定特定段落希望润色，按要求执行局部修改即可。"
+            ),
+            "metrics": metrics,
+        }
+
+    if deai_mode == "llm-only" or (deai_mode == "llm-first" and attempt < max_llm_attempts):
+        target_ranges = hot_para_ranges or macro_bloat_ranges
+        range_text = format_paragraph_ranges(target_ranges)
+        next_attempt = attempt + 1
+        remaining = max(0, max_llm_attempts - attempt)
+        is_only = deai_mode == "llm-only"
+        return {
+            "route": "llm_self_fix",
+            "target_met": False,
+            "policy": policy_meta,
+            "problem_spots": problem_spots,
+            "suggested_paragraphs": target_ranges,
+            "next_attempt": next_attempt,
+            **({} if is_only else {"remaining_llm_attempts": remaining}),
+            "label": (
+                f"仅对话助手按问题点自改（第 {next_attempt} 轮）"
+                if is_only
+                else f"优先对话助手按问题点自改（第 {next_attempt}/{max_llm_attempts} 轮）"
+            ),
+            "reason": (
+                f"尚未达到「{policy_meta['target_level_label']}」目标"
+                f"（整段 {seg_prob}，最高窗 {win_max}，超标窗 {len(hot_windows)} 个"
+                f"{f'，集中于 {range_text}' if range_text else ''}）；按当前策略优先由大模型针对问题点自改。"
+            ),
+            "next_step": (
+                f"请仅改写 {range_text or 'problem_spots 标出段落'}（不动绿段），随后执行 "
+                f"`audit --orig <原文> --new <改后> --rescan --attempt {next_attempt}` 复检。"
+                if is_only
+                else f"请先改写 {range_text or 'problem_spots 标出段落'}（不动绿段）后运行 "
+                f"`audit --orig <原文> --new <改后> --rescan --attempt {next_attempt}`；"
+                f"若满 {max_llm_attempts} 轮仍未达标，将转去味引擎兜底。"
+            ),
+            "metrics": metrics,
+        }
+
+    fallback_prefix = (
+        f"大模型自改已满 {max_llm_attempts} 轮仍未达「{policy_meta['target_level_label']}」，自动转去味引擎兜底："
+        if deai_mode == "llm-first"
+        else ""
+    )
+    surgical_max_segment = max(0.4, skip_seg + 0.15)
+    severe_chapter_bloat = (
+        evaluated_paras >= 4
+        and macro_bloat_ratio >= 0.35
+        and macro_bloat_paras >= 4
+        and seg_prob >= skip_seg
+    )
+
+    if (
+        seg_prob < surgical_max_segment
+        and 1 <= len(hot_windows) <= 4
+        and len(hot_para_ranges) > 0
+        and not severe_chapter_bloat
+    ):
+        para_arg = ",".join(
+            f"{r['from']}-{r['to']}" if r.get("to") and r["to"] != r["from"] else str(r["from"])
+            for r in hot_para_ranges
+        )
+        return {
+            "route": "surgical_only",
+            "target_met": False,
+            "policy": policy_meta,
+            "problem_spots": problem_spots,
+            "suggested_paragraphs": hot_para_ranges,
+            "label": "兜底局部精修（无需整章重跑）" if fallback_prefix else "局部精修（无需整章重跑）",
+            "reason": (
+                f"{fallback_prefix}整段 AI 概率较低（{seg_prob}），仅在 {format_paragraph_ranges(hot_para_ranges)} "
+                f"检测到 {len(hot_windows)} 个 >= {skip_win_max} 的孤立 265 字窗口。"
+            ),
+            "next_step": f"直接执行 `patch <chapter> --paras {para_arg} --out <out>` 定点精修（best_of={best_of}，绿段不动）。",
+            "metrics": metrics,
+        }
+
+    if (
+        defect_summary
+        and evaluated_paras >= 4
+        and macro_bloat_ratio >= 0.3
+        and macro_bloat_paras >= 4
+        and deai_mode != "llm-first"
+    ):
+        range_text = format_paragraph_ranges(macro_bloat_ranges)
+        return {
+            "route": "llm_trim_then_engine",
+            "target_met": False,
+            "policy": policy_meta,
+            "problem_spots": problem_spots,
+            "macro_bloat_paragraphs": macro_bloat_ranges,
+            "label": "两段接力（先大模型精简结构 → 再去味引擎优化句式）",
+            "reason": (
+                f"检测到明显结构性注水/旁白冗余/重复强调（{macro_bloat_paras}/{evaluated_paras} 段，"
+                f"占比 {macro_bloat_ratio * 100:.1f}%{f'，集中于 {range_text}' if range_text else ''}）。"
+            ),
+            "next_step": (
+                f"1) 先仅做结构减法（删除 {range_text or '高注水段落'} 多余动作链、旁白解释与段尾总结）；"
+                "2) 再执行 `rewrite <trimmed> --out <out>` 由去味引擎消除句式 AI 味。"
+            ),
+            "metrics": metrics,
+        }
+
+    return {
+        "route": "engine_direct",
+        "target_met": False,
+        "policy": policy_meta,
+        "problem_spots": problem_spots,
+        "label": "兜底直通整章去味" if fallback_prefix else "直通整章去味",
+        "reason": f"{fallback_prefix}整段 AI 概率 {seg_prob}、265 字短窗最高 {win_max}，适合由去味引擎执行整章重构与精修。",
+        "next_step": "执行 `rewrite <chapter> --out <out>` 完成整章去味与保真门禁验收。",
+        "metrics": metrics,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 4. Local Fidelity Radar & Effectiveness Gate (Parity with packages/core)
+# ---------------------------------------------------------------------------
+
+_QUOTE_STRIP_RE = re.compile(r"“[^“”\n]*”|‘[^‘’\n]*’|「[^「」\n]*」|『[^『』\n]*』|\"[^\"\n]*\"")
+_COMPOUND_WO_RE = re.compile(
+    r"(?:自我|忘我|无我|本我|超我|敌我|物我|大我|小我|故我|我方|我国|我军|我校|我院|"
+    r"你死我活|你争我吵|你追我赶|你来我往|你一言我一语|你推我搡|你侬我侬|尔虞我诈|"
+    r"我行我素|卿卿我我|时不我待|依然故我|不分彼此)"
+)
+_UNQUOTED_INNER_SPEECH_RE = re.compile(
+    r"(?:(?:仿佛|好像|像是|似乎)(?:在|正)?(?:对[^：:，,\n]{0,8})?(?:告诉|提醒|警告|暗示|表明|说)[^：:，,\n]{0,8}[：:，,][^。！？!?\n]*(?:[。！？!?]|$)"
+    r"|(?:(?:心里|心中|心底|暗自|暗暗|私下)(?:想道|心想|暗想|暗道|寻思|嘀咕|念叨|默念|盘算)|(?:心想|暗想|暗道|寻思))[：:，,]?[^。！？!?\n]{0,52}(?:[。！？!?]|$)"
+    r"|意思(?:很明白|再明白不过|很清楚)[：:，,][^。！？!?\n]*(?:[。！？!?]|$))"
+)
+_NUMBER_TOKEN_RE = re.compile(
+    r"(?:\d+(?:\.\d+)?(?:[%％万亿千百十年月日时分秒岁次步里尺丈寸斤两银钱铜文块元个名条只件章回节层阶品级重])?"
+    r"|[零一二三四五六七八九十百千万两半]+(?:年|个月|月|天|日|夜|更|炷香|盏茶|刻钟|时辰|岁|里|丈|尺|寸|步|斤|两|贯|文|钱|成|分|倍|层|重|品|阶|级)"
+    r"|(?:子|丑|寅|卯|辰|巳|午|未|申|酉|戌|亥)时|初[一二三四五六七八九十])"
+)
+_TRIVIAL_NUMS = {"十分", "一半", "一分", "两分", "三分", "一时", "一夜", "一天", "一年", "一两", "一重", "一成"}
+_TIME_ANCHORS = [
+    "清晨", "早上", "清早", "上午", "早饭", "早点",
+    "中午", "正午", "午饭", "晌午",
+    "下午", "午后",
+    "傍晚", "黄昏", "日落",
+    "天黑", "晚上", "夜里", "夜晚", "深夜", "半夜", "晚饭",
+]
+_COARSE_TERMS = ["扯淡", "卧槽", "我操", "他妈的", "妈的", "傻逼", "牛逼", "老子"]
+_PAUSE_TIC_RE = re.compile(
+    r"没有立刻|没有出声|静了一瞬|静了片刻|停了一下|顿了一下|低头看了看|没有追问|没有接话|只是看着"
+)
+_CONCRETE_CONTAINER_RE = re.compile(
+    r"(?P<noun>衣柜|木柜|铁柜|药柜|柜子|柜|抽屉|桌面|桌子|木桌|石桌|书桌|案几|床底|床头|床铺|枕头|枕|箱子|木箱|皮箱|铁箱|"
+    r"木盒|铁盒|锦盒|玉盒|纸盒|盒子|钱袋|布袋|麻袋|口袋|衣兜|帆布包|包裹|背包|书包|"
+    r"药罐|陶罐|瓦罐|铁罐|小罐|罐子|酒坛|坛子|瓷瓶|玉瓶|药瓶|瓶子|碗架|书架|货架|木架|架子|"
+    r"竹筐|背篓|药篓|铁锅|砂锅|灶台|水桶|木桶|脸盆|木盆|花盆|车厢|马车|船舱)"
+    r"(?P<loc>里面|里头|当中|之内|上面|上头|之上|下面|底下|之下|外面|外头|之外|里|内|中|上|顶|下|底|外)"
+    r"(?![去来])"
+)
+
+
+def _strip_for_narration(value: str) -> str:
+    s = _QUOTE_STRIP_RE.sub(" ", value)
+    s = _UNQUOTED_INNER_SPEECH_RE.sub(" ", s)
+    s = _COMPOUND_WO_RE.sub(" ", s)
+    return s
+
+
+def _check_quote_pairing(text: str) -> tuple[bool, str]:
+    depth = 0
+    for ch in text:
+        if ch == "“":
+            if depth != 0:
+                return False, "中文左双引号嵌套未闭合"
+            depth = 1
+        elif ch == "”":
+            if depth != 1:
+                return False, "中文右双引号出现在左双引号之前或重复闭合"
+            depth = 0
+    if depth != 0:
+        return False, f"中文双引号未闭合(“={text.count('“')} vs ”={text.count('”')})"
+    straight = text.count('"')
+    if straight % 2 != 0:
+        return False, f"英文直双引号数量为奇数({straight})"
+    return True, "ok"
+
+
+def _loc_pole(loc: str) -> str:
+    if loc in {"里", "内", "中", "里面", "里头", "当中", "之内"}:
+        return "IN"
+    if loc in {"上", "顶", "上面", "上头", "之上"}:
+        return "ON"
+    if loc in {"下", "底", "下面", "底下", "之下"}:
+        return "UNDER"
+    if loc in {"外", "外面", "外头", "之外"}:
+        return "OUT"
+    return loc
+
+
+def compute_text_similarity(a_raw: str, b_raw: str) -> float:
+    a = re.sub(r"\s+", "", a_raw or "")
+    b = re.sub(r"\s+", "", b_raw or "")
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    if len(a) < 2 or len(b) < 2:
+        return 1.0 if a == b else 0.0
+    counts = Counter(a[i : i + 2] for i in range(len(a) - 1))
+    overlap = 0
+    for i in range(len(b) - 1):
+        bg = b[i : i + 2]
+        if counts[bg] > 0:
+            overlap += 1
+            counts[bg] -= 1
+    return round((2 * overlap) / (len(a) + len(b) - 2), 4)
+
+
+def detect_degeneration(orig_raw: str, out_raw: str) -> dict[str, Any]:
+    orig = (orig_raw or "").replace("\r\n", "\n").strip()
+    out = (out_raw or "").replace("\r\n", "\n").strip()
+    issues: list[dict[str, Any]] = []
+    if not out:
+        return {"severe": True, "issues": [{"code": "EMPTY_OUTPUT", "severe": True, "message": "改写输出为空"}]}
+
+    in_c, out_c = len(orig), len(out)
+    ratio = out_c / max(1, in_c)
+    if in_c >= 80 and ratio < 0.45:
+        issues.append(
+            {
+                "code": "LENGTH_COLLAPSE",
+                "severe": True,
+                "message": f"输出异常塌缩（{in_c}→{out_c}字，仅为原稿 {ratio * 100:.1f}%）",
+            }
+        )
+    elif in_c >= 80 and ratio > 1.85:
+        issues.append(
+            {
+                "code": "LENGTH_EXPLOSION",
+                "severe": True,
+                "message": f"输出异常膨胀（{in_c}→{out_c}字，为原稿 {ratio * 100:.1f}%）",
+            }
+        )
+
+    m_rep = re.search(r"([^\s]{2,24})\1{5,}", out)
+    if m_rep:
+        issues.append(
+            {
+                "code": "REPETITION_LOOP",
+                "severe": True,
+                "message": f'检测到连续复读退化片段（"{m_rep.group(1)[:16]}" 连续重复多次）',
+            }
+        )
+    elif re.search(r"(?:……[\s\n]*){8,}", out):
+        issues.append({"code": "ELLIPSIS_LOOP", "severe": True, "message": "检测到连续省略号退化循环"})
+
+    lines = [ln.strip() for ln in out.split("\n") if ln.strip()]
+    if len(lines) >= 12:
+        unique_ratio = len(set(lines)) / len(lines)
+        if unique_ratio < 0.4:
+            issues.append(
+                {
+                    "code": "LINE_CYCLE_LOOP",
+                    "severe": True,
+                    "message": f"检测到周期性复读行退化（共 {len(lines)} 行，唯一行仅占 {unique_ratio * 100:.1f}%）",
+                }
+            )
+
+    heading_re = re.compile(r"^第\s*[0-9零一二三四五六七八九十百千万两]+\s*[章节回卷页]")
+    if not heading_re.match(orig) and heading_re.match(out):
+        issues.append(
+            {
+                "code": "HALLUCINATED_HEADING",
+                "severe": True,
+                "message": f'改写擅自编造了不存在的章节标题前缀（"{out.splitlines()[0][:24]}"）',
+            }
+        )
+
+    return {"severe": any(i.get("severe") for i in issues), "issues": issues}
+
+
+def compute_fidelity_diff(
+    original_text: str, rewritten_text: str, known_entities: list[str] | None = None
+) -> dict[str, Any]:
+    """Deterministic post-rewrite fidelity radar aligned with @deai-studio/core."""
+    orig = (original_text or "").replace("\r\n", "\n")
+    out = (rewritten_text or "").replace("\r\n", "\n")
+
+    missing_entities = []
+    dropped_entities = []
+    seen: set[str] = set()
+    for raw_name in known_entities or []:
+        name = raw_name.strip()
+        if len(name) < 2 or len(name) > 16 or name in seen:
+            continue
+        seen.add(name)
+        before = orig.count(name)
+        if before == 0:
+            continue
+        after = out.count(name)
+        if after == 0:
+            missing_entities.append({"name": name, "before": before, "after": 0})
+        elif before >= 3 and after <= before // 2:
+            dropped_entities.append({"name": name, "before": before, "after": after})
+
+    orig_nums = Counter(t for t in _NUMBER_TOKEN_RE.findall(orig) if len(t) >= 2 and t not in _TRIVIAL_NUMS)
+    out_nums = Counter(t for t in _NUMBER_TOKEN_RE.findall(out) if len(t) >= 2 and t not in _TRIVIAL_NUMS)
+    missing_numbers = [
+        {"token": tok, "before": cnt}
+        for tok, cnt in orig_nums.items()
+        if tok not in out_nums
+    ]
+    missing_numbers.sort(key=lambda x: (-x["before"], -len(x["token"])))
+
+    orig_times = {t for t in _TIME_ANCHORS if t in orig}
+    out_times = {t for t in _TIME_ANCHORS if t in out}
+    dropped_t = sorted(orig_times - out_times)
+    added_t = sorted(out_times - orig_times)
+    time_shift = {"dropped": dropped_t[:6], "added": added_t[:6]} if dropped_t and added_t else None
+
+    orig_narr = _strip_for_narration(orig)
+    out_narr = _strip_for_narration(out)
+    orig_first = orig_narr.count("我")
+    out_first = out_narr.count("我")
+
+    pronoun_leak = None
+    if orig_first == 0 and out_first > 0:
+        snippets = []
+        for m in re.finditer(r"我", out_narr):
+            idx = m.start()
+            snip = re.sub(r"\s+", " ", out_narr[max(0, idx - 12) : idx + 16]).strip()
+            if snip:
+                snippets.append(snip)
+            if len(snippets) >= 4:
+                break
+        pronoun_leak = {"count": out_first, "snippets": snippets}
+
+    first_person_drop = {"before": orig_first, "after": 0} if (orig_first >= 2 and out_first == 0) else None
+
+    quote_break = None
+    orig_q_ok, _ = _check_quote_pairing(orig)
+    if orig_q_ok:
+        out_q_ok, out_q_reason = _check_quote_pairing(out)
+        if not out_q_ok:
+            quote_break = {"reason": out_q_reason}
+
+    orig_q_cnt = len(re.findall(r"“[^”\n]{1,300}”|「[^」\n]{1,300}」", orig))
+    out_q_cnt = len(re.findall(r"“[^”\n]{1,300}”|「[^」\n]{1,300}」", out))
+    dialogue_shift = (
+        {"before": orig_q_cnt, "after": out_q_cnt}
+        if orig_q_cnt >= 4 and abs(out_q_cnt - orig_q_cnt) >= max(3, round(orig_q_cnt * 0.35))
+        else None
+    )
+
+    injected_coarse = [t for t in _COARSE_TERMS if t not in orig and t in out]
+
+    orig_p = _PAUSE_TIC_RE.findall(orig)
+    out_p = _PAUSE_TIC_RE.findall(out)
+    pause_tic_spike = (
+        {"before": len(orig_p), "after": len(out_p), "terms": list(dict.fromkeys(out_p))[:6]}
+        if len(out_p) >= 3 and len(out_p) >= len(orig_p) + 2
+        else None
+    )
+
+    def _poles(txt: str) -> dict[str, set[str]]:
+        res: dict[str, set[str]] = {}
+        for m in _CONCRETE_CONTAINER_RE.finditer(txt):
+            res.setdefault(m.group("noun"), set()).add(_loc_pole(m.group("loc")))
+        return res
+
+    orig_poles, out_poles = _poles(orig), _poles(out)
+    locative_shift = []
+    for noun, bset in orig_poles.items():
+        aset = out_poles.get(noun)
+        if aset and len(bset) == 1 and len(aset) == 1:
+            bp, ap = next(iter(bset)), next(iter(aset))
+            if bp != ap:
+                locative_shift.append({"noun": noun, "before": bp, "after": ap})
+
+    orig_lines = [l.strip() for l in orig.split("\n") if l.strip()]
+    out_lines = [l.strip() for l in out.split("\n") if l.strip()]
+    max_o = max((len(l) for l in orig_lines), default=0)
+    max_n = max((len(l) for l in out_lines), default=0)
+    max_oc = max((l.count("，") for l in orig_lines), default=0)
+    max_nc = max((l.count("，") for l in out_lines), default=0)
+    para_collapse = (
+        {
+            "orig_lines": len(orig_lines),
+            "out_lines": len(out_lines),
+            "max_orig_line": max_o,
+            "max_out_line": max_n,
+            "max_out_commas": max_nc,
+        }
+        if (
+            (len(orig_lines) >= 8 and len(out_lines) <= max(2, len(orig_lines) // 3) and max_n >= 240 and max_o < 200)
+            or (max_n >= 260 and max_o < 180 and max_n >= max_o * 1.9)
+            or (max_nc >= 14 and max_oc <= 9)
+        )
+        else None
+    )
+
+    summary_lines: list[str] = []
+    if quote_break:
+        summary_lines.append(f"对白引号结构破损：{quote_break['reason']}")
+    if first_person_drop:
+        summary_lines.append(f"第一人称视角丢失：原稿旁白含「我」{first_person_drop['before']}处→0")
+    if pronoun_leak:
+        summary_lines.append(
+            f"第三人称旁白串入「我」({pronoun_leak['count']}处，如「{pronoun_leak['snippets'][0]}」)"
+        )
+    if injected_coarse:
+        summary_lines.append(f"文风窜入糙词[{','.join(injected_coarse)}]")
+    if locative_shift:
+        summary_lines.append(
+            "空间方位翻转：" + "、".join(f"{x['noun']}({x['before']}→{x['after']})" for x in locative_shift[:6])
+        )
+    if pause_tic_spike:
+        summary_lines.append(
+            f"停顿口癖激增({pause_tic_spike['before']}→{pause_tic_spike['after']}处)：{'、'.join(pause_tic_spike['terms'])}"
+        )
+    if para_collapse:
+        summary_lines.append(
+            f"段落粘连糊墙：最长段 {para_collapse['max_orig_line']}→{para_collapse['max_out_line']} 字"
+        )
+    if time_shift:
+        summary_lines.append(f"时段锚点变动：消失{time_shift['dropped']} / 新增{time_shift['added']}")
+    if missing_entities:
+        summary_lines.append("专名消失：" + "、".join(e["name"] for e in missing_entities[:8]))
+    if missing_numbers:
+        summary_lines.append("数字/时间词变动：" + "、".join(n["token"] for n in missing_numbers[:8]))
+    if dialogue_shift:
+        summary_lines.append(f"对白引号段数变化({dialogue_shift['before']}→{dialogue_shift['after']})")
+
+    return {
+        "missing_entities": missing_entities[:12],
+        "dropped_entities": dropped_entities[:12],
+        "missing_numbers": missing_numbers[:12],
+        "time_shift": time_shift,
+        "pronoun_leak": pronoun_leak,
+        "first_person_drop": first_person_drop,
+        "quote_structure_break": quote_break,
+        "pause_tic_spike": pause_tic_spike,
+        "locative_shift": locative_shift[:6],
+        "injected_coarse": injected_coarse,
+        "paragraph_collapse": para_collapse,
+        "dialogue_shift": dialogue_shift,
+        "summary_lines": summary_lines,
+    }
+
+
+def evaluate_rewrite_effectiveness(
+    *,
+    jev_before: dict[str, Any] | None = None,
+    jev_after: dict[str, Any] | None = None,
+    similarity: float | None = None,
+    fidelity_diff: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    seg_before = jev_before.get("segment_ai_prob") if jev_before else None
+    seg_after = jev_after.get("segment_ai_prob") if jev_after else None
+    win_pass_before = (jev_before.get("window_265") or {}).get("pass_rate_lt05") if jev_before else None
+    win_pass_after = (jev_after.get("window_265") or {}).get("pass_rate_lt05") if jev_after else None
+    seg_drop = round(seg_before - seg_after, 4) if (seg_before is not None and seg_after is not None) else None
+    win_gain = (
+        round(win_pass_after - win_pass_before, 4)
+        if (win_pass_before is not None and win_pass_after is not None)
+        else None
+    )
+
+    reasons: list[str] = []
+    q_break = bool(fidelity_diff and fidelity_diff.get("quote_structure_break"))
+    fp_drop = bool(fidelity_diff and fidelity_diff.get("first_person_drop"))
+    p_leak = bool(fidelity_diff and fidelity_diff.get("pronoun_leak") and fidelity_diff["pronoun_leak"]["count"] >= 1)
+    coarse = bool(fidelity_diff and fidelity_diff.get("injected_coarse"))
+
+    if q_break:
+        reasons.append(f"对白引号破损({fidelity_diff['quote_structure_break']['reason']})")
+    if fp_drop:
+        reasons.append("第一人称视角丢失")
+    if p_leak:
+        reasons.append(f"第三人称旁白串入「我」({fidelity_diff['pronoun_leak']['count']}处)")
+    if coarse:
+        reasons.append(f"文风窜入糙词[{','.join(fidelity_diff['injected_coarse'])}]")
+
+    hard_reject = (
+        q_break
+        or fp_drop
+        or len(reasons) >= 2
+        or (p_leak and fidelity_diff["pronoun_leak"]["count"] >= 2)
+    )
+    if hard_reject:
+        return {
+            "effective": False,
+            "grade": "fidelity_degraded",
+            "seg_before": seg_before,
+            "seg_after": seg_after,
+            "seg_drop": seg_drop,
+            "win_pass_before": win_pass_before,
+            "win_pass_after": win_pass_after,
+            "win_pass_gain": win_gain,
+            "similarity": similarity,
+            "reason": f"引入确定性保真退化（{'；'.join(reasons)}），已拦截落盘。",
+        }
+
+    if seg_after is None:
+        return {
+            "effective": True,
+            "grade": "improved_with_fidelity_warnings" if reasons else "unscored",
+            "seg_before": seg_before,
+            "seg_after": None,
+            "seg_drop": None,
+            "win_pass_before": win_pass_before,
+            "win_pass_after": win_pass_after,
+            "win_pass_gain": win_gain,
+            "similarity": similarity,
+            "reason": f"本地保真核验告警：{'；'.join(reasons)}" if reasons else "已完成本地保真核验（未复测 JEV）。",
+        }
+
+    if seg_after < 0.25 and (win_pass_after is None or win_pass_after >= 0.8):
+        return {
+            "effective": True,
+            "grade": "improved_with_fidelity_warnings" if reasons else "clean_pass",
+            "seg_before": seg_before,
+            "seg_after": seg_after,
+            "seg_drop": seg_drop,
+            "win_pass_before": win_pass_before,
+            "win_pass_after": win_pass_after,
+            "win_pass_gain": win_gain,
+            "similarity": similarity,
+            "reason": (
+                f"AI 分已压低（{seg_before}→{seg_after}），但存在保真告警（{'；'.join(reasons)}）。"
+                if reasons
+                else f"去味达标（整段 {seg_before}→{seg_after}）。"
+            ),
+        }
+
+    shallow_copy = similarity is not None and similarity >= 0.86 and seg_after >= 0.5
+    no_drop = (
+        seg_after >= 0.7
+        and (seg_drop is None or seg_drop < 0.15)
+        and (win_gain is None or win_gain < 0.15)
+    )
+    if shallow_copy or no_drop:
+        return {
+            "effective": False,
+            "grade": "ineffective",
+            "seg_before": seg_before,
+            "seg_after": seg_after,
+            "seg_drop": seg_drop,
+            "win_pass_before": win_pass_before,
+            "win_pass_after": win_pass_after,
+            "win_pass_gain": win_gain,
+            "similarity": similarity,
+            "reason": f"去味效果不足（整段 {seg_before}→{seg_after}，相似度 {similarity}），建议改用结构删减或局部精修。",
+        }
+
+    return {
+        "effective": True,
+        "grade": "improved_with_fidelity_warnings" if reasons else "improved",
+        "seg_before": seg_before,
+        "seg_after": seg_after,
+        "seg_drop": seg_drop,
+        "win_pass_before": win_pass_before,
+        "win_pass_after": win_pass_after,
+        "win_pass_gain": win_gain,
+        "similarity": similarity,
+        "reason": f"去味有明显改善（整段 {seg_before}→{seg_after}）。",
+    }
+
+
+# ---------------------------------------------------------------------------
+# 5. Dual HTTP Transport Client (Direct Service / deai-studio Gateway)
+# ---------------------------------------------------------------------------
+
+
+@contextmanager
+def _service_lock(lock_file: Path | None) -> Iterator[None]:
+    if lock_file is None:
+        yield
+        return
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    with lock_file.open("a+", encoding="utf-8") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+class DeaiTransport:
+    """Version-agnostic HTTP client supporting both direct service and deai-studio gateway."""
+
+    def __init__(self, cfg: dict[str, Any], secret_key: str) -> None:
+        self.cfg = cfg
+        self.secret_key = (secret_key or "").strip()
+        self.transport = str(cfg.get("transport", "direct")).strip().lower()
+        self.base_url = str(cfg.get("base_url", "")).strip().rstrip("/")
+        if self.transport not in ("direct", "gateway"):
+            raise ValueError(f"不支持的 transport 类型: {self.transport}（仅支持 direct / gateway）")
+        if not self.base_url:
+            raise ValueError(
+                "未配置 De-AI 服务端点 base_url。请在 ~/.config/inkwash/config.json、"
+                "项目 .deai.json/.deai.env 或环境变量 DEAI_BASE_URL 中设置。"
+            )
+        self.timeouts = cfg.get("timeouts_sec", {})
+        self.lock_path = (
+            Path(str(cfg.get("lock_file", DEFAULT_LOCK_FILE))).expanduser()
+            if self.transport == "direct"
+            else None
+        )
+        self.cookie_jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cookie_jar))
+
+    def _request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: dict[str, Any] | None = None,
+        timeout_sec: float = 210.0,
+        require_auth: bool = True,
+        extra_headers: dict[str, str] | None = None,
+        use_lock: bool = False,
+    ) -> tuple[int, dict[str, Any]]:
+        url = f"{self.base_url}{path}"
+        headers = {
+            "Accept": "application/json",
+            "User-Agent": "inkwash-cli/1.0",
+        }
+        data_bytes: bytes | None = None
+        if body is not None:
+            data_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        if self.transport == "direct" and require_auth:
+            if not self.secret_key:
+                raise RuntimeError(
+                    "direct 模式下未检测到 API Key；请在 config.json 配置 api_key_file 或设置 DEAI_API_KEY。"
+                )
+            headers["Authorization"] = f"Bearer {self.secret_key}"
+        if extra_headers:
+            headers.update(extra_headers)
+
+        req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
+
+        lock_ctx = _service_lock(self.lock_path if use_lock else None)
+        with lock_ctx:
+            try:
+                with self.opener.open(req, timeout=timeout_sec) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace")
+                    parsed = json.loads(raw) if raw.strip() else {}
+                    return resp.status, parsed if isinstance(parsed, dict) else {"raw": parsed}
+            except urllib.error.HTTPError as err:
+                err_body = ""
+                try:
+                    err_body = err.read().decode("utf-8", errors="replace")[:400]
+                except Exception:
+                    pass
+                safe_body = redact_secret(err_body, self.secret_key)
+                if err.code == 428 and self.transport == "gateway":
+                    return 428, {"error": safe_body, "code": "ANONYMOUS_SESSION_REQUIRED"}
+                raise RuntimeError(f"HTTP {err.code} 调用 {path} 失败: {safe_body}") from None
+            except urllib.error.URLError as err:
+                safe_reason = redact_secret(str(err.reason), self.secret_key)
+                raise RuntimeError(f"无法连接 De-AI 服务 ({path}): {safe_reason}") from None
+
+    def health(self) -> dict[str, Any]:
+        timeout = float(self.timeouts.get("health", 210))
+        if self.transport == "gateway":
+            _, data = self._request_json("GET", "/api/deai/health", timeout_sec=timeout, require_auth=False)
+            return data
+        _, data = self._request_json("GET", "/health", timeout_sec=timeout, require_auth=False)
+        return {
+            "ok": data.get("status") == "ok",
+            "status": "ready" if data.get("status") == "ok" else str(data.get("status", "unknown")),
+            "service": {
+                k: data.get(k)
+                for k in ("version", "run_name", "rewriter", "detector", "gpu", "boot_sec")
+                if data.get(k) is not None
+            },
+        }
+
+    def scan(self, text: str) -> dict[str, Any]:
+        timeout = float(self.timeouts.get("scan", 210))
+        sp = self.cfg.get("scan_params", {})
+        payload = {
+            "text": text,
+            "include_windows": bool(sp.get("include_windows", True)),
+            "include_paragraphs": bool(sp.get("include_paragraphs", True)),
+            "window_chars": int(sp.get("window_chars", 265)),
+            "top_k_paragraphs": int(sp.get("top_k_paragraphs", 12)),
+            "temp": float(sp.get("temp", 0.9)),
+        }
+        if self.transport == "gateway":
+            _, resp = self._request_json(
+                "POST", "/api/deai/scan", body=payload, timeout_sec=timeout, require_auth=False
+            )
+            return resp.get("data", resp)
+        _, resp = self._request_json(
+            "POST", "/v1/jev/scan", body=payload, timeout_sec=timeout, use_lock=True
+        )
+        return resp
+
+    def surgical_batch(self, items: list[dict[str, str]], *, aggressive: bool = True) -> dict[str, Any]:
+        timeout = float(self.timeouts.get("surgical", 240))
+        level_cfg = self.cfg.get("target_levels", {}).get(self.cfg.get("target_level", "balanced"), {})
+        rw_cfg = self.cfg.get("rewrite_params", {})
+        payload = {
+            "items": items,
+            "temperature": float(level_cfg.get("surgical_temperature", 0.75)),
+            "top_p": float(rw_cfg.get("top_p", 0.92)),
+            "repetition_penalty": float(rw_cfg.get("repetition_penalty", 1.04)),
+            "best_of": int(level_cfg.get("surgical_best_of", 3)),
+            "aggressive": aggressive,
+            "return_jev_scores": True,
+        }
+        if self.transport == "gateway":
+            _, resp = self._request_json(
+                "POST", "/api/deai/surgical-batch", body=payload, timeout_sec=timeout, require_auth=False
+            )
+            return resp.get("data", resp)
+        _, resp = self._request_json(
+            "POST", "/v1/rewrite/surgical-batch", body=payload, timeout_sec=timeout, use_lock=True
+        )
+        return resp
+
+    def rewrite(self, text: str, *, prev_context: str = "") -> dict[str, Any]:
+        timeout = float(self.timeouts.get("rewrite", 480))
+        level_cfg = self.cfg.get("target_levels", {}).get(self.cfg.get("target_level", "balanced"), {})
+        rw_cfg = self.cfg.get("rewrite_params", {})
+        payload = {
+            "text": text,
+            "prev_context": prev_context,
+            "chunk_chars": int(rw_cfg.get("chunk_chars", 1200)),
+            "temperature": float(level_cfg.get("temperature", 0.62)),
+            "top_p": float(rw_cfg.get("top_p", 0.92)),
+            "repetition_penalty": float(rw_cfg.get("repetition_penalty", 1.04)),
+            "surgical_second_pass": bool(rw_cfg.get("surgical_second_pass", True)),
+            "surgical_threshold": float(level_cfg.get("surgical_threshold", 0.5)),
+            "surgical_temperature": float(level_cfg.get("surgical_temperature", 0.75)),
+            "surgical_max_rounds": int(level_cfg.get("surgical_max_rounds", 2)),
+            "surgical_best_of": int(level_cfg.get("surgical_best_of", 3)),
+            "surgical_max_blocks": int(rw_cfg.get("surgical_max_blocks", 12)),
+            "max_elapsed_sec": int(rw_cfg.get("max_elapsed_sec", 240)),
+            "coalesce_micro_paragraphs": bool(rw_cfg.get("coalesce_micro_paragraphs", True)),
+            "return_jev_scores": True,
+            "preserve_frontmatter": False,
+        }
+        if self.transport == "gateway":
+            status, job = self._request_json(
+                "POST", "/api/deai/jobs/rewrite", body=payload, timeout_sec=30.0, require_auth=False
+            )
+            if status == 428:
+                # Gateway issued actor cookie on 428; retry once with cookie.
+                _, job = self._request_json(
+                    "POST", "/api/deai/jobs/rewrite", body=payload, timeout_sec=30.0, require_auth=False
+                )
+            job_id = job.get("jobId")
+            if not job_id:
+                raise RuntimeError(f"Gateway 未返回 jobId: {job}")
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                _, polled = self._request_json(
+                    "GET", f"/api/deai/jobs/{job_id}", timeout_sec=30.0, require_auth=False
+                )
+                st = polled.get("status")
+                if st == "completed" and isinstance(polled.get("result"), dict):
+                    return polled["result"]
+                if st in ("failed", "cancelled"):
+                    raise RuntimeError(f"Gateway 改写任务失败: {polled.get('error')}")
+                time.sleep(2.0)
+            raise RuntimeError("Gateway 整章改写轮询超时")
+
+        _, resp = self._request_json(
+            "POST", "/v1/rewrite", body=payload, timeout_sec=timeout, use_lock=True
+        )
+        return resp
+
+
+# ---------------------------------------------------------------------------
+# 6. CLI Commands & Output Formatting
+# ---------------------------------------------------------------------------
+
+
+def _read_input_text(file_arg: str) -> str:
+    if file_arg == "-":
+        return sys.stdin.read()
+    path = Path(file_arg).expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(f"输入文件不存在: {path}")
+    return path.read_text(encoding="utf-8")
+
+
+def _emit_output(payload: dict[str, Any], summary_lines: list[str], *, as_json: bool, secret: str) -> None:
+    if as_json:
+        raw = json.dumps(payload, ensure_ascii=False, indent=2)
+        print(redact_secret(raw, secret))
+    else:
+        print(redact_secret("\n".join(summary_lines), secret))
+
+
+def _format_scan_summary(aligned: dict[str, Any], routing: dict[str, Any]) -> list[str]:
+    s = aligned["summary"]
+    pol = routing["policy"]
+    pass_rate = s.get("window_pass_rate_lt05")
+    pass_rate_str = f"{pass_rate * 100:.1f}%" if pass_rate is not None else "N/A"
+    win_max_str = s["window_max_ai_prob"] if s["window_max_ai_prob"] is not None else "N/A"
+    seg_max_str = s["segment_ai_max"] if s["segment_ai_max"] is not None else "N/A"
+    lines = [
+        f"【单章体检】字数：{s['chars']}｜段数：{aligned['total_paragraphs']}｜档位：{pol['target_level']}｜模式：{pol['deai_mode']}（第 {pol['attempt']}/{pol['max_llm_attempts']} 轮）",
+        f"- 整段 AI 概率：{s['segment_ai_prob']:.4f}（最高段 {seg_max_str}）",
+        f"- 265 字短窗：最高 {win_max_str}｜过检率(<0.5) {pass_rate_str}｜超标窗 {routing['metrics']['hot_window_count']}/{s['window_count']}",
+    ]
+    ds = aligned.get("defect_summary")
+    if ds:
+        lines.append(
+            f"- 病灶分布：已评 {ds['evaluated_paragraphs']} 段，告警 {ds['flagged_paragraphs']} 段（结构注水 {ds['macro_bloat_paragraphs']} 段 / {ds['macro_bloat_ratio']*100:.1f}%）"
+        )
+    lines.append(
+        f"- 路由建议：{'✅ 已达标' if routing['target_met'] else '❌ 未达标'} | `{routing['route']}`（{routing['label']}）"
+    )
+    lines.append(f"- 下一步：{routing['next_step']}")
+    if routing["problem_spots"]:
+        lines.append("【问题定位 problem_spots】")
+        for sp in routing["problem_spots"][:10]:
+            loc = format_paragraph_ranges([sp["range"]]) if sp.get("range") else (
+                f"窗#{sp['window_index']}" if sp["kind"] == "window" else f"段#{sp['para_index']}"
+            )
+            if sp["kind"] == "window":
+                lines.append(f"  · [{loc}] ai={sp['ai_prob']:.3f}：「{sp['preview']}」")
+            else:
+                lines.append(f"  · [{loc}] {sp['label']}({sp['category']}, ai={sp['ai_prob']:.3f})：「{sp['preview']}」")
+    return lines
+
+
+def cmd_config(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, Any]) -> int:
+    safe_cfg = {k: v for k, v in cfg.items() if k != "api_key"}
+    if "api_key" in cfg and cfg["api_key"]:
+        safe_cfg["api_key"] = "[REDACTED]"
+    payload = {
+        "effective_config": safe_cfg,
+        "auth": {
+            "configured": meta["api_key_configured"],
+            "source": redact_secret(meta["api_key_source"], meta["_api_key_secret"]),
+        },
+        "config_sources": meta["sources"],
+    }
+    lines = [
+        f"transport: {safe_cfg.get('transport')} | base_url: {safe_cfg.get('base_url') or '(未配置)'}",
+        f"deai_mode: {safe_cfg.get('deai_mode')} | target_level: {safe_cfg.get('target_level')} | max_llm_attempts: {safe_cfg.get('max_llm_attempts')}",
+        f"single_chapter_max_chars: {safe_cfg.get('single_chapter_max_chars')} | auth_configured: {meta['api_key_configured']} ({meta['api_key_source']})",
+        "layers: " + " -> ".join(f"{s['layer']}({s['path']})" for s in meta["sources"]),
+    ]
+    _emit_output(payload, lines, as_json=args.json, secret=meta["_api_key_secret"])
+    return 0
+
+
+def cmd_health(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, Any]) -> int:
+    client = DeaiTransport(cfg, meta["_api_key_secret"])
+    res = client.health()
+    svc = res.get("service") or {}
+    lines = [
+        f"service ok: {res.get('ok')} | status: {res.get('status')}",
+        f"version: {svc.get('version', 'unknown')} | run_name: {svc.get('run_name') or svc.get('runName') or 'unknown'}",
+        f"rewriter: {svc.get('rewriter', 'unknown')} | detector: {svc.get('detector', 'unknown')}",
+    ]
+    _emit_output(res, lines, as_json=args.json, secret=meta["_api_key_secret"])
+    return 0 if res.get("ok") else 2
+
+
+def cmd_scan(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, Any]) -> int:
+    text = _read_input_text(args.file)
+    validate_single_chapter(
+        text,
+        max_chars=int(cfg.get("single_chapter_max_chars", 15000)),
+        hard_api_max_chars=int(cfg.get("hard_api_max_chars", 30000)),
+        allow_long=args.allow_long,
+        force_single=args.force_single,
+    )
+    body = text.replace("\r\n", "\n").strip()
+    client = DeaiTransport(cfg, meta["_api_key_secret"])
+    raw = client.scan(body)
+    aligned = align_scan_response(text, raw, cfg)
+    routing = compute_routing(aligned, cfg, attempt=args.attempt)
+    payload = {"aligned": aligned, "routing": routing}
+    _emit_output(payload, _format_scan_summary(aligned, routing), as_json=args.json, secret=meta["_api_key_secret"])
+    return 0
+
+
+def cmd_patch(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, Any]) -> int:
+    if cfg.get("deai_mode") == "llm-only" and not args.force_engine:
+        raise RuntimeError("当前为 llm-only 模式，禁止调用去味引擎 patch；如需单次覆盖可传 --mode engine-auto 或 --force-engine。")
+    text = _read_input_text(args.file)
+    validate_single_chapter(
+        text,
+        max_chars=int(cfg.get("single_chapter_max_chars", 15000)),
+        hard_api_max_chars=int(cfg.get("hard_api_max_chars", 30000)),
+        allow_long=args.allow_long,
+        force_single=args.force_single,
+    )
+    blocks = parse_paragraphs(text)
+    ranges = parse_para_spec(args.paras, len(blocks))
+    if len(ranges) > 12:
+        raise ValueError("单次 patch 最多支持 12 个段落区间。")
+
+    items: list[dict[str, str]] = []
+    for r in ranges:
+        seg_text = "\n\n".join(blocks[i - 1]["text"] for i in range(r["from"], r["to"] + 1))
+        prev_start = max(1, r["from"] - 2)
+        prev_ctx = "\n\n".join(blocks[i - 1]["text"] for i in range(prev_start, r["from"]))[-300:]
+        items.append({"text": seg_text, "prev_context": prev_ctx})
+
+    client = DeaiTransport(cfg, meta["_api_key_secret"])
+    batch_res = client.surgical_batch(items, aggressive=not args.mild)
+    results = batch_res.get("results") or []
+    if len(results) != len(ranges):
+        raise RuntimeError(f"局部精修返回条数不匹配: 期望 {len(ranges)}，实际 {len(results)}")
+
+    patches = []
+    for r, item in zip(ranges, results):
+        patches.append({"from": r["from"], "to": r["to"], "new_text": item["rewritten_text"].strip()})
+
+    spliced = splice_paragraph_patches(text, patches)
+    new_text = spliced["content"]
+    entities = [e.strip() for e in (args.entities or "").split(",") if e.strip()]
+    degen = detect_degeneration(text, new_text)
+    fidelity = compute_fidelity_diff(text, new_text, entities)
+    similarity = compute_text_similarity(text, new_text)
+    effectiveness = evaluate_rewrite_effectiveness(similarity=similarity, fidelity_diff=fidelity)
+
+    blocked = (degen["severe"] or not effectiveness["effective"]) and not args.no_guard
+    if blocked:
+        payload = {
+            "accepted": False,
+            "blocked_reason": degen["issues"][0]["message"] if degen["severe"] else effectiveness["reason"],
+            "degeneration": degen,
+            "fidelity_diff": fidelity,
+            "effectiveness": effectiveness,
+        }
+        lines = [f"❌ 局部精修结果被门禁拦截（未写入）：{payload['blocked_reason']}"]
+        if fidelity["summary_lines"]:
+            lines.append("保真雷达：" + "；".join(fidelity["summary_lines"]))
+        _emit_output(payload, lines, as_json=args.json, secret=meta["_api_key_secret"])
+        return 3
+
+    if args.out:
+        out_path = Path(args.out).expanduser()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(new_text, encoding="utf-8")
+
+    payload = {
+        "accepted": True,
+        "patched_ranges": spliced["patched_ranges"],
+        "similarity": similarity,
+        "degeneration": degen,
+        "fidelity_diff": fidelity,
+        "effectiveness": effectiveness,
+        "out_file": str(args.out) if args.out else None,
+        "rewritten_text": None if args.out and not args.json else new_text,
+    }
+    lines = [
+        f"✅ 局部精修完成（{format_paragraph_ranges(spliced['patched_ranges'])}，其余绿段逐字未动，相似度 {similarity:.4f}）",
+        *(["保真提醒：" + "；".join(fidelity["summary_lines"])] if fidelity["summary_lines"] else ["保真雷达：未发现异常。"]),
+        *(
+            [f"已写入：{args.out}"]
+            if args.out
+            else ["--- 改后正文 ---", new_text]
+        ),
+    ]
+    _emit_output(payload, lines, as_json=args.json, secret=meta["_api_key_secret"])
+    return 0
+
+
+def cmd_rewrite(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, Any]) -> int:
+    if cfg.get("deai_mode") == "llm-only" and not args.force_engine:
+        raise RuntimeError("当前为 llm-only 模式，禁止调用去味引擎 rewrite；如需单次覆盖可传 --mode engine-auto 或 --force-engine。")
+    text = _read_input_text(args.file)
+    validate_single_chapter(
+        text,
+        max_chars=int(cfg.get("single_chapter_max_chars", 15000)),
+        hard_api_max_chars=int(cfg.get("hard_api_max_chars", 30000)),
+        allow_long=args.allow_long,
+        force_single=args.force_single,
+    )
+    body = text.replace("\r\n", "\n").strip()
+    prev_ctx = ""
+    if args.prev_context:
+        prev_ctx = _read_input_text(args.prev_context)[-300:]
+
+    client = DeaiTransport(cfg, meta["_api_key_secret"])
+    rw = client.rewrite(body, prev_context=prev_ctx)
+    new_text = str(rw.get("rewritten_text", "")).strip()
+
+    entities = [e.strip() for e in (args.entities or "").split(",") if e.strip()]
+    degen = detect_degeneration(body, new_text)
+    fidelity = compute_fidelity_diff(body, new_text, entities)
+    similarity = rw.get("char_similarity")
+    if similarity is None:
+        similarity = compute_text_similarity(body, new_text)
+    effectiveness = evaluate_rewrite_effectiveness(
+        jev_before=rw.get("jev_before"),
+        jev_after=rw.get("jev_after"),
+        similarity=float(similarity),
+        fidelity_diff=fidelity,
+    )
+
+    blocked = (degen["severe"] or not effectiveness["effective"]) and not args.no_guard
+    if blocked:
+        payload = {
+            "accepted": False,
+            "blocked_reason": degen["issues"][0]["message"] if degen["severe"] else effectiveness["reason"],
+            "degeneration": degen,
+            "fidelity_diff": fidelity,
+            "effectiveness": effectiveness,
+            "jev_before": rw.get("jev_before"),
+            "jev_after": rw.get("jev_after"),
+        }
+        lines = [f"❌ 整章去味被门禁拦截（未写入）：{payload['blocked_reason']}"]
+        if fidelity["summary_lines"]:
+            lines.append("保真雷达：" + "；".join(fidelity["summary_lines"]))
+        _emit_output(payload, lines, as_json=args.json, secret=meta["_api_key_secret"])
+        return 3
+
+    if args.out:
+        out_path = Path(args.out).expanduser()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(new_text, encoding="utf-8")
+
+    payload = {
+        "accepted": True,
+        "similarity": similarity,
+        "degeneration": degen,
+        "fidelity_diff": fidelity,
+        "effectiveness": effectiveness,
+        "jev_before": rw.get("jev_before"),
+        "jev_after": rw.get("jev_after"),
+        "out_file": str(args.out) if args.out else None,
+        "rewritten_text": None if args.out and not args.json else new_text,
+    }
+    lines = [
+        f"✅ 整章去味完成：{effectiveness['reason']}（相似度 {float(similarity):.4f}，{len(body)}→{len(new_text)}字）",
+        *(["保真提醒：" + "；".join(fidelity["summary_lines"])] if fidelity["summary_lines"] else ["保真雷达：未发现异常。"]),
+        *([f"已写入：{args.out}"] if args.out else ["--- 改后正文 ---", new_text]),
+    ]
+    _emit_output(payload, lines, as_json=args.json, secret=meta["_api_key_secret"])
+    return 0
+
+
+def cmd_audit(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, Any]) -> int:
+    orig = _read_input_text(args.orig)
+    new = _read_input_text(args.new)
+    validate_single_chapter(
+        new,
+        max_chars=int(cfg.get("single_chapter_max_chars", 15000)),
+        hard_api_max_chars=int(cfg.get("hard_api_max_chars", 30000)),
+        allow_long=args.allow_long,
+        force_single=args.force_single,
+    )
+    entities = [e.strip() for e in (args.entities or "").split(",") if e.strip()]
+    degen = detect_degeneration(orig, new)
+    fidelity = compute_fidelity_diff(orig, new, entities)
+    similarity = compute_text_similarity(orig, new)
+
+    aligned = None
+    routing = None
+    jev_after = None
+    if args.rescan:
+        client = DeaiTransport(cfg, meta["_api_key_secret"])
+        jev_after = client.scan(new.replace("\r\n", "\n").strip())
+        aligned = align_scan_response(new, jev_after, cfg)
+        routing = compute_routing(aligned, cfg, attempt=args.attempt)
+
+    effectiveness = evaluate_rewrite_effectiveness(
+        jev_after=jev_after,
+        similarity=similarity,
+        fidelity_diff=fidelity,
+    )
+    passed = not degen["severe"] and effectiveness["effective"]
+    payload = {
+        "passed": passed,
+        "similarity": similarity,
+        "degeneration": degen,
+        "fidelity_diff": fidelity,
+        "effectiveness": effectiveness,
+        **({"aligned": aligned, "routing": routing} if aligned else {}),
+    }
+    lines = [
+        f"【保真与退化审计】结果：{'✅ 通过' if passed else '❌ 存在拦截级硬伤'}｜相似度 {similarity:.4f}｜评级 {effectiveness['grade']}",
+        f"- 结论：{effectiveness['reason']}",
+        *(["- 退化问题：" + "；".join(i["message"] for i in degen["issues"])] if degen["issues"] else []),
+        *(["- 保真雷达：" + "；".join(fidelity["summary_lines"])] if fidelity["summary_lines"] else ["- 保真雷达：无硬伤异常。"]),
+    ]
+    if aligned and routing:
+        lines.append("")
+        lines.extend(_format_scan_summary(aligned, routing))
+    _emit_output(payload, lines, as_json=args.json, secret=meta["_api_key_secret"])
+    return 0 if passed else 3
+
+
+def build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--config", default=None, help="全局 JSON 配置文件路径（覆盖 ~/.config/inkwash/config.json）")
+    common.add_argument("--transport", choices=["direct", "gateway"], default=None, help="传输通道：direct 或 gateway")
+    common.add_argument("--url", default=None, help="服务端点 URL（覆盖配置）")
+    common.add_argument("--mode", choices=["llm-first", "engine-auto", "llm-only"], default=None, help="去味决策模式")
+    common.add_argument("--target", choices=["all-green", "balanced", "relaxed", "off"], default=None, help="达标档位")
+    common.add_argument("--attempt", type=int, default=0, help="当前大模型自改复检轮次")
+    common.add_argument("--max-chars", type=int, default=None, help="单章字数上限覆盖")
+    common.add_argument("--allow-long", action="store_true", help="允许单章放宽至接口硬上限 30000 字")
+    common.add_argument("--force-single", action="store_true", help="忽略多章节标题拦截（确属单章时使用）")
+    common.add_argument("--json", action="store_true", help="输出结构化 JSON")
+
+    parser = argparse.ArgumentParser(
+        prog="deai_cli.py",
+        description="单章小说去 AI 味诊断、精修与保真审计 CLI（配置驱动 / 版本无关）",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_cfg = sub.add_parser("config", parents=[common], help="查看当前生效配置与鉴权状态（自动脱敏）")
+    p_cfg.set_defaults(func=cmd_config)
+
+    p_health = sub.add_parser("health", parents=[common], help="探测服务端可用性与当前在线模型版本")
+    p_health.set_defaults(func=cmd_health)
+
+    p_scan = sub.add_parser("scan", parents=[common], help="扫描单章 AI 味并给出段落问题点与路由建议")
+    p_scan.add_argument("file", help="单章文本文件路径，或 '-' 从标准输入读取")
+    p_scan.set_defaults(func=cmd_scan)
+
+    p_patch = sub.add_parser("patch", parents=[common], help="仅对指定段号调用局部精修并拼回原文")
+    p_patch.add_argument("file", help="单章文本文件路径，或 '-' 从标准输入读取")
+    p_patch.add_argument("--paras", required=True, help="1-based 段落号或区间，如 '3,7-9,12'")
+    p_patch.add_argument("--out", default=None, help="输出文件路径")
+    p_patch.add_argument("--entities", default="", help="关键人物/专名清单（逗号分隔）")
+    p_patch.add_argument("--mild", action="store_true", help="关闭强打散 aggressive")
+    p_patch.add_argument("--force-engine", action="store_true", help="无视 llm-only 限制强制调引擎")
+    p_patch.add_argument("--no-guard", action="store_true", help="不因本地保真拦截而中止输出")
+    p_patch.set_defaults(func=cmd_patch)
+
+    p_rw = sub.add_parser("rewrite", parents=[common], help="调用整章去味引擎改写单章并验收")
+    p_rw.add_argument("file", help="单章文本文件路径，或 '-' 从标准输入读取")
+    p_rw.add_argument("--out", default=None, help="输出文件路径")
+    p_rw.add_argument("--prev-context", default=None, help="前一章末尾衔接文本文件（可选）")
+    p_rw.add_argument("--entities", default="", help="关键人物/专名清单（逗号分隔）")
+    p_rw.add_argument("--force-engine", action="store_true", help="无视 llm-only 限制强制调引擎")
+    p_rw.add_argument("--no-guard", action="store_true", help="不因本地保真拦截而中止输出")
+    p_rw.set_defaults(func=cmd_rewrite)
+
+    p_audit = sub.add_parser("audit", parents=[common], help="对照原稿执行零依赖本地保真核验（支持 --rescan 一键复测）")
+    p_audit.add_argument("--orig", required=True, help="原始单章文件")
+    p_audit.add_argument("--new", required=True, help="改写后单章文件（或 '-' 从标准输入读取）")
+    p_audit.add_argument("--entities", default="", help="关键人物/专名清单（逗号分隔）")
+    p_audit.add_argument("--rescan", action="store_true", help="同时调用远端检测复测 JEV 分数与下一轮路由")
+    p_audit.set_defaults(func=cmd_audit)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    cli_overrides = {
+        "transport": args.transport,
+        "base_url": args.url,
+        "deai_mode": args.mode,
+        "target_level": args.target,
+        "single_chapter_max_chars": args.max_chars,
+    }
+    try:
+        cfg, meta = resolve_config(config_path=args.config, cli_overrides=cli_overrides)
+        return int(args.func(args, cfg, meta))
+    except Exception as exc:
+        secret = ""
+        try:
+            _, m = resolve_config(config_path=args.config, cli_overrides=cli_overrides)
+            secret = m.get("_api_key_secret", "")
+        except Exception:
+            pass
+        msg = redact_secret(str(exc), secret)
+        if getattr(args, "json", False):
+            print(json.dumps({"error": msg}, ensure_ascii=False))
+        else:
+            print(f"[ERROR] {msg}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

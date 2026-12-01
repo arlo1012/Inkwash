@@ -41,6 +41,10 @@ function toGeminiContents(messages: LlmMessage[]): {
       continue;
     }
     if (msg.role === 'assistant') {
+      if (msg.providerContent?.wireFormat === 'google-gemini' && msg.providerContent.blocks.length) {
+        contents.push({ role: 'model', parts: msg.providerContent.blocks });
+        continue;
+      }
       const parts: Array<Record<string, unknown>> = [];
       if (msg.content) parts.push({ text: msg.content });
       if (msg.toolCalls?.length) {
@@ -114,6 +118,7 @@ interface GeminiStreamChunk {
       parts?: Array<{
         text?: string;
         thought?: boolean;
+        thoughtSignature?: string;
         functionCall?: {
           name: string;
           args?: Record<string, unknown>;
@@ -202,6 +207,8 @@ export async function* streamGoogleGemini(req: LlmStreamRequest): AsyncGenerator
 
   let callSeq = 0;
   const pendingCalls: Array<{ id: string; name: string; argumentsJson: string }> = [];
+  const rawParts: Array<Record<string, unknown>> = [];
+  let hasOpaqueParts = false;
   let finishReason: string | undefined;
 
   for await (const frame of iterateSseFrames(response.body, signal)) {
@@ -238,6 +245,25 @@ export async function* streamGoogleGemini(req: LlmStreamRequest): AsyncGenerator
     }
 
     for (const part of cand.content?.parts ?? []) {
+      if (part.thoughtSignature || part.thought || part.functionCall) {
+        hasOpaqueParts = true;
+      }
+      if (part.text !== undefined && !part.thoughtSignature && !part.functionCall) {
+        const last = rawParts[rawParts.length - 1];
+        if (
+          last &&
+          typeof last.text === 'string' &&
+          Boolean(last.thought) === Boolean(part.thought) &&
+          !('thoughtSignature' in last) &&
+          !('functionCall' in last)
+        ) {
+          last.text += part.text;
+        } else {
+          rawParts.push({ ...part });
+        }
+      } else {
+        rawParts.push({ ...part });
+      }
       if (part.text) {
         if (part.thought) {
           yield { type: 'reasoning_delta', delta: part.text };
@@ -262,6 +288,12 @@ export async function* streamGoogleGemini(req: LlmStreamRequest): AsyncGenerator
       `Gemini 响应未正常完成（${finishReason ?? '缺少 finishReason'}）`,
       'INVALID_RESPONSE',
     );
+  }
+  if (hasOpaqueParts && rawParts.length > 0) {
+    yield {
+      type: 'provider_content',
+      content: { wireFormat: 'google-gemini', blocks: rawParts },
+    };
   }
   for (const call of pendingCalls) yield { type: 'tool_call', call };
   yield { type: 'done', finishReason };

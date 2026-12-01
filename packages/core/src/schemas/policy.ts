@@ -10,8 +10,8 @@ export const RoutingRouteSchema = z.enum([
   'keep',
   'llm_self_fix',
   'surgical_only',
-  'llm_trim_then_v42',
-  'v42_direct',
+  'llm_trim_then_engine',
+  'engine_direct',
 ]);
 export type RoutingRoute = z.infer<typeof RoutingRouteSchema>;
 
@@ -52,10 +52,10 @@ export const DeaiPolicyConfigSchema = z.object({
   topP: z.number().min(0.1).max(1.0).default(0.92),
   repetitionPenalty: z.number().min(1.0).max(1.3).default(1.04),
   surgicalSecondPass: z.boolean().default(true),
-  surgicalThreshold: z.number().min(0.2).max(0.95).default(0.38),
-  surgicalTemperature: z.number().min(0).max(1.2).default(0.78),
-  surgicalMaxRounds: z.number().int().min(1).max(3).default(3),
-  surgicalBestOf: z.number().int().min(1).max(4).default(4),
+  surgicalThreshold: z.number().min(0.2).max(0.95).default(0.45),
+  surgicalTemperature: z.number().min(0).max(1.2).default(0.76),
+  surgicalMaxRounds: z.number().int().min(1).max(3).default(2),
+  surgicalBestOf: z.number().int().min(1).max(4).default(3),
   surgicalMaxBlocks: z.number().int().min(1).max(20).default(12),
   maxElapsedSec: z.number().int().min(30).max(540).default(240),
   coalesceMicroParagraphs: z.boolean().default(true),

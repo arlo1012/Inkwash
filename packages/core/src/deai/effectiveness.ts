@@ -154,28 +154,36 @@ export function evaluateRewriteEffectiveness(params: {
       ? Math.round((winPassAfter - winPassBefore) * 10000) / 10000
       : null;
 
-  const severeSpeakerJump =
-    Boolean(speakerRegressed) &&
-    spAfter !== null &&
-    spAfter >= 0.85 &&
-    (spBefore === null || spAfter - spBefore >= 0.3);
   const severePronounLeak = Boolean(
     fidelityDiff?.pronounLeak && fidelityDiff.pronounLeak.count >= 1,
   );
+  const severeFirstPersonDrop = Boolean(fidelityDiff?.firstPersonDrop);
+  const severeQuoteBreak = Boolean(fidelityDiff?.quoteStructureBreak);
   const severeCoarseContam = Boolean(fidelityDiff?.injectedCoarse.length);
 
   const fidelityReasons: string[] = [];
+  if (severeQuoteBreak && fidelityDiff?.quoteStructureBreak) {
+    fidelityReasons.push(`对白引号结构破损(${fidelityDiff.quoteStructureBreak.reason})`);
+  }
+  if (severeFirstPersonDrop && fidelityDiff?.firstPersonDrop) {
+    fidelityReasons.push(`第一人称视角丢失(旁白「我」${fidelityDiff.firstPersonDrop.before}→0)`);
+  }
   if (severePronounLeak && fidelityDiff?.pronounLeak) {
     fidelityReasons.push(`第三人称旁白串入「我」(${fidelityDiff.pronounLeak.count}处)`);
-  }
-  if (severeSpeakerJump) {
-    fidelityReasons.push(`对白说话人风险暴涨(${spBefore ?? 'N/A'}→${spAfter})`);
   }
   if (severeCoarseContam && fidelityDiff) {
     fidelityReasons.push(`文风窜入糙词[${fidelityDiff.injectedCoarse.join('、')}]`);
   }
 
-  if (fidelityReasons.length >= 2 || (severePronounLeak && severeSpeakerJump)) {
+  // Note: noisy neural speaker_error_prob is kept as a soft advisory note only and no longer
+  // hard-rejects otherwise clean rewrites unless paired with deterministic structural defects.
+  const shouldHardReject =
+    severeQuoteBreak ||
+    severeFirstPersonDrop ||
+    fidelityReasons.length >= 2 ||
+    Boolean(severePronounLeak && (fidelityDiff?.pronounLeak?.count ?? 0) >= 2);
+
+  if (shouldHardReject) {
     return {
       effective: false,
       grade: 'fidelity_degraded',
@@ -186,8 +194,12 @@ export function evaluateRewriteEffectiveness(params: {
       winPassAfter,
       winPassGain,
       similarity,
-      reason: `去味虽压低 AI 分但引入严重保真退化（${fidelityReasons.join('；')}），已拦截落盘；请保留原稿或改用助手优先 / 局部精修。`,
+      reason: `去味虽压低 AI 分但引入确定性保真退化（${fidelityReasons.join('；')}），已拦截落盘；请保留原稿或改用助手优先 / 局部精修。`,
     };
+  }
+
+  if (speakerRegressed && fidelityReasons.length === 0) {
+    fidelityReasons.push(`模型估算说话人风险参考上升(${spBefore ?? 'N/A'}→${spAfter ?? 'N/A'})`);
   }
 
   if (segAfter === null) {

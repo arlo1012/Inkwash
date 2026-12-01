@@ -242,6 +242,36 @@ export const FidelityDiffSchema = z.object({
       after: z.number().int(),
     })
     .nullable(),
+  firstPersonDrop: z
+    .object({
+      before: z.number().int(),
+      after: z.number().int(),
+    })
+    .nullable()
+    .optional(),
+  quoteStructureBreak: z
+    .object({
+      reason: z.string(),
+    })
+    .nullable()
+    .optional(),
+  pauseTicSpike: z
+    .object({
+      before: z.number().int(),
+      after: z.number().int(),
+      terms: z.array(z.string()),
+    })
+    .nullable()
+    .optional(),
+  locativeShift: z
+    .array(
+      z.object({
+        noun: z.string(),
+        before: z.string(),
+        after: z.string(),
+      }),
+    )
+    .optional(),
   summaryLines: z.array(z.string()),
 });
 export type FidelityDiff = z.infer<typeof FidelityDiffSchema>;

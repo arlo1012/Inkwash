@@ -97,6 +97,14 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = Object.freeze([
         supportsStreaming: true,
       },
       {
+        id: 'gpt-5-mini',
+        label: 'GPT-5 Mini',
+        contextWindow: 400000,
+        supportsTools: true,
+        supportsReasoning: true,
+        supportsStreaming: true,
+      },
+      {
         id: 'gpt-4.1',
         label: 'GPT-4.1',
         contextWindow: 1000000,
@@ -325,6 +333,13 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = Object.freeze([
     supportedWireFormats: ['openai-chat'],
     defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     defaultModels: [
+      {
+        id: 'glm-5',
+        label: 'GLM-5',
+        supportsTools: true,
+        supportsReasoning: true,
+        supportsStreaming: true,
+      },
       {
         id: 'glm-4.6',
         label: 'GLM-4.6',

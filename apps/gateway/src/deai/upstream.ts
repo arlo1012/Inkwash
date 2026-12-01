@@ -190,10 +190,21 @@ export class DeaiUpstreamClient {
             data && typeof data === 'object' && !Array.isArray(data)
               ? (data as Record<string, unknown>)
               : null;
+          const pickStr = (key: string): string | undefined => {
+            const val = serviceObj?.[key];
+            return typeof val === 'string' && val.trim() ? val.trim().slice(0, 120) : undefined;
+          };
+          const serviceMeta = {
+            ...(pickStr('version') ? { version: pickStr('version') } : {}),
+            ...(pickStr('run_name') ? { runName: pickStr('run_name') } : {}),
+            ...(pickStr('rewriter') ? { rewriter: pickStr('rewriter') } : {}),
+            ...(pickStr('detector') ? { detector: pickStr('detector') } : {}),
+          };
           return {
             ok: serviceObj?.status === 'ok',
             status: 'ready' as const,
             configured: this.isConfigured,
+            ...(Object.keys(serviceMeta).length ? { service: serviceMeta } : {}),
           };
         },
         { actorId },

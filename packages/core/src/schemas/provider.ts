@@ -26,6 +26,7 @@ export const ModelParametersSchema = z.object({
   thinkingBudget: z.number().int().min(0).max(32768).optional(),
   sendSamplingParameters: z.boolean().optional(),
   maxTokensParameter: z.enum(['max_tokens', 'max_completion_tokens']).optional(),
+  extraBody: z.record(z.string(), z.unknown()).optional(),
 });
 export type ModelParameters = z.infer<typeof ModelParametersSchema>;
 

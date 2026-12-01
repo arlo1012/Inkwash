@@ -89,7 +89,7 @@ export function getAgentToolSpecs(deaiMode: DeaiMode): LlmToolSpec[] {
     {
       name: 'replace_article',
       description:
-        '全篇替换当前正文并创建新 Git Commit，仅用于 llm_trim_then_v42 大幅删减/重组结构时；常规局部修改必须优先使用 patch_paragraphs。',
+        '全篇替换当前正文并创建新 Git Commit，仅用于 llm_trim_then_engine 大幅删减/重组结构时；常规局部修改必须优先使用 patch_paragraphs。',
       parameters: {
         type: 'object',
         required: ['content', 'summary'],
