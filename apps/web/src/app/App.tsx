@@ -20,6 +20,7 @@ const componentOverrides = {
 
 const FALLBACK_CAPABILITIES: GatewayCapabilities = {
   authRequired: false,
+  passcodeEnabled: false,
   oauthProviders: [],
   deaiConfigured: false,
   user: null,
@@ -89,6 +90,11 @@ export function App() {
             <LoginCardPage
               capabilities={capabilities}
               authError={authError}
+              onLoginSuccess={async () => {
+                setAuthError(null);
+                setShowLoginPage(false);
+                await refreshCapabilities();
+              }}
               onContinueOpenAccess={
                 !capabilities.authRequired
                   ? () => {

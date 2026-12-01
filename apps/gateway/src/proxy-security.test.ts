@@ -34,7 +34,7 @@ describe('HTTPS reverse proxy security', () => {
     expect(health.headers['access-control-allow-origin']).toBe(publicOrigin);
     expect(health.headers['cache-control']).toBe('no-store');
     expect(health.headers['strict-transport-security']).toContain('max-age=300');
-    expect(health.cookies.find((cookie) => cookie.name === '__Host-deai_actor')).toMatchObject({
+    expect(health.cookies.find((cookie) => cookie.name === '__Host-inkwash_actor')).toMatchObject({
       secure: true,
       httpOnly: true,
       path: '/',
@@ -55,7 +55,7 @@ describe('HTTPS reverse proxy security', () => {
     expect(login.headers['cache-control']).toBe('no-store');
     expect(
       login.cookies.some(
-        (cookie) => cookie.name.startsWith('__Host-deai_oauth_state_') && cookie.secure,
+        (cookie) => cookie.name.startsWith('__Host-inkwash_oauth_state_') && cookie.secure,
       ),
     ).toBe(true);
   });
@@ -79,7 +79,7 @@ describe('HTTPS reverse proxy security', () => {
     app = await buildGatewayApp({ config: loadGatewayConfig(env), logger: false });
     const preflight = await app.inject({
       method: 'OPTIONS',
-      url: '/api/deai/scan',
+      url: '/api/inkwash/scan',
       headers: { origin: publicOrigin },
     });
     expect(preflight.statusCode).toBe(204);
@@ -109,13 +109,13 @@ describe('HTTPS reverse proxy security', () => {
     expect(
       (await app.inject({ method: 'POST', url: '/api/auth/logout', headers })).statusCode,
     ).toBe(403);
-    expect((await app.inject({ url: '/api/deai/health?async=true', headers })).statusCode).toBe(
+    expect((await app.inject({ url: '/api/inkwash/health?async=true', headers })).statusCode).toBe(
       403,
     );
     expect(
       (
         await app.inject({
-          url: '/api/deai/health?async=true',
+          url: '/api/inkwash/health?async=true',
           headers: { 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'no-cors' },
         })
       ).statusCode,
@@ -209,7 +209,7 @@ describe('HTTPS reverse proxy security', () => {
     });
     const response = await app.inject({ url: '/api/health' });
     expect(response.headers['strict-transport-security']).toBeUndefined();
-    expect(response.cookies.find((cookie) => cookie.name === '__Host-deai_actor')?.secure).toBe(
+    expect(response.cookies.find((cookie) => cookie.name === '__Host-inkwash_actor')?.secure).toBe(
       true,
     );
   });

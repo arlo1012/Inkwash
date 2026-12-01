@@ -40,7 +40,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
 
     const blocked = await app.inject({
       method: 'POST',
-      url: '/api/deai/scan',
+      url: '/api/inkwash/scan',
       headers: {
         origin: 'https://evil.example',
         'sec-fetch-site': 'cross-site',
@@ -83,7 +83,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
 
     const unauth = await app.inject({
       method: 'POST',
-      url: '/api/deai/scan',
+      url: '/api/inkwash/scan',
       payload: { text: '这是一段用于检验登录门槛的中文文章内容。' },
     });
     expect(unauth.statusCode).toBe(401);
@@ -96,7 +96,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
     const redirectLocation = new URL(String(loginRes.headers.location));
     expect(redirectLocation.origin).toBe('https://connect.linux.do');
     const stateParam = redirectLocation.searchParams.get('state')!;
-    const stateCookie = loginRes.cookies.find((c) => c.name.startsWith('__Host-deai_oauth_state_'));
+    const stateCookie = loginRes.cookies.find((c) => c.name.startsWith('__Host-inkwash_oauth_state_'));
     expect(stateCookie?.httpOnly).toBe(true);
     expect(stateCookie?.secure).toBe(true);
 
@@ -106,7 +106,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
       cookies: { [stateCookie!.name]: stateCookie!.value },
     });
     expect(cbRes.statusCode).toBe(302);
-    const sessionCookie = cbRes.cookies.find((c) => c.name === '__Host-deai_session');
+    const sessionCookie = cbRes.cookies.find((c) => c.name === '__Host-inkwash_session');
     expect(sessionCookie?.httpOnly).toBe(true);
     expect(sessionCookie?.secure).toBe(true);
 
@@ -131,7 +131,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
     });
     expect(logoutRes.statusCode).toBe(200);
     expect(logoutRes.headers['clear-site-data']).toBeUndefined();
-    expect(logoutRes.cookies.find((cookie) => cookie.name === '__Host-deai_session')?.value).toBe(
+    expect(logoutRes.cookies.find((cookie) => cookie.name === '__Host-inkwash_session')?.value).toBe(
       '',
     );
     await app.close();
@@ -190,7 +190,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
     expect(authorizeUrl.searchParams.get('code_challenge_method')).toBe('S256');
     const state = authorizeUrl.searchParams.get('state')!;
     const stateCookie = loginRes.cookies.find((c) =>
-      c.name.startsWith('__Host-deai_oauth_state_'),
+      c.name.startsWith('__Host-inkwash_oauth_state_'),
     )!;
 
     const cbRes = await app.inject({
@@ -199,7 +199,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
       cookies: { [stateCookie.name]: stateCookie.value },
     });
     expect(cbRes.statusCode).toBe(302);
-    const sessionCookie = cbRes.cookies.find((c) => c.name === '__Host-deai_session')!;
+    const sessionCookie = cbRes.cookies.find((c) => c.name === '__Host-inkwash_session')!;
 
     const meRes = await app.inject({
       method: 'GET',
@@ -241,7 +241,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
     const loginRes = await app.inject({ method: 'GET', url: '/api/auth/login/linuxdo' });
     const state = new URL(String(loginRes.headers.location)).searchParams.get('state')!;
     const stateCookie = loginRes.cookies.find((c) =>
-      c.name.startsWith('__Host-deai_oauth_state_'),
+      c.name.startsWith('__Host-inkwash_oauth_state_'),
     )!;
 
     const cbRes = await app.inject({
@@ -251,7 +251,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
     });
     expect(cbRes.statusCode).toBe(302);
     expect(String(cbRes.headers.location)).toContain('authError=');
-    expect(cbRes.cookies.find((c) => c.name === '__Host-deai_session')).toBeUndefined();
+    expect(cbRes.cookies.find((c) => c.name === '__Host-inkwash_session')).toBeUndefined();
     await app.close();
   });
 
@@ -305,17 +305,17 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
 
     const scanRes = await app.inject({
       method: 'POST',
-      url: '/api/deai/scan',
+      url: '/api/inkwash/scan',
       payload: { text: '这是一段长度足够用于测试扫描的中文正文内容。' },
     });
     expect(scanRes.statusCode).toBe(200);
     expect(scanRes.json<{ data: { segment_ai_prob: number } }>().data.segment_ai_prob).toBe(0.87);
 
-    const actorCookie = scanRes.cookies.find((cookie) => cookie.name === '__Host-deai_actor')!;
+    const actorCookie = scanRes.cookies.find((cookie) => cookie.name === '__Host-inkwash_actor')!;
     const actorCookies = { [actorCookie.name]: actorCookie.value };
     const jobStart = await app.inject({
       method: 'POST',
-      url: '/api/deai/jobs/rewrite',
+      url: '/api/inkwash/jobs/rewrite',
       cookies: actorCookies,
       payload: { text: '这是一段长度足够用于测试整章去味的中文正文内容。' },
     });
@@ -325,7 +325,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
     await new Promise((r) => setTimeout(r, 30));
     const jobPoll = await app.inject({
       method: 'GET',
-      url: `/api/deai/jobs/${jobId}`,
+      url: `/api/inkwash/jobs/${jobId}`,
       cookies: actorCookies,
     });
     expect(jobPoll.statusCode).toBe(200);
@@ -334,7 +334,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
     // Upstream errors must never leak secrets, hardware, or internal model versions to clients
     const badRes = await app.inject({
       method: 'POST',
-      url: '/api/deai/surgical',
+      url: '/api/inkwash/surgical',
       payload: { text: '这是一段触发服务报错用于验证脱敏的中文文本。' },
     });
     expect(badRes.statusCode).toBe(502);
@@ -342,6 +342,115 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
     expect(badRes.body).not.toContain('GPU-0');
     expect(badRes.body).not.toContain('v1');
     expect(badRes.body).not.toContain('stacktrace');
+
+    await app.close();
+  });
+
+  it('supports minimalist owner passcode login and enforces allowlist on OAuth callback', async () => {
+    const disabledConfig = loadGatewayConfig(baseTestEnv({ AUTH_REQUIRED: 'true' }));
+    const disabledApp = await buildGatewayApp({ config: disabledConfig, logger: false });
+    const disabledCaps = await disabledApp.inject({ method: 'GET', url: '/api/capabilities' });
+    expect(disabledCaps.json<{ passcodeEnabled: boolean }>().passcodeEnabled).toBe(false);
+    const disabledRes = await disabledApp.inject({
+      method: 'POST',
+      url: '/api/auth/passcode',
+      payload: { passcode: 'anything' },
+    });
+    expect(disabledRes.statusCode).toBe(404);
+    await disabledApp.close();
+
+    const deaiFetch = vi.fn(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ ok: true, status: 'ready' }), { status: 200 }),
+      ),
+    ) as unknown as typeof fetch;
+
+    const mockOAuthFetch = vi.fn((input: string | URL) => {
+      const url = String(input);
+      if (url.includes('/oauth2/token')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ access_token: 'ld-access-tok' }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            id: 42,
+            username: 'writer_alice',
+            name: 'Alice',
+            active: true,
+            silenced: false,
+            trust_level: 2,
+          }),
+          { status: 200 },
+        ),
+      );
+    }) as unknown as typeof fetch;
+
+    const config = loadGatewayConfig(
+      baseTestEnv({
+        AUTH_REQUIRED: 'true',
+        AUTH_PASSCODE: 'owner-secret-token-42',
+        AUTH_PASSCODE_NAME: '站长',
+        AUTH_ALLOWED_USERS: 'linuxdo:allowed_only,someone@example.com',
+      }),
+    );
+    const app = await buildGatewayApp({ config, deaiFetch, oauthFetch: mockOAuthFetch, logger: false });
+
+    const caps = (await app.inject({ method: 'GET', url: '/api/capabilities' })).json<{
+      passcodeEnabled: boolean;
+      oauthProviders: Array<{ id: string }>;
+    }>();
+    expect(caps.passcodeEnabled).toBe(true);
+    expect(caps.oauthProviders.map((p) => p.id)).toEqual(['google', 'linuxdo', 'github']);
+
+    const badPasscode = await app.inject({
+      method: 'POST',
+      url: '/api/auth/passcode',
+      payload: { passcode: 'wrong-passcode' },
+    });
+    expect(badPasscode.statusCode).toBe(401);
+
+    const okPasscode = await app.inject({
+      method: 'POST',
+      url: '/api/auth/passcode',
+      payload: { passcode: 'owner-secret-token-42' },
+    });
+    expect(okPasscode.statusCode).toBe(200);
+    expect(okPasscode.json<{ user: { id: string; provider: string; name: string } }>().user).toEqual({
+      id: 'passcode:owner',
+      provider: 'passcode',
+      name: '站长',
+    });
+
+    const sessionCookie = okPasscode.cookies.find((c) => c.name === '__Host-inkwash_session')!;
+    expect(sessionCookie?.httpOnly).toBe(true);
+    expect(sessionCookie?.secure).toBe(true);
+
+    const authedHealth = await app.inject({
+      method: 'GET',
+      url: '/api/inkwash/health',
+      cookies: { [sessionCookie.name]: sessionCookie.value },
+    });
+    expect(authedHealth.statusCode).toBe(200);
+
+    // OAuth account not listed in AUTH_ALLOWED_USERS must be rejected cleanly
+    const loginRes = await app.inject({
+      method: 'GET',
+      url: '/api/auth/login/linuxdo?returnTo=/',
+    });
+    const state = new URL(String(loginRes.headers.location)).searchParams.get('state')!;
+    const stateCookie = loginRes.cookies.find((c) =>
+      c.name.startsWith('__Host-inkwash_oauth_state_'),
+    )!;
+    const rejectedCb = await app.inject({
+      method: 'GET',
+      url: `/api/auth/callback/linuxdo?code=abc123&state=${encodeURIComponent(state)}`,
+      cookies: { [stateCookie.name]: stateCookie.value },
+    });
+    expect(rejectedCb.statusCode).toBe(302);
+    expect(rejectedCb.headers.location).toBe('https://studio.example.com/?authError=user_not_allowed');
+    expect(rejectedCb.cookies.find((c) => c.name === '__Host-inkwash_session')).toBeUndefined();
 
     await app.close();
   });

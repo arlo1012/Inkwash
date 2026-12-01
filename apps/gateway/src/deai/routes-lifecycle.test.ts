@@ -30,20 +30,20 @@ describe('anonymous rewrite operation ownership', () => {
     const app = await buildGatewayApp({ config: config(), deaiFetch, logger: false });
     const first = await app.inject({
       method: 'POST',
-      url: '/api/deai/jobs/rewrite',
+      url: '/api/inkwash/jobs/rewrite',
       payload: { text },
       headers: { 'x-client-op-id': 'operation_123' },
     });
     expect(first.statusCode).toBe(428);
     expect(first.json<{ code: string }>().code).toBe('ANONYMOUS_SESSION_REQUIRED');
     expect(deaiFetch).not.toHaveBeenCalled();
-    const cookie = first.cookies.find((item) => item.name === '__Host-deai_actor')!;
+    const cookie = first.cookies.find((item) => item.name === '__Host-inkwash_actor')!;
     expect(cookie.httpOnly).toBe(true);
     expect(cookie.secure).toBe(true);
     const cookies = { [cookie.name]: cookie.value };
     const created = await app.inject({
       method: 'POST',
-      url: '/api/deai/jobs/rewrite',
+      url: '/api/inkwash/jobs/rewrite',
       payload: { text },
       cookies,
       headers: { 'x-client-op-id': 'operation_123' },
@@ -52,7 +52,7 @@ describe('anonymous rewrite operation ownership', () => {
     const jobId = created.json<{ jobId: string }>().jobId;
     const repeated = await app.inject({
       method: 'POST',
-      url: '/api/deai/jobs/rewrite',
+      url: '/api/inkwash/jobs/rewrite',
       payload: { text },
       cookies,
       headers: { 'x-client-op-id': 'operation_123' },
@@ -62,7 +62,7 @@ describe('anonymous rewrite operation ownership', () => {
     for (let retry = 0; retry < 8; retry += 1) {
       const retried = await app.inject({
         method: 'POST',
-        url: '/api/deai/jobs/rewrite',
+        url: '/api/inkwash/jobs/rewrite',
         payload: { text: `${text}变更` },
         cookies,
         headers: { 'x-client-op-id': 'operation_123' },
@@ -73,15 +73,15 @@ describe('anonymous rewrite operation ownership', () => {
     expect(deaiFetch).toHaveBeenCalledTimes(1);
     const forged = await app.inject({
       method: 'GET',
-      url: `/api/deai/jobs/${jobId}`,
+      url: `/api/inkwash/jobs/${jobId}`,
       cookies: { [cookie.name]: `${cookie.value}forged` },
     });
     expect(forged.statusCode).toBe(404);
     const strangerCaps = await app.inject({ method: 'GET', url: '/api/capabilities' });
-    const strangerCookie = strangerCaps.cookies.find((item) => item.name === '__Host-deai_actor')!;
+    const strangerCookie = strangerCaps.cookies.find((item) => item.name === '__Host-inkwash_actor')!;
     const stranger = await app.inject({
       method: 'DELETE',
-      url: `/api/deai/jobs/${jobId}`,
+      url: `/api/inkwash/jobs/${jobId}`,
       cookies: { [strangerCookie.name]: strangerCookie.value },
     });
     expect(stranger.statusCode).toBe(404);
@@ -92,17 +92,17 @@ describe('anonymous rewrite operation ownership', () => {
     const deaiFetch = vi.fn(() => Promise.resolve(rewriteResponse())) as unknown as typeof fetch;
     const app = await buildGatewayApp({ config: config(), deaiFetch, logger: false });
     const caps = await app.inject({ method: 'GET', url: '/api/capabilities' });
-    const cookie = caps.cookies.find((item) => item.name === '__Host-deai_actor')!;
+    const cookie = caps.cookies.find((item) => item.name === '__Host-inkwash_actor')!;
     const cookies = { [cookie.name]: cookie.value };
     const cancelled = await app.inject({
       method: 'DELETE',
-      url: '/api/deai/jobs/by-op/operation_early',
+      url: '/api/inkwash/jobs/by-op/operation_early',
       cookies,
     });
     expect(cancelled.statusCode).toBe(200);
     const created = await app.inject({
       method: 'POST',
-      url: '/api/deai/jobs/rewrite',
+      url: '/api/inkwash/jobs/rewrite',
       payload: { text },
       cookies,
       headers: { 'x-client-op-id': 'operation_early' },
@@ -112,7 +112,7 @@ describe('anonymous rewrite operation ownership', () => {
     expect(deaiFetch).not.toHaveBeenCalled();
     const invalid = await app.inject({
       method: 'POST',
-      url: '/api/deai/jobs/rewrite',
+      url: '/api/inkwash/jobs/rewrite',
       payload: { text },
       cookies,
       headers: { 'x-client-op-id': 'short' },

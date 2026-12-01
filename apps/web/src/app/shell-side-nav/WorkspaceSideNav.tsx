@@ -62,6 +62,7 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
     onRequireLogin,
   } = props;
   const hasEnabledOAuth = capabilities.oauthProviders.some((p) => p.enabled);
+  const hasAnyLogin = hasEnabledOAuth || capabilities.passcodeEnabled;
   const [nameRequest, setNameRequest] = useState<NameDialogRequest | null>(null);
   const confirm = useImperativeAlertDialog();
 
@@ -123,7 +124,7 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
               icon={UserCircleIcon}
               onClick={() => onOpenSettings('account')}
             />
-          ) : hasEnabledOAuth ? (
+          ) : hasAnyLogin ? (
             <SideNavItem label="登录账号" icon={UserCircleIcon} onClick={onRequireLogin} />
           ) : (
             <SideNavItem

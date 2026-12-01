@@ -1373,7 +1373,7 @@ class DeaiTransport:
     def health(self) -> dict[str, Any]:
         timeout = float(self.timeouts.get("health", 210))
         if self.transport == "gateway":
-            _, data = self._request_json("GET", "/api/deai/health", timeout_sec=timeout, require_auth=False)
+            _, data = self._request_json("GET", "/api/inkwash/health", timeout_sec=timeout, require_auth=False)
             return data
         _, data = self._request_json("GET", "/health", timeout_sec=timeout, require_auth=False)
         return {
@@ -1399,7 +1399,7 @@ class DeaiTransport:
         }
         if self.transport == "gateway":
             _, resp = self._request_json(
-                "POST", "/api/deai/scan", body=payload, timeout_sec=timeout, require_auth=False
+                "POST", "/api/inkwash/scan", body=payload, timeout_sec=timeout, require_auth=False
             )
             return resp.get("data", resp)
         _, resp = self._request_json(
@@ -1422,7 +1422,7 @@ class DeaiTransport:
         }
         if self.transport == "gateway":
             _, resp = self._request_json(
-                "POST", "/api/deai/surgical-batch", body=payload, timeout_sec=timeout, require_auth=False
+                "POST", "/api/inkwash/surgical-batch", body=payload, timeout_sec=timeout, require_auth=False
             )
             return resp.get("data", resp)
         _, resp = self._request_json(
@@ -1454,12 +1454,12 @@ class DeaiTransport:
         }
         if self.transport == "gateway":
             status, job = self._request_json(
-                "POST", "/api/deai/jobs/rewrite", body=payload, timeout_sec=30.0, require_auth=False
+                "POST", "/api/inkwash/jobs/rewrite", body=payload, timeout_sec=30.0, require_auth=False
             )
             if status == 428:
                 # Gateway issued actor cookie on 428; retry once with cookie.
                 _, job = self._request_json(
-                    "POST", "/api/deai/jobs/rewrite", body=payload, timeout_sec=30.0, require_auth=False
+                    "POST", "/api/inkwash/jobs/rewrite", body=payload, timeout_sec=30.0, require_auth=False
                 )
             job_id = job.get("jobId")
             if not job_id:
@@ -1467,7 +1467,7 @@ class DeaiTransport:
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 _, polled = self._request_json(
-                    "GET", f"/api/deai/jobs/{job_id}", timeout_sec=30.0, require_auth=False
+                    "GET", f"/api/inkwash/jobs/{job_id}", timeout_sec=30.0, require_auth=False
                 )
                 st = polled.get("status")
                 if st == "completed" and isinstance(polled.get("result"), dict):

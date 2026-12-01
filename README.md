@@ -22,7 +22,7 @@
    - 基于 `@astryxdesign/core`、`@astryxdesign/theme-butter`、官方 `ai-chat`（镜像为聊天在右侧，支持 `ResizeHandle` 拖拽调宽）与 `login-card` 模板；
    - 完整响应式布局：桌面三栏、平板 `Drawer` 抽屉、移动端 `100dvh` 底部安全区导航栏 + `BottomSheet` + `>= 44px` 触控目标。
 5. **面向外网的企业中转网关（`apps/gateway`）**：
-   - 统一代理远端去味与检测后端服务（`/api/deai/*`，通过 `/health` 动态探测服务与模型版本），服务端藏 Key、单卡 `max_containers=1` 串行队列、异步任务消化长耗时 `303` 重定向；
+   - 统一代理远端推理与检测服务（`/api/inkwash/*`，通过 `/health` 动态探测服务与模型版本），服务端藏 Key、单卡 `max_containers=1` 串行队列、异步任务消化长耗时 `303` 重定向；
    - **Google OAuth 2.0（PKCE）+ Linux.do Connect OAuth 2.0（含 `trust_level` 门槛）**：支持 `AUTH_REQUIRED=false` 先放开、填好 OAuth 凭据置 `true` 即开启登录门禁；
    - 全套安全响应头（CSP、HSTS、X-Frame-Options、COOP、CORP、Fetch Metadata）、动态白名单 CORS 与分级限流。
 

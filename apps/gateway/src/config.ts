@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { isIP } from 'node:net';
 import { z } from 'zod';
@@ -90,6 +90,12 @@ const RawEnvSchema = z.object({
   // Arbitrary additional OAuth2 / OIDC providers (JSON array matching CustomOAuthProviderConfigSchema)
   OAUTH_PROVIDERS_JSON: z.string().optional(),
 
+  // Minimalist owner passcode login & optional OAuth account allowlist
+  AUTH_PASSCODE: z.string().optional(),
+  AUTH_PASSCODE_FILE: z.string().optional(),
+  AUTH_PASSCODE_NAME: z.string().optional(),
+  AUTH_ALLOWED_USERS: z.string().optional(),
+
   // Deployed De-AI backend service relay
   DEAI_UPSTREAM_BASE_URL: z.union([z.literal(''), z.string().url()]).default(''),
   DEAI_API_KEY: z.string().optional(),
@@ -121,6 +127,12 @@ export interface GatewayConfig {
   authRequired: boolean;
   sessionSecret: string;
   sessionTtlSec: number;
+  passcode: {
+    enabled: boolean;
+    hash: Buffer | null;
+    displayName: string;
+  };
+  allowedUsers: Set<string>;
   oauth: {
     google: {
       enabled: boolean;
@@ -162,21 +174,21 @@ export interface GatewayConfig {
   };
 }
 
-function readRegularKeyFile(filePath: string): string | null {
+function readRegularKeyFile(filePath: string, fieldName = 'DEAI_API_KEY_FILE'): string | null {
   const trimmed = filePath.trim();
   if (!trimmed) return null;
   if (!path.isAbsolute(trimmed)) {
-    throw new Error(`DEAI_API_KEY_FILE must be an absolute path: ${trimmed}`);
+    throw new Error(`${fieldName} must be an absolute path: ${trimmed}`);
   }
   if (!existsSync(trimmed)) {
-    throw new Error(`DEAI_API_KEY_FILE does not exist: ${trimmed}`);
+    throw new Error(`${fieldName} does not exist: ${trimmed}`);
   }
   const stat = lstatSync(trimmed);
   if (stat.isSymbolicLink() || !stat.isFile()) {
-    throw new Error(`DEAI_API_KEY_FILE must be a regular file (not symlink): ${trimmed}`);
+    throw new Error(`${fieldName} must be a regular file (not symlink): ${trimmed}`);
   }
   const content = readFileSync(trimmed, 'utf8').trim();
-  if (!content) throw new Error(`DEAI_API_KEY_FILE is empty: ${trimmed}`);
+  if (!content) throw new Error(`${fieldName} is empty: ${trimmed}`);
   return content;
 }
 
@@ -242,14 +254,30 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
     }
   }
 
+  const rawPasscode =
+    parsed.AUTH_PASSCODE?.trim() ||
+    (parsed.AUTH_PASSCODE_FILE ? readRegularKeyFile(parsed.AUTH_PASSCODE_FILE, 'AUTH_PASSCODE_FILE') : null) ||
+    '';
+  const passcodeEnabled = rawPasscode.length > 0;
+  const passcodeHash = passcodeEnabled ? createHash('sha256').update(rawPasscode, 'utf8').digest() : null;
+  const passcodeDisplayName = parsed.AUTH_PASSCODE_NAME?.trim() || '站点管理员';
+
+  const allowedUsers = new Set<string>();
+  if (parsed.AUTH_ALLOWED_USERS?.trim()) {
+    for (const entry of parsed.AUTH_ALLOWED_USERS.split(',')) {
+      const normalized = entry.trim().toLowerCase();
+      if (normalized) allowedUsers.add(normalized);
+    }
+  }
+
   const anyOAuthEnabled =
     googleEnabled || linuxdoEnabled || githubEnabled || customProviders.length > 0;
 
   let sessionSecret = parsed.SESSION_SECRET?.trim() ?? '';
   if (!sessionSecret) {
-    if (parsed.NODE_ENV === 'production' && (parsed.AUTH_REQUIRED || anyOAuthEnabled)) {
+    if (parsed.NODE_ENV === 'production' && (parsed.AUTH_REQUIRED || anyOAuthEnabled || passcodeEnabled)) {
       throw new Error(
-        'SESSION_SECRET (>= 32 chars) is required in production when OAuth or AUTH_REQUIRED is enabled.',
+        'SESSION_SECRET (>= 32 chars) is required in production when OAuth, passcode, or AUTH_REQUIRED is enabled.',
       );
     }
     sessionSecret = randomBytes(32).toString('hex');
@@ -274,6 +302,12 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
     authRequired: parsed.AUTH_REQUIRED,
     sessionSecret,
     sessionTtlSec: parsed.SESSION_TTL_SEC,
+    passcode: {
+      enabled: passcodeEnabled,
+      hash: passcodeHash,
+      displayName: passcodeDisplayName,
+    },
+    allowedUsers,
     oauth: {
       google: {
         enabled: googleEnabled,

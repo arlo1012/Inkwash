@@ -68,11 +68,11 @@ export function verifyToken<T>(
 }
 
 export function sessionCookieName(isHttps: boolean): string {
-  return isHttps ? '__Host-deai_session' : 'deai_session';
+  return isHttps ? '__Host-inkwash_session' : 'inkwash_session';
 }
 
 export function oauthStateCookieName(isHttps: boolean, state?: string): string {
-  const baseName = isHttps ? '__Host-deai_oauth_state' : 'deai_oauth_state';
+  const baseName = isHttps ? '__Host-inkwash_oauth_state' : 'inkwash_oauth_state';
   return state ? `${baseName}_${state}` : baseName;
 }
 

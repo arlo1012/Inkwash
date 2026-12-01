@@ -1,6 +1,7 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { AuthProviderIdSchema, type AuthErrorCode } from '@deai-studio/core';
+import { AuthProviderIdSchema, type AuthErrorCode, type AuthUser } from '@deai-studio/core';
 import type { GatewayConfig } from '../config.js';
 import { OAuthFlowError, type OAuthProviderRegistry } from '../security/oauth/index.js';
 import { enforceRateLimit, type SlidingWindowLimiter } from '../security/middleware.js';
@@ -29,6 +30,21 @@ const CallbackQuerySchema = z.object({
   error: z.string().optional(),
   error_description: z.string().optional(),
 });
+
+const PasscodeLoginSchema = z.object({
+  passcode: z.string().min(1).max(256),
+});
+
+function isAllowedOAuthUser(user: AuthUser, allowedUsers: Set<string>): boolean {
+  if (allowedUsers.size === 0) return true;
+  const candidates = [
+    user.id,
+    user.email,
+    user.username ? `${user.provider}:${user.username}` : undefined,
+    user.username,
+  ];
+  return candidates.some((value) => Boolean(value && allowedUsers.has(value.trim().toLowerCase())));
+}
 
 export function registerAuthRoutes(
   app: FastifyInstance,
@@ -62,6 +78,47 @@ export function registerAuthRoutes(
       authRequired: config.authRequired,
       user: req.authUser,
     });
+  });
+
+  app.post('/api/auth/passcode', async (req, reply) => {
+    if (!enforceRateLimit(limiter, req, reply, 'passcode', Math.min(config.rateLimits.authPerMin, 10))) {
+      return;
+    }
+    if (!config.passcode.enabled || !config.passcode.hash) {
+      return reply.code(404).send({
+        error: '未启用口令登录',
+        code: 'PASSCODE_DISABLED',
+      });
+    }
+
+    const body = PasscodeLoginSchema.safeParse(req.body);
+    if (!body.success) {
+      return reply.code(400).send({
+        error: '请输入访问口令',
+        code: 'INVALID_PASSCODE',
+      });
+    }
+
+    const candidateHash = createHash('sha256').update(body.data.passcode, 'utf8').digest();
+    if (!timingSafeEqual(candidateHash, config.passcode.hash)) {
+      app.log.warn({ requestId: req.id }, 'Passcode login rejected');
+      return reply.code(401).send({
+        error: '口令错误，请重试',
+        code: 'INVALID_PASSCODE',
+      });
+    }
+
+    const user: AuthUser = {
+      id: 'passcode:owner',
+      provider: 'passcode',
+      name: config.passcode.displayName,
+    };
+    const sessionToken = createSessionToken(user, config.sessionSecret, config.sessionTtlSec);
+    reply.setCookie(sCookie, sessionToken, {
+      ...cookieOptions,
+      maxAge: config.sessionTtlSec,
+    });
+    return { ok: true, user };
   });
 
   app.get('/api/auth/login/:provider', async (req, reply) => {
@@ -168,6 +225,14 @@ export function registerAuthRoutes(
         codeVerifier: transaction.codeVerifier,
         fetchImpl: oauthFetch,
       });
+
+      if (!isAllowedOAuthUser(user, config.allowedUsers)) {
+        app.log.warn(
+          { provider: strategy.meta.id, userId: user.id, requestId: req.id },
+          'OAuth user rejected by allowlist',
+        );
+        return reply.redirect(`${config.publicBaseUrl}/?authError=user_not_allowed`);
+      }
 
       const sessionToken = createSessionToken(user, config.sessionSecret, config.sessionTtlSec);
       reply.setCookie(sCookie, sessionToken, {

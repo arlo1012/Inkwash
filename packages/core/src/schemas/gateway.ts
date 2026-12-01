@@ -154,6 +154,7 @@ export type AuthUser = z.infer<typeof AuthUserSchema>;
 
 export const GatewayCapabilitiesSchema = z.object({
   authRequired: z.boolean(),
+  passcodeEnabled: z.boolean().default(false),
   oauthProviders: z.array(OAuthProviderDescriptorSchema),
   deaiConfigured: z.boolean(),
   user: AuthUserSchema.nullable(),

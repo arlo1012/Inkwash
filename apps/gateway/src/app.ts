@@ -74,6 +74,7 @@ export async function buildGatewayApp(options: BuildGatewayOptions): Promise<Fas
     ensureDeaiActor(config, req, reply);
     const caps: GatewayCapabilities = {
       authRequired: config.authRequired,
+      passcodeEnabled: config.passcode.enabled,
       oauthProviders: oauthRegistry.listDescriptors(),
       deaiConfigured: upstream.isConfigured,
       user: req.authUser,

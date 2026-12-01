@@ -40,7 +40,7 @@ export class GitHubOAuthProvider extends BaseOAuth2Provider {
   }
 
   protected override extraUserInfoHeaders(): Record<string, string> {
-    return { 'User-Agent': 'deai-studio-oauth-client' };
+    return { 'User-Agent': 'inkwash-oauth-client' };
   }
 
   protected mapUserProfile(raw: unknown): AuthUser {

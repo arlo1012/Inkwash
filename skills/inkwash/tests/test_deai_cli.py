@@ -155,9 +155,9 @@ class TransportMockTests(unittest.TestCase):
                 calls.append(("GET", self.path))
                 if self.path == "/health":
                     self._json(200, {"status": "ok", "version": "dynamic-test", "rewriter": "m1"})
-                elif self.path == "/api/deai/health":
+                elif self.path == "/api/inkwash/health":
                     self._json(200, {"ok": True, "status": "ready", "service": {"version": "gw-test"}})
-                elif self.path.startswith("/api/deai/jobs/"):
+                elif self.path.startswith("/api/inkwash/jobs/"):
                     self._json(
                         200,
                         {
@@ -174,7 +174,7 @@ class TransportMockTests(unittest.TestCase):
                 if self.path == "/v1/jev/scan":
                     auth_headers.append(self.headers.get("Authorization"))
                     self._json(200, {"chars": 30, "segment_ai_prob": 0.12})
-                elif self.path == "/api/deai/jobs/rewrite":
+                elif self.path == "/api/inkwash/jobs/rewrite":
                     self._json(202, {"jobId": "job_1", "status": "queued"})
                 else:
                     self._json(404, {"error": "not found"})
@@ -213,7 +213,7 @@ class TransportMockTests(unittest.TestCase):
         self.assertEqual(auth_headers, ["Bearer test-tok"])
         self.assertIn(("GET", "/health"), calls)
         self.assertIn(("POST", "/v1/jev/scan"), calls)
-        self.assertIn(("POST", "/api/deai/jobs/rewrite"), calls)
+        self.assertIn(("POST", "/api/inkwash/jobs/rewrite"), calls)
 
 
 if __name__ == "__main__":

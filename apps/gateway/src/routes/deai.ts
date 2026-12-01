@@ -61,7 +61,7 @@ export function registerDeaiRoutes(
     return reply.code(500).send({ error: '服务处理异常，请稍后重试', code: 'INTERNAL_ERROR' });
   };
 
-  app.get('/api/deai/health', async (req, reply) => {
+  app.get('/api/inkwash/health', async (req, reply) => {
     if (!enforceRateLimit(limiter, req, reply, 'scan', config.rateLimits.scanPerMin)) return;
     if (!requireDeaiSession(config, req, reply)) return;
     const actorId = ensureDeaiActor(config, req, reply);
@@ -74,7 +74,7 @@ export function registerDeaiRoutes(
     }
   });
 
-  app.post('/api/deai/scan', async (req, reply) => {
+  app.post('/api/inkwash/scan', async (req, reply) => {
     if (!enforceRateLimit(limiter, req, reply, 'scan', config.rateLimits.scanPerMin)) return;
     if (!requireDeaiSession(config, req, reply)) return;
 
@@ -102,7 +102,7 @@ export function registerDeaiRoutes(
     }
   });
 
-  app.post('/api/deai/jobs/rewrite', async (req, reply) => {
+  app.post('/api/inkwash/jobs/rewrite', async (req, reply) => {
     if (!requireDeaiSession(config, req, reply)) return;
     const operationId = req.headers['x-client-op-id'];
     if (
@@ -119,7 +119,7 @@ export function registerDeaiRoutes(
     }
     const parsed = GatewayRewriteJobRequestSchema.safeParse(req.body);
     if (!parsed.success) {
-      return reply.code(400).send({ error: '整章去味请求参数无效', code: 'VALIDATION_ERROR' });
+      return reply.code(400).send({ error: '整章精修请求参数无效', code: 'VALIDATION_ERROR' });
     }
     if (!actorId) {
       ensureDeaiActor(config, req, reply);
@@ -136,7 +136,7 @@ export function registerDeaiRoutes(
     }
   });
 
-  app.delete('/api/deai/jobs/by-op/:opId', async (req, reply) => {
+  app.delete('/api/inkwash/jobs/by-op/:opId', async (req, reply) => {
     if (!enforceRateLimit(limiter, req, reply, 'job-cancel', 60)) return;
     if (!requireDeaiSession(config, req, reply)) return;
     const { opId } = req.params as { opId: string };
@@ -148,7 +148,7 @@ export function registerDeaiRoutes(
     return { ok: true };
   });
 
-  app.get('/api/deai/jobs/:jobId', async (req, reply) => {
+  app.get('/api/inkwash/jobs/:jobId', async (req, reply) => {
     if (!enforceRateLimit(limiter, req, reply, 'job-poll', 120)) return;
     if (!requireDeaiSession(config, req, reply)) return;
     const { jobId } = req.params as { jobId: string };
@@ -161,7 +161,7 @@ export function registerDeaiRoutes(
     return job;
   });
 
-  app.delete('/api/deai/jobs/:jobId', async (req, reply) => {
+  app.delete('/api/inkwash/jobs/:jobId', async (req, reply) => {
     if (!enforceRateLimit(limiter, req, reply, 'job-cancel', 60)) return;
     if (!requireDeaiSession(config, req, reply)) return;
     const { jobId } = req.params as { jobId: string };
@@ -173,7 +173,7 @@ export function registerDeaiRoutes(
     return { ok: true };
   });
 
-  app.post('/api/deai/surgical', async (req, reply) => {
+  app.post('/api/inkwash/surgical', async (req, reply) => {
     if (!enforceRateLimit(limiter, req, reply, 'rewrite', config.rateLimits.rewritePerMin * 2)) {
       return;
     }
@@ -198,7 +198,7 @@ export function registerDeaiRoutes(
     }
   });
 
-  app.post('/api/deai/surgical-batch', async (req, reply) => {
+  app.post('/api/inkwash/surgical-batch', async (req, reply) => {
     if (!enforceRateLimit(limiter, req, reply, 'rewrite', config.rateLimits.rewritePerMin * 2)) {
       return;
     }

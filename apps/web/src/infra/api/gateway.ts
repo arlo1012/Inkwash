@@ -1,9 +1,11 @@
 import {
+  AuthUserSchema,
   GatewayCapabilitiesSchema,
   GatewayHealthResponseSchema,
   RawScanResponseSchema,
   RawSurgicalBatchResponseSchema,
   RewriteJobStateSchema,
+  type AuthUser,
   type GatewayCapabilities,
   type GatewayHealthResponse,
   type GatewayRewriteJobRequest,
@@ -101,12 +103,25 @@ export function logoutSession(): Promise<{ ok: boolean }> {
   return requestGateway('/api/auth/logout', z.object({ ok: z.boolean() }), { method: 'POST' });
 }
 
+export function submitPasscodeLogin(
+  passcode: string,
+): Promise<{ ok: boolean; user: AuthUser }> {
+  return requestGateway(
+    '/api/auth/passcode',
+    z.object({ ok: z.boolean(), user: AuthUserSchema }),
+    {
+      method: 'POST',
+      body: { passcode },
+    },
+  );
+}
+
 export function fetchDeaiHealth(
   asyncPrewarm = false,
   signal?: AbortSignal,
 ): Promise<GatewayHealthResponse> {
   const query = asyncPrewarm ? '?async=true' : '';
-  return requestGateway(`/api/deai/health${query}`, GatewayHealthResponseSchema, { signal });
+  return requestGateway(`/api/inkwash/health${query}`, GatewayHealthResponseSchema, { signal });
 }
 
 const ScanEnvelopeSchema = z.object({
@@ -119,7 +134,7 @@ export function requestDeaiScan(
   payload: GatewayScanRequest,
   signal?: AbortSignal,
 ): Promise<{ data: RawScanResponse; elapsedMs: number; queueWaitMs: number }> {
-  return requestGateway('/api/deai/scan', ScanEnvelopeSchema, {
+  return requestGateway('/api/inkwash/scan', ScanEnvelopeSchema, {
     method: 'POST',
     body: payload,
     signal,
@@ -131,7 +146,7 @@ export function startDeaiRewriteJob(
   signal?: AbortSignal,
   clientOpId?: string,
 ): Promise<RewriteJobState> {
-  return requestGateway('/api/deai/jobs/rewrite', RewriteJobStateSchema, {
+  return requestGateway('/api/inkwash/jobs/rewrite', RewriteJobStateSchema, {
     method: 'POST',
     body: payload,
     signal,
@@ -140,14 +155,14 @@ export function startDeaiRewriteJob(
 }
 
 export function getDeaiRewriteJob(jobId: string, signal?: AbortSignal): Promise<RewriteJobState> {
-  return requestGateway(`/api/deai/jobs/${encodeURIComponent(jobId)}`, RewriteJobStateSchema, {
+  return requestGateway(`/api/inkwash/jobs/${encodeURIComponent(jobId)}`, RewriteJobStateSchema, {
     signal,
   });
 }
 
 export function cancelDeaiRewriteJobByOp(clientOpId: string): Promise<{ ok: boolean }> {
   return requestGateway(
-    `/api/deai/jobs/by-op/${encodeURIComponent(clientOpId)}`,
+    `/api/inkwash/jobs/by-op/${encodeURIComponent(clientOpId)}`,
     z.object({ ok: z.boolean() }),
     { method: 'DELETE' },
   );
@@ -155,7 +170,7 @@ export function cancelDeaiRewriteJobByOp(clientOpId: string): Promise<{ ok: bool
 
 export function cancelDeaiRewriteJob(jobId: string): Promise<{ ok: boolean }> {
   return requestGateway(
-    `/api/deai/jobs/${encodeURIComponent(jobId)}`,
+    `/api/inkwash/jobs/${encodeURIComponent(jobId)}`,
     z.object({ ok: z.boolean() }),
     {
       method: 'DELETE',
@@ -173,7 +188,7 @@ export function requestDeaiSurgicalBatch(
   payload: GatewaySurgicalBatchRequest,
   signal?: AbortSignal,
 ): Promise<{ data: RawSurgicalBatchResponse; elapsedMs: number; queueWaitMs: number }> {
-  return requestGateway('/api/deai/surgical-batch', SurgicalBatchEnvelopeSchema, {
+  return requestGateway('/api/inkwash/surgical-batch', SurgicalBatchEnvelopeSchema, {
     method: 'POST',
     body: payload,
     signal,

@@ -65,7 +65,7 @@ describe('OAuth login transactions', () => {
         url: `/api/auth/callback/company?state=${firstState}&code=first`,
         cookies,
       });
-      expect(firstResult.cookies.some((cookie) => cookie.name === '__Host-deai_session')).toBe(
+      expect(firstResult.cookies.some((cookie) => cookie.name === '__Host-inkwash_session')).toBe(
         true,
       );
       expect(firstResult.cookies.some((cookie) => cookie.name === secondCookie.name)).toBe(false);
@@ -78,7 +78,7 @@ describe('OAuth login transactions', () => {
         url: `/api/auth/callback/company?state=${secondState}&code=second`,
         cookies,
       });
-      expect(secondResult.cookies.some((cookie) => cookie.name === '__Host-deai_session')).toBe(
+      expect(secondResult.cookies.some((cookie) => cookie.name === '__Host-inkwash_session')).toBe(
         true,
       );
       expect(strategy.exchangeCode).toHaveBeenCalledTimes(2);
@@ -109,7 +109,7 @@ describe('OAuth login transactions', () => {
       });
       expect(logout.headers['clear-site-data']).toBeUndefined();
       expect(logout.cookies.some((entry) => entry.name === 'unrelated_app')).toBe(false);
-      expect(logout.cookies.find((entry) => entry.name === '__Host-deai_session')?.value).toBe('');
+      expect(logout.cookies.find((entry) => entry.name === '__Host-inkwash_session')?.value).toBe('');
     } finally {
       await app.close();
     }

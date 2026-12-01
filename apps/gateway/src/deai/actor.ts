@@ -5,13 +5,13 @@ import type { GatewayConfig } from '../config.js';
 import { signToken, verifyToken } from '../security/session.js';
 
 const AnonymousActorSchema = z.object({
-  kind: z.literal('deai-anonymous-actor'),
+  kind: z.literal('inkwash-anonymous-actor'),
   id: z.string().uuid(),
   exp: z.number().int(),
 });
 
 function cookieName(config: GatewayConfig): string {
-  return config.isHttps ? '__Host-deai_actor' : 'deai_actor';
+  return config.isHttps ? '__Host-inkwash_actor' : 'inkwash_actor';
 }
 
 export function getDeaiActor(config: GatewayConfig, request: FastifyRequest): string | null {
@@ -36,7 +36,7 @@ export function ensureDeaiActor(
   const id = existing ? existing.slice('anonymous:'.length) : randomUUID();
   const ttlSec = config.sessionTtlSec;
   const token = signToken(
-    { kind: 'deai-anonymous-actor', id, exp: Math.floor(Date.now() / 1000) + ttlSec },
+    { kind: 'inkwash-anonymous-actor', id, exp: Math.floor(Date.now() / 1000) + ttlSec },
     config.sessionSecret,
   );
   reply.setCookie(cookieName(config), token, {

@@ -26,7 +26,7 @@ describe('upstream validation through scan routes', () => {
       try {
         const result = await app.inject({
           method: 'POST',
-          url: '/api/deai/scan',
+          url: '/api/inkwash/scan',
           payload: { text: '这是一段用于验证短密钥不会破坏协议字段和普通正文的内容。' },
         });
         expect(result.statusCode).toBe(200);
@@ -45,7 +45,7 @@ describe('upstream validation through scan routes', () => {
     try {
       const result = await app.inject({
         method: 'POST',
-        url: '/api/deai/scan',
+        url: '/api/inkwash/scan',
         payload: { text: '这是一段用于验证网关确实使用最新共享库源码校验结果的正文。' },
       });
       expect(result.statusCode).toBe(502);

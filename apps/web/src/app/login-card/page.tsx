@@ -1,4 +1,4 @@
-import type { ComponentType, CSSProperties, SVGProps } from 'react';
+import { useState, type ComponentType, type CSSProperties, type FormEvent, type SVGProps } from 'react';
 import { KeyIcon, SparklesIcon } from '@heroicons/react/24/outline';
 import { VStack } from '@astryxdesign/core/Layout';
 import { Center } from '@astryxdesign/core/Center';
@@ -8,7 +8,9 @@ import { Card } from '@astryxdesign/core/Card';
 import { Divider } from '@astryxdesign/core/Divider';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Banner } from '@astryxdesign/core/Banner';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import type { GatewayCapabilities } from '@deai-studio/core';
+import { GatewayApiError, submitPasscodeLogin } from '../../infra/api/gateway';
 
 type SvgIconComponent = ComponentType<SVGProps<SVGSVGElement>>;
 
@@ -70,19 +72,52 @@ const contentStyle: CSSProperties = {
 export interface LoginCardPageProps {
   capabilities: GatewayCapabilities;
   authError?: string | null;
+  onLoginSuccess?: () => void | Promise<void>;
   onContinueOpenAccess?: () => void;
 }
 
 export default function LoginCardPage({
   capabilities,
   authError,
+  onLoginSuccess,
   onContinueOpenAccess,
 }: LoginCardPageProps) {
+  const [passcode, setPasscode] = useState('');
+  const [passcodeError, setPasscodeError] = useState<string | null>(null);
+  const [submittingPasscode, setSubmittingPasscode] = useState(false);
+
   const providers = capabilities.oauthProviders;
-  const anyEnabled = providers.some((p) => p.enabled);
+  const enabledProviders = providers.filter((p) => p.enabled);
+  const anyOAuthEnabled = enabledProviders.length > 0;
+  const anyLoginEnabled = anyOAuthEnabled || capabilities.passcodeEnabled;
+  const visibleProviders = anyOAuthEnabled ? enabledProviders : providers;
+  const displayError = passcodeError ?? authError ?? null;
 
   const startOAuth = (providerId: string) => {
     window.location.assign(`/api/auth/login/${encodeURIComponent(providerId)}?returnTo=/`);
+  };
+
+  const handlePasscodeSubmit = async (e?: FormEvent) => {
+    e?.preventDefault();
+    const trimmed = passcode.trim();
+    if (!trimmed || submittingPasscode) return;
+    setSubmittingPasscode(true);
+    setPasscodeError(null);
+    try {
+      await submitPasscodeLogin(trimmed);
+      setPasscode('');
+      if (onLoginSuccess) {
+        await onLoginSuccess();
+      } else {
+        window.location.assign('/');
+      }
+    } catch (err) {
+      setPasscodeError(
+        err instanceof GatewayApiError ? err.message : '口令验证失败，请稍后重试',
+      );
+    } finally {
+      setSubmittingPasscode(false);
+    }
   };
 
   return (
@@ -102,37 +137,72 @@ export default function LoginCardPage({
                 登录工作台
               </Heading>
               <Text type="body" color="secondary" style={{ textAlign: 'center' }}>
-                请选择登录方式继续
+                {capabilities.passcodeEnabled && !anyOAuthEnabled
+                  ? '输入自用访问口令继续'
+                  : '请选择登录方式继续'}
               </Text>
             </VStack>
 
-            {authError && <Banner status="error" title="登录未完成" description={authError} />}
+            {displayError && <Banner status="error" title="登录未完成" description={displayError} />}
 
-            {!anyEnabled && (
+            {!anyLoginEnabled && (
               <Banner
                 status="warning"
                 title="登录方式暂未启用"
-                description="当前暂无可用的第三方登录渠道，请联系管理员启用。"
+                description="当前暂无可用的登录方式，请配置访问口令或联系管理员启用第三方登录。"
               />
             )}
 
-            <VStack gap={2} hAlign="stretch">
-              {providers.map((provider) => {
-                const IconComp = PROVIDER_ICON_MAP[provider.icon] ?? KeyIcon;
-                return (
+            {capabilities.passcodeEnabled && (
+              <form onSubmit={(e) => void handlePasscodeSubmit(e)}>
+                <VStack gap={2} hAlign="stretch">
+                  <TextInput
+                    label="访问口令"
+                    type="password"
+                    placeholder="输入自用访问口令"
+                    value={passcode}
+                    onChange={(value) => {
+                      setPasscode(value);
+                      if (passcodeError) setPasscodeError(null);
+                    }}
+                  />
+                  <button type="submit" style={{ display: 'none' }} aria-hidden="true" />
                   <Button
-                    key={provider.id}
-                    label={provider.buttonLabel}
-                    variant="secondary"
+                    label={submittingPasscode ? '正在验证...' : '口令登录'}
+                    variant="primary"
                     size="lg"
                     width="100%"
-                    icon={<Icon icon={IconComp} size="sm" />}
-                    isDisabled={!provider.enabled}
-                    onClick={() => startOAuth(provider.id)}
+                    icon={<Icon icon={KeyIcon} size="sm" />}
+                    isDisabled={submittingPasscode || !passcode.trim()}
+                    onClick={() => void handlePasscodeSubmit()}
                   />
-                );
-              })}
-            </VStack>
+                </VStack>
+              </form>
+            )}
+
+            {capabilities.passcodeEnabled && anyOAuthEnabled && (
+              <Divider label="或使用第三方账号登录" />
+            )}
+
+            {(!capabilities.passcodeEnabled || anyOAuthEnabled) && (
+              <VStack gap={2} hAlign="stretch">
+                {visibleProviders.map((provider) => {
+                  const IconComp = PROVIDER_ICON_MAP[provider.icon] ?? KeyIcon;
+                  return (
+                    <Button
+                      key={provider.id}
+                      label={provider.buttonLabel}
+                      variant="secondary"
+                      size="lg"
+                      width="100%"
+                      icon={<Icon icon={IconComp} size="sm" />}
+                      isDisabled={!provider.enabled}
+                      onClick={() => startOAuth(provider.id)}
+                    />
+                  );
+                })}
+              </VStack>
+            )}
 
             <Divider label="隐私与安全说明" />
 

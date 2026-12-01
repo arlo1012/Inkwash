@@ -50,14 +50,10 @@ export class OAuthProviderRegistry {
 export function createDefaultOAuthRegistry(config: GatewayConfig): OAuthProviderRegistry {
   const registry = new OAuthProviderRegistry();
 
-  // Primary built-in strategies (always visible on login card so availability is explicit)
+  // Built-in strategies (always visible on login card so availability is explicit)
   registry.register(new GoogleOAuthProvider(config.oauth.google));
   registry.register(new LinuxdoOAuthProvider(config.oauth.linuxdo));
-
-  // Optional built-in GitHub strategy (auto-registered when credentials are provided)
-  if (config.oauth.github.clientId && config.oauth.github.clientSecret) {
-    registry.register(new GitHubOAuthProvider(config.oauth.github));
-  }
+  registry.register(new GitHubOAuthProvider(config.oauth.github));
 
   // Config-driven generic OAuth2 / OIDC providers from OAUTH_PROVIDERS_JSON
   for (const custom of config.oauth.customProviders) {

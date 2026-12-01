@@ -22,9 +22,16 @@ export interface AccountPanelProps {
 export function AccountPanel({ capabilities, onRequireLogin, onLogout }: AccountPanelProps) {
   const user = capabilities.user;
   const enabledProviders = capabilities.oauthProviders.filter((p) => p.enabled);
+  const hasAnyLogin = enabledProviders.length > 0 || capabilities.passcodeEnabled;
   const providerLabel = user
-    ? (capabilities.oauthProviders.find((p) => p.id === user.provider)?.label ?? user.provider)
+    ? user.provider === 'passcode'
+      ? '自用口令'
+      : (capabilities.oauthProviders.find((p) => p.id === user.provider)?.label ?? user.provider)
     : '';
+  const loginModesLabel = [
+    ...enabledProviders.map((p) => p.label),
+    ...(capabilities.passcodeEnabled ? ['自用口令'] : []),
+  ].join('、');
 
   return (
     <VStack gap={4} align="stretch">
@@ -51,7 +58,9 @@ export function AccountPanel({ capabilities, onRequireLogin, onLogout }: Account
           }
           description={
             user
-              ? (user.email ?? user.username ?? '已完成第三方账号登录验证')
+              ? (user.email ??
+                user.username ??
+                (user.provider === 'passcode' ? '已通过自用口令门禁验证' : '已完成第三方账号登录验证'))
               : '登录状态用于管理个人会话；你的本地文稿和模型配置与登录状态解耦。'
           }
           control={
@@ -65,7 +74,7 @@ export function AccountPanel({ capabilities, onRequireLogin, onLogout }: Account
                   onClick={onLogout}
                 />
               </HStack>
-            ) : enabledProviders.length > 0 ? (
+            ) : hasAnyLogin ? (
               <Button label="前往登录" variant="primary" onClick={onRequireLogin} />
             ) : undefined
           }
@@ -75,8 +84,8 @@ export function AccountPanel({ capabilities, onRequireLogin, onLogout }: Account
           icon={KeyIcon}
           title="可用登录方式"
           description={
-            enabledProviders.length > 0
-              ? `已启用：${enabledProviders.map((p) => p.label).join('、')}`
+            hasAnyLogin
+              ? `已启用：${loginModesLabel}`
               : '当前未强制登录门槛，可直接使用工作台全部本地及开放功能。'
           }
         />
