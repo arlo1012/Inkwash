@@ -80,7 +80,7 @@ export function DiffViewer({
     const list = allRevs.map((r) => ({
       value: r.id,
       label: formatRevisionOptionLabel(r, versionMap),
-      description: `${r.charCount} 字${r.scanReport ? ` · AI ${r.scanReport.summary.segmentAiProb.toFixed(2)}` : ''}`,
+      description: `${r.charCount} 字${r.scanReport ? ` · 异味 ${r.scanReport.summary.segmentAiProb.toFixed(2)}` : ''}`,
     }));
     if (diskRev) {
       list.unshift({
@@ -250,7 +250,7 @@ export function DiffViewer({
           {diff.stats.segAiBefore !== null && diff.stats.segAiAfter !== null && (
             <>
               {' '}
-              · AI {diff.stats.segAiBefore.toFixed(2)} → {diff.stats.segAiAfter.toFixed(2)}
+              · 异味 {diff.stats.segAiBefore.toFixed(2)} → {diff.stats.segAiAfter.toFixed(2)}
             </>
           )}
         </span>

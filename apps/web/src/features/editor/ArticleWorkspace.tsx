@@ -438,7 +438,7 @@ export function ArticleWorkspace({
                   },
                   { type: 'divider' },
                   {
-                    label: '精修策略与高级设置…',
+                    label: '策略设置…',
                     icon: <Icon icon={AdjustmentsHorizontalIcon} size="sm" />,
                     onClick: onOpenPolicySettings,
                   },
@@ -448,10 +448,10 @@ export function ArticleWorkspace({
             <span className="deai-desktop-only">
               {!isInspectorOpen && (
                 <Button
-                  label="审校助手"
+                  label="助手"
                   variant="ghost"
                   size="sm"
-                  tooltip="打开审校助手"
+                  tooltip="打开助手"
                   icon={<Icon icon={SparklesIcon} size="sm" />}
                   onClick={onToggleInspector}
                 />
@@ -579,8 +579,8 @@ export function ArticleWorkspace({
               <Button
                 label={
                   policy.deaiMode === 'engine-auto' && aiProblemRanges.length <= 12
-                    ? '一键精修'
-                    : '助手精修'
+                    ? '精修'
+                    : '交给助手'
                 }
                 size="sm"
                 variant="secondary"
@@ -597,7 +597,7 @@ export function ArticleWorkspace({
                 tooltip={
                   policy.deaiMode === 'engine-auto' && aiProblemRanges.length <= 12
                     ? `对全部 ${aiProblemNums.length} 个异味段直接调用定点精修`
-                    : `把全部 ${aiProblemNums.length} 个异味段交给审校助手针对性精修`
+                    : `把全部 ${aiProblemNums.length} 个异味段交给助手处理`
                 }
                 onClick={() => {
                   if (policy.deaiMode === 'engine-auto' && aiProblemRanges.length <= 12) {
@@ -660,7 +660,7 @@ export function ArticleWorkspace({
           <EmptyState
             icon={<Icon icon={DocumentTextIcon} size="lg" />}
             title="当前文稿为空"
-            description="粘贴正文或导入 Markdown / TXT 文件，即可开始异味体检、批注、智能精修与版本对比。"
+            description="粘贴正文或导入 Markdown / TXT，即可开始检测、批注与版本对比。"
             actions={
               <>
                 <Button label="粘贴 / 编辑正文" variant="primary" onClick={enterFullDocEdit} />
@@ -809,7 +809,7 @@ export function ArticleWorkspace({
                         onClick={() => review.askAgent(selectedNums)}
                       />
                       <Button
-                        label="引擎精修"
+                        label="精修"
                         size="sm"
                         variant="primary"
                         isLoading={isBusy}
@@ -817,7 +817,7 @@ export function ArticleWorkspace({
                         tooltip={
                           selectedRanges.length > 12
                             ? '一次最多 12 个不连续区间'
-                            : '用精修引擎定点精修所选段落'
+                            : '定点精修所选段落'
                         }
                         icon={<Icon icon={WrenchScrewdriverIcon} size="sm" />}
                         onClick={() => {

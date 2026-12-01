@@ -14,7 +14,7 @@ const TABS: Array<{ value: MobileTab; label: string; icon: typeof DocumentTextIc
   { value: 'article', label: '正文', icon: DocumentTextIcon },
   { value: 'diff', label: '对比', icon: ArrowsRightLeftIcon },
   { value: 'history', label: '历史', icon: ClockIcon },
-  { value: 'chat', label: 'AI 对话', icon: ChatBubbleLeftRightIcon },
+  { value: 'chat', label: '助手', icon: ChatBubbleLeftRightIcon },
 ];
 
 export interface MobileBottomNavProps {

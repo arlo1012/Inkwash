@@ -117,7 +117,7 @@ export function ReviewBalloon({ item, review, isActive, onHover }: ReviewBalloon
                 label="问助手"
                 size="sm"
                 variant="ghost"
-                tooltip="带上这些段落问审校助手"
+                tooltip="带上这些段落问助手"
                 onClick={() => review.askAgentWithNote(item)}
               />
               <Button
@@ -143,7 +143,7 @@ export function ReviewBalloon({ item, review, isActive, onHover }: ReviewBalloon
                   label="让助手改"
                   size="sm"
                   variant="secondary"
-                  tooltip="按这条批注让审校助手修改对应段落"
+                  tooltip="按这条批注让助手修改对应段落"
                   icon={<Icon icon={SparklesIcon} size="sm" />}
                   onClick={() => review.askAgentWithNote(item)}
                 />

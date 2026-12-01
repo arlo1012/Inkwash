@@ -288,7 +288,7 @@ export default function ShellSideNavWorkbench({
     ensureChatVisible();
     if (req.autoSend && req.instruction) {
       if (agent.isAgentRunning) {
-        showToast({ body: '审校助手正在执行，请稍后再发送', uniqueID: 'agent-busy' });
+        showToast({ body: '助手正在执行，请稍后再发送', uniqueID: 'agent-busy' });
         return;
       }
       sendChatMessage(req.instruction, req.nums);
@@ -332,7 +332,7 @@ export default function ShellSideNavWorkbench({
     if (agent.isAgentRunning || deai.isDeaiBusy) {
       showToast({
         body: agent.isAgentRunning
-          ? '审校助手正在处理当前文稿，请等待完成或中止后再切换'
+          ? '助手正在处理当前文稿，请等待完成或中止后再切换'
           : `${deai.busyLabel ?? '引擎任务'}进行中，请等待完成后再切换文件/项目`,
         uniqueID: 'switch-guard',
       });
@@ -521,7 +521,7 @@ export default function ShellSideNavWorkbench({
 
   return (
     <div ref={rootRef} className="deai-shell-root">
-      <VisuallyHidden as="h1">Inkwash — 中文文稿去异精修与版本对照工作台</VisuallyHidden>
+      <VisuallyHidden as="h1">Inkwash — 文稿审阅与版本对比工作台</VisuallyHidden>
 
       <AppShell
         contentPadding={0}
@@ -616,7 +616,7 @@ export default function ShellSideNavWorkbench({
                   policy={effectivePolicy}
                   windowThreshold={effectivePolicy.skipThresholdWindowMax}
                   isBusy={isLocked}
-                  busyLabel={agent.isAgentRunning ? '审校助手正在处理' : deai.busyLabel}
+                  busyLabel={agent.isAgentRunning ? '助手正在处理' : deai.busyLabel}
                   docTitle={activeDoc.title}
                   isFolderProject={isFolderProject}
                   isInspectorOpen={isInspectorOpen}
@@ -782,7 +782,7 @@ export default function ShellSideNavWorkbench({
               <aside
                 className={`deai-inspector-pane ${mobileTab === 'chat' ? 'deai-mobile-visible' : 'deai-mobile-hidden'}`}
                 style={inspectorWidthVar(activeResize.size)}
-                aria-label="审校助手"
+                aria-label="助手"
               >
                 <RightInspectorPane
                   isAgentRunning={agent.isAgentRunning}

@@ -554,7 +554,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
             rows={1}
             autoFocus={autoFocus}
             enterKeyHint="send"
-            aria-label="给 AI 助手的消息"
+            aria-label="给助手的消息"
           />
           <ComposerAction />
         </div>

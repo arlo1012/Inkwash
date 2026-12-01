@@ -102,7 +102,7 @@ export default function LoginCardPage({
                 登录工作台
               </Heading>
               <Text type="body" color="secondary" style={{ textAlign: 'center' }}>
-                请选择登录方式以继续使用文稿体检与精修服务
+                请选择登录方式继续
               </Text>
             </VStack>
 

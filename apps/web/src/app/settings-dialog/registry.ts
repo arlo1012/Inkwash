@@ -32,13 +32,13 @@ export const PANEL_GROUPS: { label: string; panels: SettingsPanelConfig[] }[] = 
       },
       {
         id: 'policy',
-        label: '精修策略与循环',
+        label: '策略与循环',
         description: '配置处理模式、目标档位与协作助手的自动化步数与审批方式。',
         icon: BoltIcon,
       },
       {
         id: 'thresholds',
-        label: '阈值与精修参数',
+        label: '阈值与参数',
         description: '微调文章检测达标阈值、局部精修轮次及改写质量守卫。',
         icon: AdjustmentsHorizontalIcon,
       },
@@ -107,8 +107,8 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     icon: CpuChipIcon,
   },
   {
-    title: '精修处理模式',
-    description: '引擎自动处理、助手优先兜底、仅审校助手自改',
+    title: '处理模式',
+    description: '引擎自动处理、助手优先兜底、仅助手自改',
     panel: 'policy',
     icon: BoltIcon,
   },

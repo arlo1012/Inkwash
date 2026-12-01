@@ -107,11 +107,11 @@ export function DeaiPolicyPanel({
       >
         <SettingsRow
           icon={BoltIcon}
-          title="精修处理模式"
+          title="处理模式"
           description={DEAI_MODES[policy.deaiMode].description}
           control={
             <Selector
-              label="精修处理模式"
+              label="处理模式"
               isLabelHidden
               width={CONTROL_WIDTH}
               value={policy.deaiMode}

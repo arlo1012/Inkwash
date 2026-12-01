@@ -254,14 +254,14 @@ const FooterExtra: FC<{ get: () => SlotState }> = ({ get }) => {
       ]
     : [
         {
-          label: '体检诊断',
+          label: '检测',
           icon: SparklesIcon,
           prompt: '请先调用 scan_article 对当前正文做完整检测，并按当前模式给我下一步建议。',
         },
         {
-          label: '自动优化',
+          label: '自动处理',
           icon: WandSparklesIcon,
-          prompt: `请严格按照当前模式（${policy.deaiMode}）与档位（${policy.targetLevel}）执行多轮体检与精修优化，每轮反馈结果并复检直到达标。`,
+          prompt: `请严格按照当前模式（${policy.deaiMode}）与档位（${policy.targetLevel}）执行多轮检测与优化，每轮反馈结果并复检直到达标。`,
         },
         {
           label: '核对硬伤',

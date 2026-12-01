@@ -129,9 +129,9 @@ const ReaderSettingsPanelInner = memo(function ReaderSettingsPanelInner({
       </VStack>
 
       <div className="deai-reader-setting-row">
-        <span className="deai-section-kicker">AI 热区高亮</span>
+        <span className="deai-section-kicker">热区高亮</span>
         <SegmentedControl
-          label="AI 热区高亮"
+          label="热区高亮"
           size="sm"
           layout="fill"
           value={settings.heat}
