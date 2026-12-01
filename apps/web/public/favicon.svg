@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Rounded sumi-ink base -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#1F1D1B" stroke="#3A3531" stroke-width="4" />
+
+  <!-- Subtle concentric ink-wash halo -->
+  <circle cx="256" cy="264" r="176" fill="#272421" />
+  <circle cx="256" cy="264" r="144" fill="none" stroke="#3D3833" stroke-width="3" />
+
+  <!-- Xuan-paper ivory ink-drop / brush-nib emblem -->
+  <path
+    d="M256 108 C256 108 158 232 158 304 C158 364 202 406 256 406 C310 406 354 364 354 304 C354 232 256 108 256 108 Z"
+    fill="#F5F0E6"
+  />
+
+  <!-- Nib slit from tip + breather hole -->
+  <rect x="251" y="113" width="10" height="159" fill="#1F1D1B" />
+  <circle cx="256" cy="272" r="16" fill="#1F1D1B" />
+
+  <!-- Cinnabar-red seal dot (朱砂印点) -->
+  <circle cx="352" cy="172" r="24" fill="#C84B31" />
+</svg>
