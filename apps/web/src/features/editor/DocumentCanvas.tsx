@@ -342,7 +342,7 @@ export function DocumentCanvas({
             data-active={isActive ? 'true' : 'false'}
             data-resolved={it.kind === 'note' && it.note.resolved ? 'true' : 'false'}
             title={`${formatShortRange(it.from, it.to)} · ${
-              it.kind === 'ai' ? describeAiItem(it) || 'AI 概率偏高' : it.note.body
+              it.kind === 'ai' ? describeAiItem(it) || '局部异味偏高' : it.note.body
             }`}
             onMouseEnter={() => hoverItem(it)}
             onMouseLeave={() => hoverItem(null)}
@@ -351,7 +351,7 @@ export function DocumentCanvas({
             {it.kind === 'note' ? (
               <Icon icon={ChatSolidIcon} size="sm" />
             ) : (
-              <span className="deai-margin-marker-ai">AI</span>
+              <span className="deai-margin-marker-ai">异</span>
             )}
           </button>
         ),
@@ -682,7 +682,7 @@ const ParagraphRow = memo(function ParagraphRow({
                   data-heat={sl.heat}
                   data-note={sl.note ? 'true' : 'false'}
                   title={
-                    sl.aiProb !== undefined ? `局部 AI 概率 ${sl.aiProb.toFixed(2)}` : '批注引用'
+                    sl.aiProb !== undefined ? `局部异味指数 ${sl.aiProb.toFixed(2)}` : '批注引用'
                   }
                 >
                   {sl.text}

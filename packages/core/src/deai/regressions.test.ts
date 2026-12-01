@@ -51,8 +51,8 @@ describe('routing ranges and shared scan alignment index', () => {
     const recommendation = computeRoutingRecommendation({
       summary: {
         chars: 100,
-        segmentAiProb: 0.1,
-        segmentAiMax: 0.1,
+        segmentAiProb: 0.05,
+        segmentAiMax: 0.06,
         speakerErrorProb: null,
         sentLenMedian: null,
         sentLenStd: null,
@@ -83,8 +83,8 @@ describe('routing ranges and shared scan alignment index', () => {
     const recommendation = computeRoutingRecommendation({
       summary: {
         chars: 100,
-        segmentAiProb: 0.1,
-        segmentAiMax: 0.1,
+        segmentAiProb: 0.05,
+        segmentAiMax: 0.06,
         speakerErrorProb: null,
         sentLenMedian: null,
         sentLenStd: null,

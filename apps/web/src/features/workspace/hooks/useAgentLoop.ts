@@ -361,7 +361,7 @@ export function useAgentLoop(params: {
             };
           } catch (err) {
             const msg = handleGatewayError(err);
-            return { ok: false, summary: msg, contentForModel: `整章去味失败：${msg}`, error: msg };
+            return { ok: false, summary: msg, contentForModel: `整章精修失败：${msg}`, error: msg };
           }
         },
         run_deai_patch: async (args, ctx?: ToolCtx) => {

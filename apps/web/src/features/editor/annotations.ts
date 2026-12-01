@@ -174,7 +174,7 @@ export function describeAiItem(item: AiReviewItem): string {
   const parts: string[] = [];
   if (item.labels.length > 0) parts.push(item.labels.join(' / '));
   else if (item.maxAiProb !== null)
-    parts.push(item.severity === 'hot' ? 'AI 痕迹明显' : '局部表达偏机器感');
+    parts.push(item.severity === 'hot' ? '异味痕迹明显' : '局部表达偏机械');
   if (item.speakerRiskMax !== null) parts.push(`说话人归属风险 ${item.speakerRiskMax.toFixed(2)}`);
   return parts.join(' · ');
 }

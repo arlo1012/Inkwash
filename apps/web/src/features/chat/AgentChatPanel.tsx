@@ -243,13 +243,13 @@ const FooterExtra: FC<{ get: () => SlotState }> = ({ get }) => {
         {
           label: '精修所选',
           icon: WandSparklesIcon,
-          prompt: '请针对所选段落去除 AI 味：保留情节、人物、专名与数字，只改表达，改完后复检。',
+          prompt: '请针对所选段落去除异味并自然润色：保留情节、人物、专名与数字，只改表达，改完后复检。',
         },
         {
           label: '解释问题',
           icon: SparklesIcon,
           prompt:
-            '请先读取所选段落，说明它们为什么读起来像 AI 写的，给出具体修改思路，先不要动手修改。',
+            '请先读取所选段落，说明它们为什么读起来有生硬感或异味，给出具体修改思路，先不要动手修改。',
         },
       ]
     : [
@@ -261,7 +261,7 @@ const FooterExtra: FC<{ get: () => SlotState }> = ({ get }) => {
         {
           label: '自动优化',
           icon: WandSparklesIcon,
-          prompt: `请严格按照当前模式（${policy.deaiMode}）与档位（${policy.targetLevel}）执行多轮检测与去味优化，每轮反馈结果并复检直到达标。`,
+          prompt: `请严格按照当前模式（${policy.deaiMode}）与档位（${policy.targetLevel}）执行多轮体检与精修优化，每轮反馈结果并复检直到达标。`,
         },
         {
           label: '核对硬伤',

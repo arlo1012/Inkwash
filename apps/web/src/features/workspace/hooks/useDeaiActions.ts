@@ -39,9 +39,9 @@ export interface DeaiActionResult {
 type BusyKind = 'scan' | 'patch' | 'rewrite';
 
 const BUSY_LABELS: Record<BusyKind, string> = {
-  scan: '正在检测全文',
-  patch: '引擎正在精修所选段落',
-  rewrite: '引擎正在整章去味',
+  scan: '正在体检全文',
+  patch: '引擎正在定点精修所选段落',
+  rewrite: '引擎正在整章精修',
 };
 
 /**
@@ -431,7 +431,7 @@ export function useDeaiActions(params: {
         );
 
         if (jobState.status !== 'completed' || !jobState.result) {
-          throw new Error(jobState.error ?? '整章去味处理失败，请稍后重试');
+          throw new Error(jobState.error ?? '整章精修处理失败，请稍后重试');
         }
 
         const rw = jobState.result;
@@ -525,7 +525,7 @@ export function useDeaiActions(params: {
           const c = commitOnBase(latest, head.id, {
             content: rewritten,
             actor: 'engine-rewrite',
-            message: `整章去味 (${rw.jev_before?.segment_ai_prob?.toFixed(2) ?? '?'} → ${rw.jev_after?.segment_ai_prob?.toFixed(2) ?? '?'})`,
+            message: `整章精修 (${rw.jev_before?.segment_ai_prob?.toFixed(2) ?? '?'} → ${rw.jev_after?.segment_ai_prob?.toFixed(2) ?? '?'})`,
             linkedTurnId: options?.linkedTurnId ?? null,
             scanReport: afterScanReport,
             fidelityDiff,
@@ -540,7 +540,7 @@ export function useDeaiActions(params: {
         if (!ok || !committedId) {
           return {
             ok: false,
-            summary: '整章去味结果保存失败',
+            summary: '整章精修结果保存失败',
             notes: '结果未能写入本地版本库。',
             revisionId: null,
           };
@@ -572,8 +572,8 @@ export function useDeaiActions(params: {
         return {
           ok: true,
           summary: forkedBranch
-            ? `整章去味完成 → 已存入分支「${forkedBranch}」(${effectiveness.grade})`
-            : `整章去味完成 (${effectiveness.grade})`,
+            ? `整章精修完成 → 已存入分支「${forkedBranch}」(${effectiveness.grade})`
+            : `整章精修完成 (${effectiveness.grade})`,
           notes: forkedBranch
             ? `${notes}\n注意：改写期间正文已有新版本，结果已保存到分支「${forkedBranch}」，当前正文未改变。`
             : notes,

@@ -60,7 +60,7 @@ export function extractProblemSpots(params: {
       windowIndex: win.index,
       range: win.range,
       aiProb: win.aiProb,
-      label: `265字高AI味窗 (>=${windowThreshold})`,
+      label: `265字高异味窗 (>=${windowThreshold})`,
       preview: win.preview ?? '',
     });
   }
@@ -226,7 +226,7 @@ export function computeRoutingRecommendation(params: {
       label: hasResidualSpots
         ? `整体达标 · 另有 ${problemSpots.length} 处局部可精修`
         : `已达标 · ${preset.label}`,
-      reason: `整段 AI 概率 ${segProb} < ${skipSegment}，265 字短窗最高 ${winMax}（过检率 ${passRateAtTarget !== null ? `${(passRateAtTarget * 100).toFixed(1)}%` : 'N/A'}），整体满足「${preset.label}」标准${hasResidualSpots && flaggedText ? `；但局部段落（${flaggedText}）仍有单段提示` : ''}。`,
+      reason: `整段异味指数 ${segProb} < ${skipSegment}，265 字短窗最高 ${winMax}（过检率 ${passRateAtTarget !== null ? `${(passRateAtTarget * 100).toFixed(1)}%` : 'N/A'}），整体满足「${preset.label}」标准${hasResidualSpots && flaggedText ? `；但局部段落（${flaggedText}）仍有单段提示` : ''}。`,
       nextStep: hasResidualSpots
         ? `整体已达标，可直接定稿；若用户希望继续优化残留提示段（${flaggedText || '见批注列表'}），可直接调用 patch_paragraphs 或 run_deai_patch 定点微调，尊重用户修改意愿。`
         : '整体已达标，可直接定稿；如用户仍指定特定段落希望润色或改写，直接按要求执行局部修改即可，不要拒绝。',
@@ -283,7 +283,7 @@ export function computeRoutingRecommendation(params: {
       policy: policyMeta,
       problemSpots,
       label: fallbackPrefix ? '兜底局部精修（无需整章重跑）' : '局部精修（无需整章重跑）',
-      reason: `${fallbackPrefix}整段 AI 概率较低（${segProb}），仅在 ${formatParagraphRanges(hotParagraphRanges)} 检测到 ${hotWindows.length} 个 >=${skipWindowMax} 的孤立 265 字窗口。`,
+      reason: `${fallbackPrefix}整段异味指数较低（${segProb}），仅在 ${formatParagraphRanges(hotParagraphRanges)} 检测到 ${hotWindows.length} 个 >=${skipWindowMax} 的孤立 265 字窗口。`,
       suggestedParagraphs: hotParagraphRanges,
       nextStep: `对上述局部段落直接调用 run_deai_patch(segments=${JSON.stringify(hotParagraphRanges)}, aggressive=true, bestOf=${bestOf}) 并行精修（其余绿段逐字不动），完成后补一次 scan_article 确认达标。`,
       metrics,
@@ -317,14 +317,14 @@ export function computeRoutingRecommendation(params: {
     targetMet: false,
     policy: policyMeta,
     problemSpots,
-    label: fallbackPrefix ? '兜底直通整章去味' : '直通整章去味',
+    label: fallbackPrefix ? '兜底直通整章精修' : '直通整章精修',
     reason: `${fallbackPrefix}${
       defectSummary
-        ? `整章结构较紧凑（结构性注水占比 ${(macroBloatRatio * 100).toFixed(1)}%，${macroBloatParagraphs}/${evaluatedParagraphs} 段），问题主要在句式骨架与表达层 AI 味（整段 ${segProb}，短窗最高 ${winMax}）。`
-        : `整段 AI 概率 ${segProb}、265 字短窗最高 ${winMax}，建议直接由去味引擎执行整章优化与局部精修。`
+        ? `整章结构较紧凑（结构性注水占比 ${(macroBloatRatio * 100).toFixed(1)}%，${macroBloatParagraphs}/${evaluatedParagraphs} 段），问题主要在句式骨架与表达层异味（整段 ${segProb}，短窗最高 ${winMax}）。`
+        : `整段异味指数 ${segProb}、265 字短窗最高 ${winMax}，建议直接由精修引擎执行整章优化与局部精修。`
     }`,
     nextStep:
-      '调用 run_deai_rewrite(force=true) 执行整章去味，完成后对照保真差分雷达核对硬伤并复检确认达标。',
+      '调用 run_deai_rewrite(force=true) 执行整章精修，完成后对照保真差分雷达核对硬伤并复检确认达标。',
     metrics,
   };
 }

@@ -91,7 +91,7 @@ export default function LoginCardPage({
         <VStack gap={2} hAlign="center">
           <Icon icon={SparklesIcon} size="lg" />
           <Text type="large" weight="bold">
-            墨韵去味工坊 · De-AI Studio
+            洗墨 · Inkwash
           </Text>
         </VStack>
 
@@ -102,7 +102,7 @@ export default function LoginCardPage({
                 登录工作台
               </Heading>
               <Text type="body" color="secondary" style={{ textAlign: 'center' }}>
-                请选择登录方式以继续使用文章检测与去味服务
+                请选择登录方式以继续使用文稿体检与精修服务
               </Text>
             </VStack>
 

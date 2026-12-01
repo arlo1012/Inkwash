@@ -52,8 +52,8 @@ const ACTOR_LABELS: Record<
   'agent-self-fix': { label: '助手改写', variant: 'blue' },
   'agent-trim': { label: '结构精简', variant: 'purple' },
   'agent-verify': { label: '硬伤修复', variant: 'success' },
-  'engine-rewrite': { label: '整章去味', variant: 'warning' },
-  'engine-patch': { label: '局部精修', variant: 'warning' },
+  'engine-rewrite': { label: '整章精修', variant: 'warning' },
+  'engine-patch': { label: '定点精修', variant: 'warning' },
   'hunk-revert': { label: '段落恢复', variant: 'info' },
   'disk-sync': { label: '磁盘同步', variant: 'info' },
   import: { label: '导入', variant: 'neutral' },
@@ -102,7 +102,7 @@ const historyColumns: TableColumn<HistoryRow>[] = [
     },
   },
   { key: 'chars', header: '字数', width: pixel(72), align: 'end' },
-  { key: 'score', header: 'AI 概率', width: pixel(76), align: 'end' },
+  { key: 'score', header: '异味指数', width: pixel(76), align: 'end' },
   { key: 'time', header: '记录时间', width: pixel(112), align: 'end' },
 ];
 

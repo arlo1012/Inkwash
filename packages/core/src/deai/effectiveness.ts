@@ -194,7 +194,7 @@ export function evaluateRewriteEffectiveness(params: {
       winPassAfter,
       winPassGain,
       similarity,
-      reason: `去味虽压低 AI 分但引入确定性保真退化（${fidelityReasons.join('；')}），已拦截落盘；请保留原稿或改用助手优先 / 局部精修。`,
+      reason: `精修虽压低异味指数但引入确定性保真退化（${fidelityReasons.join('；')}），已拦截落盘；请保留原稿或改用助手优先 / 局部精修。`,
     };
   }
 
@@ -229,8 +229,8 @@ export function evaluateRewriteEffectiveness(params: {
       winPassGain,
       similarity,
       reason: fidelityReasons.length
-        ? `AI 分已压低（${segBefore ?? 'N/A'}→${segAfter}），但存在保真告警（${fidelityReasons.join('；')}），务必先核对修补再采用。`
-        : `去味达标（整段 ${segBefore ?? 'N/A'}→${segAfter}，短窗过检 ${winPassAfter !== null ? `${(winPassAfter * 100).toFixed(1)}%` : 'N/A'}）。`,
+        ? `异味指数已压低（${segBefore ?? 'N/A'}→${segAfter}），但存在保真告警（${fidelityReasons.join('；')}），务必先核对修补再采用。`
+        : `精修达标（整段 ${segBefore ?? 'N/A'}→${segAfter}，短窗过检 ${winPassAfter !== null ? `${(winPassAfter * 100).toFixed(1)}%` : 'N/A'}）。`,
     };
   }
 
@@ -243,7 +243,7 @@ export function evaluateRewriteEffectiveness(params: {
   if (shallowCopy || noMeaningfulDrop) {
     const cause = shallowCopy
       ? `改写结果与原文过于雷同（字符相似度 ${(similarity * 100).toFixed(1)}%），未有效重构句式`
-      : `整段 AI 概率与 265 字短窗均未有效下降（${segBefore ?? 'N/A'}→${segAfter}，短窗过检 ${winPassBefore !== null ? `${(winPassBefore * 100).toFixed(1)}%` : 'N/A'}→${winPassAfter !== null ? `${(winPassAfter * 100).toFixed(1)}%` : 'N/A'}）`;
+      : `整段异味指数与 265 字短窗均未有效下降（${segBefore ?? 'N/A'}→${segAfter}，短窗过检 ${winPassBefore !== null ? `${(winPassBefore * 100).toFixed(1)}%` : 'N/A'}→${winPassAfter !== null ? `${(winPassAfter * 100).toFixed(1)}%` : 'N/A'}）`;
     return {
       effective: false,
       grade: 'ineffective',
@@ -268,6 +268,6 @@ export function evaluateRewriteEffectiveness(params: {
     winPassAfter,
     winPassGain,
     similarity,
-    reason: `去味有明显改善（整段 ${segBefore ?? 'N/A'}→${segAfter}，短窗过检 ${winPassBefore !== null ? `${(winPassBefore * 100).toFixed(1)}%` : 'N/A'}→${winPassAfter !== null ? `${(winPassAfter * 100).toFixed(1)}%` : 'N/A'}），残余热点可局部精修。`,
+    reason: `精修有明显改善（整段 ${segBefore ?? 'N/A'}→${segAfter}，短窗过检 ${winPassBefore !== null ? `${(winPassBefore * 100).toFixed(1)}%` : 'N/A'}→${winPassAfter !== null ? `${(winPassAfter * 100).toFixed(1)}%` : 'N/A'}），残余热点可局部精修。`,
   };
 }

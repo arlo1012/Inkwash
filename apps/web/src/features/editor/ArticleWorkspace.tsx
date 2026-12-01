@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AdjustmentsHorizontalIcon,
   ArrowDownTrayIcon,
@@ -6,6 +6,7 @@ import {
   ChatBubbleLeftEllipsisIcon,
   ChevronDownIcon,
   ChevronUpIcon,
+  ClipboardDocumentIcon,
   CursorArrowRaysIcon,
   DocumentTextIcon,
   EllipsisHorizontalIcon,
@@ -23,6 +24,7 @@ import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
+import { useToast } from '@astryxdesign/core/Toast';
 import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
@@ -31,11 +33,19 @@ import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Popover } from '@astryxdesign/core/Popover';
-import { formatParagraphRanges, type RevisionNode } from '@deai-studio/core';
+import {
+  computeRoutingRecommendation,
+  DEAI_TARGET_LEVELS,
+  formatParagraphRanges,
+  mergeParagraphNumbers,
+  type DeaiPolicyConfig,
+  type RevisionNode,
+} from '@deai-studio/core';
 import { ReaderSettingsPanel } from '../reader/ReaderSettingsPanel';
 import { readerCssVars, useReaderSettings } from '../reader/readerSettings';
 import type { WorkspaceSection } from '../../app/shell-side-nav/WorkspaceSideNav';
 import { WorkspaceViewSwitcher } from '../workspace/components/WorkspaceViewSwitcher';
+import { PolicyQuickPanel } from './PolicyQuickPanel';
 import type { ReviewItem } from './annotations';
 import type { MarginMode } from './MarginBalloons';
 import type { ArticleReviewController } from './useArticleReviewState';
@@ -49,6 +59,7 @@ export interface ArticleWorkspaceProps {
   onSelectSection: (section: WorkspaceSection) => void;
   revision: RevisionNode;
   versionTag: string;
+  policy: DeaiPolicyConfig;
   windowThreshold: number;
   isBusy: boolean;
   busyLabel: string | null;
@@ -60,6 +71,7 @@ export interface ArticleWorkspaceProps {
   diskSyncBar?: ReactNode;
   onOpenTreeDrawer: () => void;
   onToggleInspector: () => void;
+  onChangePolicy: (next: DeaiPolicyConfig) => void;
   onOpenPolicySettings: () => void;
   onSaveEdit: (newContent: string, commitMessage: string) => void;
   onScanNow: () => void;
@@ -76,6 +88,7 @@ export function ArticleWorkspace({
   onSelectSection,
   revision,
   versionTag,
+  policy,
   windowThreshold,
   isBusy,
   busyLabel,
@@ -87,20 +100,50 @@ export function ArticleWorkspace({
   diskSyncBar,
   onOpenTreeDrawer,
   onToggleInspector,
+  onChangePolicy,
   onOpenPolicySettings,
   onSaveEdit,
   onScanNow,
 }: ArticleWorkspaceProps) {
+  const showToast = useToast();
   const { settings, update, reset } = useReaderSettings();
   const [isFullDocEdit, setIsFullDocEdit] = useState(false);
   const [draftText, setDraftText] = useState(revision.content);
   const [commitMsg, setCommitMsg] = useState('');
   const [draftBaseId, setDraftBaseId] = useState(revision.id);
   const [canvasWidth, setCanvasWidth] = useState(1200);
+  const [busySlow, setBusySlow] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  useEffect(() => {
+    if (!isBusy) return;
+    const timer = window.setTimeout(() => setBusySlow(true), 5000);
+    return () => {
+      window.clearTimeout(timer);
+      setBusySlow(false);
+    };
+  }, [isBusy]);
+
   const scan = revision.scanReport;
+  const liveRouting = useMemo(
+    () =>
+      scan
+        ? computeRoutingRecommendation({
+            summary: scan.summary,
+            windows: scan.windows,
+            paragraphs: scan.paragraphs,
+            defectSummary: scan.defectSummary,
+            policy,
+            attempt: scan.routing.policy.attempt,
+          })
+        : null,
+    [policy, scan],
+  );
   const { paragraphs, review: built, selectedNums, selectedRanges, editing } = review;
+  const problemRanges = useMemo(
+    () => mergeParagraphNumbers(built.problemNums),
+    [built.problemNums],
+  );
 
   const [filter, setFilter] = useState<ReviewFilter>('all');
 
@@ -199,6 +242,17 @@ export function ArticleWorkspace({
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const handleCopyFullText = async () => {
+    const text = revision.content.trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(revision.content);
+      showToast({ body: `已复制全文（${text.length} 字）`, uniqueID: 'copy-full' });
+    } catch {
+      showToast({ body: '剪贴板写入失败，请手动全选复制', uniqueID: 'copy-full-err' });
+    }
+  };
+
   const isDirty = draftText !== revision.content;
   const isEmptyDoc = paragraphs.length === 0 && !isFullDocEdit;
   const effectiveFilter: ReviewFilter =
@@ -211,7 +265,7 @@ export function ArticleWorkspace({
   }, [built, effectiveFilter]);
   const filterChips: Array<{ id: ReviewFilter; label: string; count: number }> = [
     { id: 'all', label: '全部', count: built.items.length },
-    { id: 'ai', label: 'AI', count: built.aiItems.length },
+    { id: 'ai', label: '异味', count: built.aiItems.length },
     { id: 'note', label: '批注', count: built.noteItems.length },
     ...(built.resolvedNotes.length > 0
       ? [{ id: 'resolved' as const, label: '已解决', count: built.resolvedNotes.length }]
@@ -314,6 +368,26 @@ export function ArticleWorkspace({
               </>
             )}
             <Popover
+              label="策略速调"
+              placement="below"
+              alignment="end"
+              content={
+                <PolicyQuickPanel
+                  policy={policy}
+                  onChange={onChangePolicy}
+                  onOpenFullSettings={onOpenPolicySettings}
+                />
+              }
+            >
+              <Button
+                label={`策略 · ${DEAI_TARGET_LEVELS[policy.targetLevel].shortLabel}`}
+                variant="ghost"
+                size="sm"
+                icon={<Icon icon={AdjustmentsHorizontalIcon} size="sm" />}
+                tooltip="快速调整处理模式、严格档位与异味阈值"
+              />
+            </Popover>
+            <Popover
               label="阅读设置"
               placement="below"
               alignment="end"
@@ -341,6 +415,12 @@ export function ArticleWorkspace({
                 }}
                 items={[
                   {
+                    label: '复制全文',
+                    icon: <Icon icon={ClipboardDocumentIcon} size="sm" />,
+                    isDisabled: paragraphs.length === 0,
+                    onClick: () => void handleCopyFullText(),
+                  },
+                  {
                     label: '导入本地文件（覆盖为新版本）',
                     icon: <Icon icon={ArrowUpTrayIcon} size="sm" />,
                     isDisabled: isBusy,
@@ -354,7 +434,7 @@ export function ArticleWorkspace({
                   },
                   { type: 'divider' },
                   {
-                    label: '调整去味策略…',
+                    label: '精修策略与高级设置…',
                     icon: <Icon icon={AdjustmentsHorizontalIcon} size="sm" />,
                     onClick: onOpenPolicySettings,
                   },
@@ -364,10 +444,10 @@ export function ArticleWorkspace({
             <span className="deai-desktop-only">
               {!isInspectorOpen && (
                 <Button
-                  label="AI 助手"
+                  label="审校助手"
                   variant="ghost"
                   size="sm"
-                  tooltip="打开 AI 助手"
+                  tooltip="打开审校助手"
                   icon={<Icon icon={SparklesIcon} size="sm" />}
                   onClick={onToggleInspector}
                 />
@@ -386,16 +466,18 @@ export function ArticleWorkspace({
               <>
                 <Icon icon={LockClosedIcon} size="sm" />
                 <span className="deai-review-label">{busyLabel ?? '正在处理'}</span>
-                <span className="deai-meta-text deai-strip-ellipsis">完成前正文已锁定</span>
+                <span className="deai-meta-text deai-strip-ellipsis">
+                  {busySlow ? '远端引擎预热或推理中（冷启约 1~2 分钟）' : '完成前正文已锁定'}
+                </span>
               </>
-            ) : scan ? (
+            ) : scan && liveRouting ? (
               <>
                 <StatusDot
-                  variant={scan.routing.targetMet ? 'success' : 'warning'}
-                  label={scan.routing.targetMet ? '已达标' : '未达标'}
+                  variant={liveRouting.targetMet ? 'success' : 'warning'}
+                  label={liveRouting.targetMet ? '已达标' : '未达标'}
                 />
-                <span className="deai-review-label deai-strip-ellipsis" title={scan.routing.label}>
-                  {scan.routing.label}
+                <span className="deai-review-label deai-strip-ellipsis" title={liveRouting.label}>
+                  {liveRouting.label}
                 </span>
                 <span className="deai-meta-text deai-strip-ellipsis deai-strip-shrink-first">
                   整段 {scan.summary.segmentAiProb.toFixed(2)} · 最高窗{' '}
@@ -489,6 +571,43 @@ export function ArticleWorkspace({
                 onClick={review.selectAllProblems}
               />
             )}
+            {!isBusy && liveRouting && !liveRouting.targetMet && built.problemNums.length > 0 && (
+              <Button
+                label={
+                  policy.deaiMode === 'engine-auto' && problemRanges.length <= 12
+                    ? '一键精修'
+                    : '助手精修'
+                }
+                size="sm"
+                variant="secondary"
+                icon={
+                  <Icon
+                    icon={
+                      policy.deaiMode === 'engine-auto' && problemRanges.length <= 12
+                        ? WrenchScrewdriverIcon
+                        : SparklesIcon
+                    }
+                    size="sm"
+                  />
+                }
+                tooltip={
+                  policy.deaiMode === 'engine-auto' && problemRanges.length <= 12
+                    ? `对全部 ${built.problemNums.length} 个异味段直接调用定点精修`
+                    : `把全部 ${built.problemNums.length} 个异味段交给审校助手针对性精修`
+                }
+                onClick={() => {
+                  if (policy.deaiMode === 'engine-auto' && problemRanges.length <= 12) {
+                    review.patchViaEngine(problemRanges);
+                  } else {
+                    review.askAgent(
+                      built.problemNums,
+                      `请针对标出的 ${built.problemNums.length} 个问题段落去除异味、保持原有情节与人物声口，改完后复检。`,
+                      true,
+                    );
+                  }
+                }}
+              />
+            )}
             <div className="deai-review-jumper">
               <IconButton
                 label="上一处"
@@ -537,7 +656,7 @@ export function ArticleWorkspace({
           <EmptyState
             icon={<Icon icon={DocumentTextIcon} size="lg" />}
             title="当前文稿为空"
-            description="粘贴正文或导入 Markdown / TXT 文件，即可开始检测、批注、智能去味与版本对比。"
+            description="粘贴正文或导入 Markdown / TXT 文件，即可开始异味体检、批注、智能精修与版本对比。"
             actions={
               <>
                 <Button label="粘贴 / 编辑正文" variant="primary" onClick={enterFullDocEdit} />
@@ -677,7 +796,7 @@ export function ArticleWorkspace({
                       role="separator"
                       aria-orientation="vertical"
                     />
-                    <div className="deai-dock-group" role="group" aria-label="AI 处理">
+                    <div className="deai-dock-group" role="group" aria-label="精修处理">
                       <Button
                         label="问助手"
                         size="sm"
@@ -694,7 +813,7 @@ export function ArticleWorkspace({
                         tooltip={
                           selectedRanges.length > 12
                             ? '一次最多 12 个不连续区间'
-                            : '用去味引擎精修所选段落'
+                            : '用精修引擎定点精修所选段落'
                         }
                         icon={<Icon icon={WrenchScrewdriverIcon} size="sm" />}
                         onClick={() => {

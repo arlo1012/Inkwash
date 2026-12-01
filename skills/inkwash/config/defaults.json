@@ -31,47 +31,47 @@
   },
   "target_levels": {
     "all-green": {
-      "label": "全绿（严格）",
-      "skip_threshold_segment": 0.2,
-      "skip_threshold_window_max": 0.38,
+      "label": "全绿（严苛）",
+      "skip_threshold_segment": 0.08,
+      "skip_threshold_window_max": 0.18,
       "target_window_pass_rate": 1.0,
       "temperature": 0.65,
-      "surgical_threshold": 0.45,
+      "surgical_threshold": 0.22,
       "surgical_temperature": 0.76,
       "surgical_max_rounds": 2,
       "surgical_best_of": 3
     },
     "balanced": {
-      "label": "均衡（效率与原味兼顾）",
-      "skip_threshold_segment": 0.3,
-      "skip_threshold_window_max": 0.5,
-      "target_window_pass_rate": 0.85,
+      "label": "均衡（推荐）",
+      "skip_threshold_segment": 0.15,
+      "skip_threshold_window_max": 0.28,
+      "target_window_pass_rate": 0.92,
       "temperature": 0.62,
-      "surgical_threshold": 0.5,
+      "surgical_threshold": 0.28,
       "surgical_temperature": 0.75,
       "surgical_max_rounds": 2,
       "surgical_best_of": 3
     },
     "relaxed": {
-      "label": "宽松（仅修重度 AI 味）",
-      "skip_threshold_segment": 0.45,
-      "skip_threshold_window_max": 0.65,
-      "target_window_pass_rate": 0.7,
+      "label": "宽松（轻修）",
+      "skip_threshold_segment": 0.28,
+      "skip_threshold_window_max": 0.42,
+      "target_window_pass_rate": 0.8,
       "temperature": 0.58,
-      "surgical_threshold": 0.65,
+      "surgical_threshold": 0.42,
       "surgical_temperature": 0.72,
       "surgical_max_rounds": 1,
       "surgical_best_of": 2
     },
     "off": {
-      "label": "关闭自动去味（仅体检）",
+      "label": "关闭自动精修（仅体检）",
       "skip_threshold_segment": 1.0,
       "skip_threshold_window_max": 1.0,
       "target_window_pass_rate": 0.0
     }
   },
   "category_labels": {
-    "none": "正常无明显AI味",
+    "none": "正常无明显异味",
     "formal_register": "书面化/失口语感",
     "stiff_dialogue": "对白书面化/念稿感",
     "flat_narrator": "叙述去口吻/语气平淡",

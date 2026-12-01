@@ -79,11 +79,11 @@ export function DiagnosticsDashboard({
           <Card padding={4} width="100%">
             <VStack gap={3} hAlign="stretch">
               <HStack vAlign="center" hAlign="between" style={{ flexWrap: 'wrap' }} gap={2}>
-                <Heading level={4}>多轮去味收敛曲线</Heading>
+                <Heading level={4}>多轮精修收敛曲线</Heading>
                 <div className="deai-legend-row">
                   <span className="deai-legend-item">
                     <span className="deai-legend-dot" style={{ backgroundColor: '#225BFF' }} />
-                    整段 AI 概率
+                    整段异味指数
                   </span>
                   <span className="deai-legend-item">
                     <span className="deai-legend-dot" style={{ backgroundColor: '#D97706' }} />
@@ -103,7 +103,7 @@ export function DiagnosticsDashboard({
               ) : (
                 <div
                   role="region"
-                  aria-label="多轮去味收敛趋势图"
+                  aria-label="多轮精修收敛趋势图"
                   tabIndex={0}
                   style={{ overflowX: 'auto' }}
                 >

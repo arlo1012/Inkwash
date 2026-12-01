@@ -8,7 +8,7 @@ import {
   WrenchScrewdriverIcon,
 } from '@heroicons/react/24/outline';
 import { Switch } from '@astryxdesign/core/Switch';
-import { TextInput } from '@astryxdesign/core/TextInput';
+import { Slider } from '@astryxdesign/core/Slider';
 import { VStack } from '@astryxdesign/core/VStack';
 import type { DeaiPolicyConfig } from '@deai-studio/core';
 import { SettingsCard, SettingsRow } from '../SettingsPrimitives';
@@ -24,45 +24,52 @@ export function ThresholdsPanel({ policy, onChangePolicy }: ThresholdsPanelProps
       <SettingsCard title="检测达标门控">
         <SettingsRow
           icon={FunnelIcon}
-          title="整段达标阈值"
-          description="整段检测概率低于此值时视为整篇达标（0～1，切换目标档位时自动更新）。"
+          title="整段异味阈值"
+          description="整段异味指数低于此值时视为整篇达标（0.03～0.60，切换目标档位时自动更新）。"
           control={
-            <TextInput
-              label="整段达标阈值"
-              isLabelHidden
-              width={110}
-              value={String(policy.skipThresholdSegment)}
-              onChange={(v) => {
-                const n = Number(v);
-                if (Number.isFinite(n) && n >= 0 && n <= 1) {
-                  onChangePolicy({ ...policy, skipThresholdSegment: n });
+            <div style={{ width: 190 }}>
+              <Slider
+                label="整段异味阈值"
+                isLabelHidden
+                min={0.03}
+                max={0.6}
+                step={0.01}
+                value={policy.skipThresholdSegment}
+                valueDisplay="text"
+                formatValue={(v: number) => v.toFixed(2)}
+                onChange={(v: number) =>
+                  onChangePolicy({ ...policy, skipThresholdSegment: Number(v.toFixed(2)) })
                 }
-              }}
-            />
+              />
+            </div>
           }
         />
 
         <SettingsRow
           icon={AdjustmentsHorizontalIcon}
-          title="265 字短窗达标阈值"
-          description="短窗热力图高亮及局部精修的触发警戒线（0～1）。"
+          title="265 字短窗异味阈值"
+          description="短窗热力图高亮及定点精修的触发警戒线（0.08～0.80）。"
           control={
-            <TextInput
-              label="265 字短窗达标阈值"
-              isLabelHidden
-              width={110}
-              value={String(policy.skipThresholdWindowMax)}
-              onChange={(v) => {
-                const n = Number(v);
-                if (Number.isFinite(n) && n >= 0 && n <= 1) {
+            <div style={{ width: 190 }}>
+              <Slider
+                label="265 字短窗异味阈值"
+                isLabelHidden
+                min={0.08}
+                max={0.8}
+                step={0.01}
+                value={policy.skipThresholdWindowMax}
+                valueDisplay="text"
+                formatValue={(v: number) => v.toFixed(2)}
+                onChange={(v: number) => {
+                  const rounded = Number(v.toFixed(2));
                   onChangePolicy({
                     ...policy,
-                    skipThresholdWindowMax: n,
-                    surgicalThreshold: Math.max(0.2, n),
+                    skipThresholdWindowMax: rounded,
+                    surgicalThreshold: Math.max(0.05, rounded),
                   });
-                }
-              }}
-            />
+                }}
+              />
+            </div>
           }
         />
       </SettingsCard>
@@ -71,7 +78,7 @@ export function ThresholdsPanel({ policy, onChangePolicy }: ThresholdsPanelProps
         <SettingsRow
           icon={WrenchScrewdriverIcon}
           title="热点短窗二次精修"
-          description="整章去味完成后，自动对残余高分短窗执行定向二次精修。"
+          description="整章精修完成后，自动对残余高分短窗执行定向二次精修。"
           control={
             <Switch
               label="热点短窗二次精修"
@@ -85,40 +92,46 @@ export function ThresholdsPanel({ policy, onChangePolicy }: ThresholdsPanelProps
         <SettingsRow
           icon={ArrowPathIcon}
           title="局部精修最大轮次"
-          description="允许引擎在单次整章任务内最多执行的精修轮次（1～3）。"
+          description="允许引擎在单次整章任务内最多执行的精修轮次（1～3 轮）。"
           control={
-            <TextInput
-              label="局部精修最大轮次"
-              isLabelHidden
-              width={110}
-              value={String(policy.surgicalMaxRounds)}
-              onChange={(v) => {
-                const n = Number.parseInt(v, 10);
-                if (Number.isSafeInteger(n) && n >= 1 && n <= 3) {
-                  onChangePolicy({ ...policy, surgicalMaxRounds: n });
+            <div style={{ width: 190 }}>
+              <Slider
+                label="局部精修最大轮次"
+                isLabelHidden
+                min={1}
+                max={3}
+                step={1}
+                value={policy.surgicalMaxRounds}
+                valueDisplay="text"
+                formatValue={(v: number) => `${v} 轮`}
+                onChange={(v: number) =>
+                  onChangePolicy({ ...policy, surgicalMaxRounds: Math.round(v) })
                 }
-              }}
-            />
+              />
+            </div>
           }
         />
 
         <SettingsRow
           icon={SparklesIcon}
           title="候选择优数"
-          description="每个局部精修块并发生成候选并择优的数量（1～4）。"
+          description="每个局部精修块并发生成候选并择优的数量（1～4 个）。"
           control={
-            <TextInput
-              label="候选择优数"
-              isLabelHidden
-              width={110}
-              value={String(policy.surgicalBestOf)}
-              onChange={(v) => {
-                const n = Number.parseInt(v, 10);
-                if (Number.isSafeInteger(n) && n >= 1 && n <= 4) {
-                  onChangePolicy({ ...policy, surgicalBestOf: n });
+            <div style={{ width: 190 }}>
+              <Slider
+                label="候选择优数"
+                isLabelHidden
+                min={1}
+                max={4}
+                step={1}
+                value={policy.surgicalBestOf}
+                valueDisplay="text"
+                formatValue={(v: number) => `${v} 选 1`}
+                onChange={(v: number) =>
+                  onChangePolicy({ ...policy, surgicalBestOf: Math.round(v) })
                 }
-              }}
-            />
+              />
+            </div>
           }
         />
 
@@ -141,7 +154,7 @@ export function ThresholdsPanel({ policy, onChangePolicy }: ThresholdsPanelProps
         <SettingsRow
           icon={ShieldExclamationIcon}
           title="拦截低效或保真退化改写"
-          description="当改写未有效降低 AI 概率或出现严重人称/文风退化时，自动拦截并保护原稿。"
+          description="当改写未有效降低异味指数或出现严重人称/文风退化时，自动拦截并保护原稿。"
           control={
             <Switch
               label="拦截低效或保真退化改写"

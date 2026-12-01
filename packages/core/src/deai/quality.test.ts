@@ -12,25 +12,25 @@ import {
 } from '../index.js';
 
 describe('lmev2 De-AI routing, alignment, and fidelity parity', () => {
-  it('routes all-green target to keep when segment < 0.20 and max window < 0.38', () => {
+  it('routes all-green target to keep when segment < 0.08 and max window < 0.18', () => {
     const rec = computeRoutingRecommendation({
       summary: {
         chars: 1000,
-        segmentAiProb: 0.12,
-        segmentAiMax: 0.18,
+        segmentAiProb: 0.05,
+        segmentAiMax: 0.07,
         speakerErrorProb: 0.05,
         sentLenMedian: 14,
         sentLenStd: 18,
         windowCount: 3,
-        windowAvgAiProb: 0.15,
-        windowMaxAiProb: 0.32,
+        windowAvgAiProb: 0.08,
+        windowMaxAiProb: 0.14,
         windowPassRateLt05: 1.0,
       },
       windows: [
         {
           index: 1,
           chars: 265,
-          aiProb: 0.1,
+          aiProb: 0.06,
           aligned: true,
           paragraphs: [1],
           range: { from: 1 },
@@ -39,7 +39,7 @@ describe('lmev2 De-AI routing, alignment, and fidelity parity', () => {
         {
           index: 2,
           chars: 265,
-          aiProb: 0.32,
+          aiProb: 0.14,
           aligned: true,
           paragraphs: [2],
           range: { from: 2 },

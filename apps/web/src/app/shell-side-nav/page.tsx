@@ -288,7 +288,7 @@ export default function ShellSideNavWorkbench({
     ensureChatVisible();
     if (req.autoSend && req.instruction) {
       if (agent.isAgentRunning) {
-        showToast({ body: 'AI 助手正在执行，请稍后再发送', uniqueID: 'agent-busy' });
+        showToast({ body: '审校助手正在执行，请稍后再发送', uniqueID: 'agent-busy' });
         return;
       }
       sendChatMessage(req.instruction, req.nums);
@@ -521,7 +521,7 @@ export default function ShellSideNavWorkbench({
 
   return (
     <div ref={rootRef} className="deai-shell-root">
-      <VisuallyHidden as="h1">墨韵去味工坊 · AI 去味与版本对比工作台</VisuallyHidden>
+      <VisuallyHidden as="h1">洗墨 · Inkwash — 中文文稿去异精修与版本对照工作台</VisuallyHidden>
 
       <AppShell
         contentPadding={0}
@@ -613,9 +613,10 @@ export default function ShellSideNavWorkbench({
                   onSelectSection={handleSelectSection}
                   revision={headRevision}
                   versionTag={headVersionTag}
+                  policy={effectivePolicy}
                   windowThreshold={effectivePolicy.skipThresholdWindowMax}
                   isBusy={isLocked}
-                  busyLabel={agent.isAgentRunning ? 'AI 助手正在处理' : deai.busyLabel}
+                  busyLabel={agent.isAgentRunning ? '审校助手正在处理' : deai.busyLabel}
                   docTitle={activeDoc.title}
                   isFolderProject={isFolderProject}
                   isInspectorOpen={isInspectorOpen}
@@ -624,6 +625,12 @@ export default function ShellSideNavWorkbench({
                   diskSyncBar={diskSyncBanner}
                   onOpenTreeDrawer={() => setIsTreeDrawerOpen(true)}
                   onToggleInspector={() => setIsInspectorOpen((v) => !v)}
+                  onChangePolicy={(nextPolicy) =>
+                    store.updatePolicy(
+                      nextPolicy,
+                      isFolderProject && activeDoc?.hasPolicyOverride ? 'file' : 'project',
+                    )
+                  }
                   onOpenPolicySettings={() => openSettings('policy')}
                   onSaveEdit={handleCommitEdit}
                   onScanNow={handleScanNow}
@@ -775,7 +782,7 @@ export default function ShellSideNavWorkbench({
               <aside
                 className={`deai-inspector-pane ${mobileTab === 'chat' ? 'deai-mobile-visible' : 'deai-mobile-hidden'}`}
                 style={inspectorWidthVar(activeResize.size)}
-                aria-label="AI 助手"
+                aria-label="审校助手"
               >
                 <RightInspectorPane
                   isAgentRunning={agent.isAgentRunning}

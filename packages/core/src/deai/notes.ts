@@ -27,14 +27,14 @@ export function formatScanFeedbackForAgent(report: ScanReport): string {
   const { summary, routing, defectSummary } = report;
   const lines: string[] = [
     `【文章体检回执】档位：${routing.policy.targetLevelLabel}｜模式：${routing.policy.deaiModeLabel}｜当前轮次：${routing.policy.attempt}/${routing.policy.maxLlmAttempts}`,
-    `- 整段 AI 概率：${summary.segmentAiProb.toFixed(4)}（最高段 ${summary.segmentAiMax?.toFixed(4) ?? 'N/A'}）`,
+    `- 整段异味指数：${summary.segmentAiProb.toFixed(4)}（最高段 ${summary.segmentAiMax?.toFixed(4) ?? 'N/A'}）`,
     `- 265 字短窗：最高 ${summary.windowMaxAiProb?.toFixed(4) ?? 'N/A'}，过检率(<0.5) ${pct(summary.windowPassRateLt05)}，超标窗 ${routing.metrics.hotWindowCount}/${summary.windowCount} 个`,
     `- 说话人风险：${summary.speakerErrorProb?.toFixed(4) ?? 'N/A'}｜句长中位数/标准差：${summary.sentLenMedian ?? 'N/A'} / ${summary.sentLenStd ?? 'N/A'}`,
   ];
 
   if (defectSummary) {
     lines.push(
-      `- 病灶分布：已评 ${defectSummary.evaluatedParagraphs} 段，告警 ${defectSummary.flaggedParagraphs} 段（结构注水 ${defectSummary.macroBloatParagraphs} 段，占比 ${pct(defectSummary.macroBloatRatio)}；表达层 AI 味 ${defectSummary.styleAiParagraphs} 段）`,
+      `- 病灶分布：已评 ${defectSummary.evaluatedParagraphs} 段，告警 ${defectSummary.flaggedParagraphs} 段（结构注水 ${defectSummary.macroBloatParagraphs} 段，占比 ${pct(defectSummary.macroBloatRatio)}；表达层异味 ${defectSummary.styleAiParagraphs} 段）`,
     );
   }
 
@@ -109,19 +109,19 @@ export function buildRewriteFeedbackNotes(params: {
 
   if (action === 'ineffective') {
     const lines = [
-      '去味验收未通过（已拦截，未覆盖当前工作稿）。',
-      `整段 AI 概率：${jevBefore?.segment_ai_prob ?? 'N/A'} → ${jevAfter?.segment_ai_prob ?? 'N/A'}；265 字短窗过检率：${pct(jevBefore?.window_265?.pass_rate_lt05)} → ${pct(jevAfter?.window_265?.pass_rate_lt05)}；字数：${inChars} → ${outChars}。`,
+      '精修验收未通过（已拦截，未覆盖当前工作稿）。',
+      `整段异味指数：${jevBefore?.segment_ai_prob ?? 'N/A'} → ${jevAfter?.segment_ai_prob ?? 'N/A'}；265 字短窗过检率：${pct(jevBefore?.window_265?.pass_rate_lt05)} → ${pct(jevAfter?.window_265?.pass_rate_lt05)}；字数：${inChars} → ${outChars}。`,
     ];
     if (warnings.length) lines.push(`拦截原因与预警：${warnings.join('；')}`);
-    lines.push('建议：先由对话助手精简冗余结构，或改用局部精修后再复检。');
+    lines.push('建议：先由审校助手精简冗余结构，或改用局部精修后再复检。');
     return lines.join('\n');
   }
 
   const roundSuffix = surgicalRoundsUsed > 0 ? `，共 ${surgicalRoundsUsed} 轮精修` : '';
   const retrySuffix = pass1Retried > 0 ? `，首轮重试 ${pass1Retried} 块` : '';
   const lines = [
-    `整章去味引擎完成（分块 ${nChunks}${retrySuffix}，局部精修 ${surgicalPatched}/${surgicalTotal} 块${roundSuffix}）。`,
-    `整段 AI 概率：${jevBefore?.segment_ai_prob ?? 'N/A'} → ${jevAfter?.segment_ai_prob ?? 'N/A'}；265 字短窗过检率：${pct(jevBefore?.window_265?.pass_rate_lt05)} → ${pct(jevAfter?.window_265?.pass_rate_lt05)}。`,
+    `整章精修引擎完成（分块 ${nChunks}${retrySuffix}，局部精修 ${surgicalPatched}/${surgicalTotal} 块${roundSuffix}）。`,
+    `整段异味指数：${jevBefore?.segment_ai_prob ?? 'N/A'} → ${jevAfter?.segment_ai_prob ?? 'N/A'}；265 字短窗过检率：${pct(jevBefore?.window_265?.pass_rate_lt05)} → ${pct(jevAfter?.window_265?.pass_rate_lt05)}。`,
     `对白说话人风险：${jevBefore?.speaker_error_prob ?? 'N/A'} → ${jevAfter?.speaker_error_prob ?? 'N/A'}；字数变化：${inChars} → ${outChars}。`,
   ];
   if (warnings.length) lines.push(`核对预警：${warnings.join('；')}`);
@@ -141,9 +141,9 @@ export function buildRewriteFeedbackNotes(params: {
   if (residualHotspots.length) {
     const spots = residualHotspots
       .slice(0, 5)
-      .map((item) => `${formatRangeTag(item.range, `窗#${item.index}`)}(ai=${item.aiProb})`)
+      .map((item) => `${formatRangeTag(item.range, `窗#${item.index}`)}(score=${item.aiProb})`)
       .join('、');
-    lines.push(`残余高 AI 味窗口（>=${residualThreshold}）：${spots}。`);
+    lines.push(`残余高异味窗口（>=${residualThreshold}）：${spots}。`);
     if (suggestedPatchSegments.length) {
       lines.push(
         `建议局部补刀段落：${formatParagraphRanges(suggestedPatchSegments)}（可调用 run_deai_patch 只改红段、不动绿段）。`,

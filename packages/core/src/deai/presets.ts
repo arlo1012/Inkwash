@@ -20,16 +20,16 @@ export interface TargetLevelPreset {
 export const DEAI_TARGET_LEVELS: Readonly<Record<TargetLevel, TargetLevelPreset>> = Object.freeze({
   'all-green': {
     id: 'all-green',
-    label: '全绿（严格）',
-    shortLabel: '全绿',
+    label: '全绿（严苛）',
+    shortLabel: '严苛',
     description:
-      '追求全篇检测全绿：整段 AI 概率 < 0.20 且全部 265 字短窗 < 0.38（零高危/警戒窗口，多轮候选精修）',
+      '追求全篇全绿通透：整段异味指数 < 0.08 且全部 265 字短窗 < 0.18（零高危/警戒窗口，多轮候选精修）',
     thresholds: {
-      skipThresholdSegment: 0.2,
-      skipThresholdWindowMax: 0.38,
+      skipThresholdSegment: 0.08,
+      skipThresholdWindowMax: 0.18,
       targetWindowPassRate: 1.0,
       temperature: 0.65,
-      surgicalThreshold: 0.45,
+      surgicalThreshold: 0.22,
       surgicalTemperature: 0.76,
       surgicalMaxRounds: 2,
       surgicalBestOf: 3,
@@ -37,15 +37,15 @@ export const DEAI_TARGET_LEVELS: Readonly<Record<TargetLevel, TargetLevelPreset>
   },
   balanced: {
     id: 'balanced',
-    label: '均衡（效率与原味兼顾）',
+    label: '均衡（推荐）',
     shortLabel: '均衡',
-    description: '整段 AI 概率 < 0.30、短窗过检率 >= 85% 且最高窗 < 0.50（兼顾处理速度与原有文风）',
+    description: '整段异味指数 < 0.15、短窗过检率 >= 92% 且最高窗 < 0.28（兼顾效率与原味质感）',
     thresholds: {
-      skipThresholdSegment: 0.3,
-      skipThresholdWindowMax: 0.5,
-      targetWindowPassRate: 0.85,
+      skipThresholdSegment: 0.15,
+      skipThresholdWindowMax: 0.28,
+      targetWindowPassRate: 0.92,
       temperature: 0.62,
-      surgicalThreshold: 0.5,
+      surgicalThreshold: 0.28,
       surgicalTemperature: 0.75,
       surgicalMaxRounds: 2,
       surgicalBestOf: 3,
@@ -53,16 +53,16 @@ export const DEAI_TARGET_LEVELS: Readonly<Record<TargetLevel, TargetLevelPreset>
   },
   relaxed: {
     id: 'relaxed',
-    label: '宽松（仅修重度 AI 味）',
+    label: '宽松（轻修）',
     shortLabel: '宽松',
     description:
-      '整段 AI 概率 < 0.45、短窗过检率 >= 70% 且最高窗 < 0.65（仅在明显 AI 味时介入，最大程度保留原文）',
+      '整段异味指数 < 0.28、短窗过检率 >= 80% 且最高窗 < 0.42（仅针对明显异味介入，最大程度保留原句）',
     thresholds: {
-      skipThresholdSegment: 0.45,
-      skipThresholdWindowMax: 0.65,
-      targetWindowPassRate: 0.7,
+      skipThresholdSegment: 0.28,
+      skipThresholdWindowMax: 0.42,
+      targetWindowPassRate: 0.8,
       temperature: 0.58,
-      surgicalThreshold: 0.65,
+      surgicalThreshold: 0.42,
       surgicalTemperature: 0.72,
       surgicalMaxRounds: 1,
       surgicalBestOf: 2,
@@ -70,9 +70,9 @@ export const DEAI_TARGET_LEVELS: Readonly<Record<TargetLevel, TargetLevelPreset>
   },
   off: {
     id: 'off',
-    label: '关闭自动去味（仅体检）',
+    label: '关闭自动精修（仅体检）',
     shortLabel: '仅体检',
-    description: '仅按需进行文章体检与问题定位，不自动推荐或执行去味改写',
+    description: '仅按需执行文稿体检与异味定位，不自动推荐或执行改写',
     thresholds: {
       skipThresholdSegment: 1.0,
       skipThresholdWindowMax: 1.0,
@@ -94,26 +94,26 @@ export const DEAI_MODES: Readonly<Record<DeaiMode, DeaiModePreset>> = Object.fre
     label: '引擎自动处理',
     shortLabel: '引擎自动',
     description:
-      '检测未达标时自动分流（少量热点局部精修 / 高注水先由对话助手精简结构再由去味引擎改写 / 整章直通去味），完成后交由对话助手核对保真硬伤并复检',
+      '体检未达标时自动分流（少量热点定点精修 / 高注水先由审校助手精简结构再由精修引擎洗练 / 整章直通精修），完成后由审校助手核对保真并复检',
   },
   'llm-first': {
     id: 'llm-first',
-    label: '优先对话助手自改，兜底调引擎',
+    label: '优先审校助手自改，兜底调引擎',
     shortLabel: '助手优先',
     description:
-      '先通过文章体检定位问题段落与病灶，交由对话助手针对性修改并多轮复检；超过设定自改轮次仍未达标时自动转去味引擎兜底',
+      '先通过文稿体检定位异味段落与病灶，交由审校助手针对性修改并多轮复检；超过设定自改轮次仍未达标时自动转精修引擎兜底',
   },
   'llm-only': {
     id: 'llm-only',
-    label: '仅对话助手自改（不调用去味引擎）',
+    label: '仅审校助手自改（不调用精修引擎）',
     shortLabel: '纯助手',
     description:
-      '仅调用文章检测提供问题定位与多轮复检，全程由右侧对话助手在上下文内打磨至达标，不触发自动改写引擎',
+      '仅调用体检定位异味段落并支持多轮复检，全程由右侧审校助手在上下文内打磨至达标，不触发自动改写引擎',
   },
 });
 
 export const CATEGORY_LABELS: Readonly<Record<DefectCategory, string>> = Object.freeze({
-  none: '正常无明显AI味',
+  none: '正常无明显异味',
   formal_register: '书面化/失口语感',
   stiff_dialogue: '对白书面化/念稿感',
   flat_narrator: '叙述去口吻/语气平淡',
@@ -166,7 +166,7 @@ export function defaultDeaiPolicy(
     topP: 0.92,
     repetitionPenalty: 1.04,
     surgicalSecondPass: true,
-    surgicalThreshold: preset.surgicalThreshold ?? 0.45,
+    surgicalThreshold: preset.surgicalThreshold ?? 0.22,
     surgicalTemperature: preset.surgicalTemperature ?? 0.76,
     surgicalMaxRounds: preset.surgicalMaxRounds ?? 2,
     surgicalBestOf: preset.surgicalBestOf ?? 3,

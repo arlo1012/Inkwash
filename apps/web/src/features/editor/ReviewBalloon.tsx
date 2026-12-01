@@ -67,7 +67,7 @@ export function ReviewBalloon({ item, review, isActive, onHover }: ReviewBalloon
         </button>
         {item.kind === 'ai' ? (
           <span className="deai-balloon-tag" data-severity={item.severity}>
-            AI {item.maxAiProb !== null ? item.maxAiProb.toFixed(2) : ''}
+            异味 {item.maxAiProb !== null ? item.maxAiProb.toFixed(2) : ''}
           </span>
         ) : (
           <span className="deai-balloon-tag" data-severity="note">
@@ -77,7 +77,7 @@ export function ReviewBalloon({ item, review, isActive, onHover }: ReviewBalloon
       </header>
 
       {item.kind === 'ai' ? (
-        <p className="deai-balloon-text">{describeAiItem(item) || 'AI 概率偏高'}</p>
+        <p className="deai-balloon-text">{describeAiItem(item) || '局部异味偏高'}</p>
       ) : isEditing ? (
         <NoteEditorBox
           initialValue={item.note.body}
@@ -109,7 +109,7 @@ export function ReviewBalloon({ item, review, isActive, onHover }: ReviewBalloon
                 label="精修"
                 size="sm"
                 variant="secondary"
-                tooltip="用去味引擎精修这些段落"
+                tooltip="用精修引擎定点精修这些段落"
                 isDisabled={review.isLocked}
                 onClick={() => review.patchViaEngine([itemToRange(item)])}
               />
@@ -117,7 +117,7 @@ export function ReviewBalloon({ item, review, isActive, onHover }: ReviewBalloon
                 label="问助手"
                 size="sm"
                 variant="ghost"
-                tooltip="带上这些段落问 AI 助手"
+                tooltip="带上这些段落问审校助手"
                 onClick={() => review.askAgentWithNote(item)}
               />
               <Button

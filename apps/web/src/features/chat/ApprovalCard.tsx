@@ -64,10 +64,10 @@ function buildPreview(
   if (call.name === 'run_deai_rewrite') {
     return [
       {
-        label: '整章去味',
+        label: '整章精修',
         note:
           `${args.force ? '强制改写；' : ''}${typeof args.reason === 'string' ? args.reason : ''}` ||
-          '对全文调用去味引擎',
+          '对全文调用精修引擎',
       },
     ];
   }

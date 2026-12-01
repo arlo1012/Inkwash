@@ -191,12 +191,12 @@ function newClientOpId(): string {
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     if (signal?.aborted) {
-      reject(new GatewayApiError('已中止整章去味任务', 499, 'ABORTED'));
+      reject(new GatewayApiError('已中止整章精修任务', 499, 'ABORTED'));
       return;
     }
     const onAbort = () => {
       window.clearTimeout(timer);
-      reject(new GatewayApiError('已中止整章去味任务', 499, 'ABORTED'));
+      reject(new GatewayApiError('已中止整章精修任务', 499, 'ABORTED'));
     };
     const timer = window.setTimeout(() => {
       signal?.removeEventListener('abort', onAbort);

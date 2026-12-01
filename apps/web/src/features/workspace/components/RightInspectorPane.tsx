@@ -42,13 +42,13 @@ export function RightInspectorPane({
   return (
     <div className="deai-inspector-shell">
       <Toolbar
-        label="AI 助手标题栏"
+        label="审校助手标题栏"
         className="deai-pane-topbar"
         startContent={
           <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
             <Icon icon={SparklesIcon} size="sm" />
             <Text type="body" weight="semibold" style={{ flexShrink: 0 }}>
-              AI 助手
+              审校助手
             </Text>
             {isAgentRunning && <StatusDot variant="accent" label="执行中" isPulsing />}
             {!isHistoryOpen && (

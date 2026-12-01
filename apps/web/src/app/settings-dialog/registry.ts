@@ -32,7 +32,7 @@ export const PANEL_GROUPS: { label: string; panels: SettingsPanelConfig[] }[] = 
       },
       {
         id: 'policy',
-        label: '去味策略与循环',
+        label: '精修策略与循环',
         description: '配置处理模式、目标档位与协作助手的自动化步数与审批方式。',
         icon: BoltIcon,
       },
@@ -107,8 +107,8 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     icon: CpuChipIcon,
   },
   {
-    title: '去味处理模式',
-    description: '引擎自动处理、助手优先兜底、仅对话助手自改',
+    title: '精修处理模式',
+    description: '引擎自动处理、助手优先兜底、仅审校助手自改',
     panel: 'policy',
     icon: BoltIcon,
   },

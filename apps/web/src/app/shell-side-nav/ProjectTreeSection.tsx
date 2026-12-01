@@ -392,7 +392,7 @@ export function ProjectTreeSection({
     return (
       <>
         <SideNavSection title="快捷操作" isHeaderHidden>
-          <SideNavItem label="新建临时去味" icon={PencilSquareIcon} onClick={onNewQuickDoc} />
+          <SideNavItem label="新建快速精修" icon={PencilSquareIcon} onClick={onNewQuickDoc} />
           <SideNavItem label="新建项目" icon={PlusIcon} onClick={onNewProject} />
         </SideNavSection>
         <SideNavSection title="项目与更多" isHeaderHidden>
@@ -416,7 +416,7 @@ export function ProjectTreeSection({
       <div className="deai-review-top">
         <button type="button" className="deai-nav-action-row" onClick={onNewQuickDoc}>
           <PencilSquareIcon className="deai-nav-action-icon" aria-hidden="true" />
-          <span>新建临时去味</span>
+          <span>新建快速精修</span>
         </button>
 
         <div className="deai-nav-search">
@@ -552,8 +552,8 @@ export function ProjectTreeSection({
             <span className="deai-parent-title">更多</span>
           </button>
           <IconButton
-            label="新建临时去味"
-            tooltip="新建临时去味（按今天日期归档）"
+            label="新建快速精修"
+            tooltip="新建快速精修（按今天日期归档）"
             size="sm"
             variant="ghost"
             icon={<Icon icon={PlusIcon} size="sm" />}

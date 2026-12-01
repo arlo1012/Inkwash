@@ -153,7 +153,7 @@ export function IdeaDiffGrid({
               <div className="deai-diff-line-no">
                 <span>{hunk.baseParagraphNumber ? `P${hunk.baseParagraphNumber}` : ''}</span>
                 {hunk.aiProbBefore !== null && (
-                  <span className="deai-diff-score" title="旧版 AI 概率">
+                  <span className="deai-diff-score" title="旧版异味指数">
                     {hunk.aiProbBefore.toFixed(2)}
                   </span>
                 )}
@@ -186,7 +186,7 @@ export function IdeaDiffGrid({
               <div className="deai-diff-line-no">
                 <span>{hunk.targetParagraphNumber ? `P${hunk.targetParagraphNumber}` : ''}</span>
                 {hunk.aiProbAfter !== null && (
-                  <span className="deai-diff-score" title="新版 AI 概率">
+                  <span className="deai-diff-score" title="新版异味指数">
                     {hunk.aiProbAfter.toFixed(2)}
                   </span>
                 )}
