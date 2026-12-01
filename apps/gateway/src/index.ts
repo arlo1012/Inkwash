@@ -28,9 +28,9 @@ async function main(): Promise<void> {
       port: config.port,
       authRequired: config.authRequired,
       enabledOAuthProviders: oauthRegistry.listEnabled().map((p) => p.meta.id),
-      deaiConfigured: Boolean(config.deai.apiKey),
+      engineConfigured: Boolean(config.inkwash.apiKey),
     },
-    'De-AI Studio Gateway listening',
+    'Inkwash Gateway listening',
   );
 }
 

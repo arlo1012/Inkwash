@@ -1,5 +1,5 @@
 /* Styles used only by ReviewBalloon.tsx. */
-.deai-balloon-check {
+.inkwash-balloon-check {
   position: absolute;
   inset: 0;
   display: none;
@@ -11,26 +11,26 @@
   color: transparent;
   background: var(--color-background-surface);
 }
-.deai-balloon-check svg {
+.inkwash-balloon-check svg {
   width: 11px;
   height: 11px;
 }
-.deai-balloon-text {
+.inkwash-balloon-text {
   margin: 3px 0 0;
   color: var(--reader-muted, var(--color-text-secondary));
   white-space: pre-wrap;
   word-break: break-word;
 }
-.deai-balloon-note {
+.inkwash-balloon-note {
   color: var(--reader-fg, var(--color-text-primary));
 }
-.deai-balloon-time {
+.inkwash-balloon-time {
   display: block;
   margin-top: 2px;
   font-size: 12px;
   color: var(--reader-muted, var(--color-text-secondary));
 }
-.deai-balloon-actions {
+.inkwash-balloon-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;

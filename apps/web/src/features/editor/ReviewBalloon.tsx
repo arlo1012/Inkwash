@@ -35,7 +35,7 @@ export function ReviewBalloon({ item, review, isActive, onHover }: ReviewBalloon
   return (
     <article
       id={`margin-item-${item.id}`}
-      className="deai-balloon"
+      className="inkwash-balloon"
       data-kind={item.kind}
       data-severity={itemSeverity(item)}
       data-active={isActive ? 'true' : 'false'}
@@ -46,10 +46,10 @@ export function ReviewBalloon({ item, review, isActive, onHover }: ReviewBalloon
         if (!isActive) review.focusItem(item.id);
       }}
     >
-      <header className="deai-balloon-head">
+      <header className="inkwash-balloon-head">
         <button
           type="button"
-          className="deai-balloon-range"
+          className="inkwash-balloon-range"
           data-checked={allSelected ? 'true' : 'false'}
           title={allSelected ? '从选区移除这些段落' : '把这些段落加入选区（可批量操作）'}
           onClick={(e) => {
@@ -57,27 +57,27 @@ export function ReviewBalloon({ item, review, isActive, onHover }: ReviewBalloon
             toggleSelect();
           }}
         >
-          <span className="deai-balloon-mark" aria-hidden>
-            <span className="deai-balloon-dot" />
-            <span className="deai-balloon-check">
+          <span className="inkwash-balloon-mark" aria-hidden>
+            <span className="inkwash-balloon-dot" />
+            <span className="inkwash-balloon-check">
               <Icon icon={CheckIcon} size="sm" />
             </span>
           </span>
           {formatShortRange(item.from, item.to)}
         </button>
         {item.kind === 'ai' ? (
-          <span className="deai-balloon-tag" data-severity={item.severity}>
+          <span className="inkwash-balloon-tag" data-severity={item.severity}>
             异味 {item.maxAiProb !== null ? item.maxAiProb.toFixed(2) : ''}
           </span>
         ) : (
-          <span className="deai-balloon-tag" data-severity="note">
+          <span className="inkwash-balloon-tag" data-severity="note">
             {isResolved ? '已解决' : item.anchor === 'fuzzy' ? '批注 · 原文已改' : '批注'}
           </span>
         )}
       </header>
 
       {item.kind === 'ai' ? (
-        <p className="deai-balloon-text">{describeAiItem(item) || '局部异味偏高'}</p>
+        <p className="inkwash-balloon-text">{describeAiItem(item) || '局部异味偏高'}</p>
       ) : isEditing ? (
         <NoteEditorBox
           initialValue={item.note.body}
@@ -90,11 +90,11 @@ export function ReviewBalloon({ item, review, isActive, onHover }: ReviewBalloon
       ) : (
         <>
           {item.note.quote && (
-            <blockquote className="deai-balloon-quote">「{item.note.quote}」</blockquote>
+            <blockquote className="inkwash-balloon-quote">「{item.note.quote}」</blockquote>
           )}
-          <p className="deai-balloon-text deai-balloon-note">{item.note.body}</p>
+          <p className="inkwash-balloon-text inkwash-balloon-note">{item.note.body}</p>
           {isActive && (
-            <span className="deai-balloon-time">
+            <span className="inkwash-balloon-time">
               <Timestamp value={item.note.updatedAt} format="relative" />
             </span>
           )}
@@ -102,7 +102,7 @@ export function ReviewBalloon({ item, review, isActive, onHover }: ReviewBalloon
       )}
 
       {isActive && !isEditing && (
-        <footer className="deai-balloon-actions" onClick={(e) => e.stopPropagation()}>
+        <footer className="inkwash-balloon-actions" onClick={(e) => e.stopPropagation()}>
           {item.kind === 'ai' ? (
             <>
               <Button

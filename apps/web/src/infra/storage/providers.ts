@@ -3,12 +3,31 @@ import {
   createProfileFromPreset,
   ProviderProfileSchema,
   type ProviderProfile,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import { z } from 'zod';
 
-const PROFILES_STORAGE_KEY = 'deai-studio:llm-profiles:v1';
-const ACTIVE_PROFILE_KEY = 'deai-studio:active-llm-profile:v1';
-const SESSION_KEYS_STORAGE_KEY = 'deai-studio:llm-session-keys:v1';
+const PROFILES_STORAGE_KEY = 'inkwash:llm-profiles:v1';
+const ACTIVE_PROFILE_KEY = 'inkwash:active-llm-profile:v1';
+const SESSION_KEYS_STORAGE_KEY = 'inkwash:llm-session-keys:v1';
+
+function migrateLegacyProviderStorage(): void {
+  try {
+    if (!window.localStorage.getItem(PROFILES_STORAGE_KEY)) {
+      const legacy = window.localStorage.getItem('deai-studio:llm-profiles:v1');
+      if (legacy) window.localStorage.setItem(PROFILES_STORAGE_KEY, legacy);
+    }
+    if (!window.localStorage.getItem(ACTIVE_PROFILE_KEY)) {
+      const legacyActive = window.localStorage.getItem('deai-studio:active-llm-profile:v1');
+      if (legacyActive) window.localStorage.setItem(ACTIVE_PROFILE_KEY, legacyActive);
+    }
+    if (!window.sessionStorage.getItem(SESSION_KEYS_STORAGE_KEY)) {
+      const legacySess = window.sessionStorage.getItem('deai-studio:llm-session-keys:v1');
+      if (legacySess) window.sessionStorage.setItem(SESSION_KEYS_STORAGE_KEY, legacySess);
+    }
+  } catch {
+    // Ignore storage access failures
+  }
+}
 
 /** G15: header values that carry credentials follow the profile's key storage policy. */
 export function isSensitiveHeaderName(name: string): boolean {
@@ -51,6 +70,7 @@ export function loadProviderProfiles(): {
   profiles: ProviderProfile[];
   activeProfileId: string;
 } {
+  migrateLegacyProviderStorage();
   const sessionKeys = readSessionKeyMap();
   let profiles: ProviderProfile[] = [];
 

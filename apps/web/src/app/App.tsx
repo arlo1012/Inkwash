@@ -6,10 +6,11 @@ import { LayerProvider } from '@astryxdesign/core';
 import { stoneTheme } from '@astryxdesign/theme-stone/built';
 import { Center } from '@astryxdesign/core/Center';
 import { Text } from '@astryxdesign/core/Text';
-import type { GatewayCapabilities } from '@deai-studio/core';
+import type { GatewayCapabilities } from '@inkwash/core';
 import { fetchCapabilities } from '../infra/api/gateway';
-import { AUTH_ERROR_MESSAGES, normalizeAuthErrorCode } from '@deai-studio/core';
+import { AUTH_ERROR_MESSAGES, normalizeAuthErrorCode } from '@inkwash/core';
 import { loadAppPreferences, patchAppPreferences } from '../infra/storage/db';
+import { AdminConsolePage } from '../features/admin/AdminConsolePage';
 import ShellSideNavWorkbench from './shell-side-nav/page';
 import LoginCardPage from './login-card/page';
 
@@ -22,8 +23,11 @@ const FALLBACK_CAPABILITIES: GatewayCapabilities = {
   authRequired: false,
   passcodeEnabled: false,
   oauthProviders: [],
-  deaiConfigured: false,
+  engineConfigured: false,
   user: null,
+  isAdmin: false,
+  credits: null,
+  models: [],
 };
 
 function readInitialAuthError(): string | null {
@@ -45,6 +49,31 @@ export function App() {
   const [showLoginPage, setShowLoginPage] = useState<boolean>(
     () => window.location.pathname === '/login',
   );
+  const [showAdminPage, setShowAdminPage] = useState<boolean>(
+    () => window.location.pathname === '/admin',
+  );
+
+  const openAdminPage = useCallback(() => {
+    setShowAdminPage(true);
+    if (window.location.pathname !== '/admin') {
+      window.history.pushState({}, '', '/admin');
+    }
+  }, []);
+
+  const closeAdminPage = useCallback(() => {
+    setShowAdminPage(false);
+    if (window.location.pathname === '/admin') {
+      window.history.pushState({}, '', '/');
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setShowAdminPage(window.location.pathname === '/admin');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const refreshCapabilities = useCallback(async () => {
     try {
@@ -104,6 +133,12 @@ export function App() {
                   : undefined
               }
             />
+          ) : showAdminPage && capabilities.isAdmin ? (
+            <AdminConsolePage
+              capabilities={capabilities}
+              onBackToWorkbench={closeAdminPage}
+              onCapabilitiesRefresh={refreshCapabilities}
+            />
           ) : (
             <ShellSideNavWorkbench
               capabilities={capabilities}
@@ -111,6 +146,7 @@ export function App() {
               onChangeThemeMode={handleChangeThemeMode}
               onRequireLogin={() => setShowLoginPage(true)}
               onCapabilitiesRefresh={refreshCapabilities}
+              onOpenAdmin={capabilities.isAdmin ? openAdminPage : undefined}
             />
           )}
         </LayerProvider>

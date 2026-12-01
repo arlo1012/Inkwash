@@ -1,7 +1,7 @@
 import type { LlmToolSpec } from '../providers/types.js';
-import type { DeaiMode } from '../schemas/deai.js';
+import type { InkwashMode } from '../schemas/inkwash.js';
 
-export function getAgentToolSpecs(deaiMode: DeaiMode): LlmToolSpec[] {
+export function getAgentToolSpecs(inkwashMode: InkwashMode): LlmToolSpec[] {
   const baseTools: LlmToolSpec[] = [
     {
       name: 'get_article_state',
@@ -106,10 +106,10 @@ export function getAgentToolSpecs(deaiMode: DeaiMode): LlmToolSpec[] {
     },
   ];
 
-  if (deaiMode !== 'llm-only') {
+  if (inkwashMode !== 'llm-only') {
     baseTools.push(
       {
-        name: 'run_deai_rewrite',
+        name: 'run_inkwash_rewrite',
         description:
           '调用去味引擎执行整章去 AI 味与局部精修，自动执行本地退化/无效/保真差分雷达验收，通过后创建新版本并记录保真告警与残余热点。',
         parameters: {
@@ -125,7 +125,7 @@ export function getAgentToolSpecs(deaiMode: DeaiMode): LlmToolSpec[] {
         },
       },
       {
-        name: 'run_deai_patch',
+        name: 'run_inkwash_patch',
         description:
           '调用局部精修服务并发改写 1..12 个孤立高 AI 味段落范围（其余绿段逐字不动），创建新版本并返回保真差分雷达结果。',
         parameters: {

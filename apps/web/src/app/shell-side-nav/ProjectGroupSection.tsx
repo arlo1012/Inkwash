@@ -7,7 +7,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { useSideNavCollapse } from '@astryxdesign/core/SideNav';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import type { ProjectMeta } from '@deai-studio/core';
+import type { ProjectMeta } from '@inkwash/core';
 import type { ProjectGroup } from '../../infra/storage/db';
 import {
   GROUP_DEFAULT_VISIBLE_LIMIT,
@@ -103,7 +103,7 @@ export function ProjectGroupSection({
   const handleHeaderDragStart = (e: DragEvent<HTMLDivElement>) => {
     e.stopPropagation();
     e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('application/x-deai-group', group.id);
+    e.dataTransfer.setData('application/x-inkwash-group', group.id);
     e.dataTransfer.setData('text/plain', group.name);
     onDragStartGroup(group.id);
   };
@@ -122,7 +122,7 @@ export function ProjectGroupSection({
 
   return (
     <div
-      className="deai-group"
+      className="inkwash-group"
       data-dragging={isDraggingThisGroup || undefined}
       data-drop-project={isProjectDropActive || undefined}
       data-drop-position={groupReorderDropPosition ?? undefined}
@@ -137,7 +137,7 @@ export function ProjectGroupSection({
         onOpenChange={setIsContextMenuOpen}
       >
         <div
-          className="deai-group-header"
+          className="inkwash-group-header"
           draggable={!isAnyMenuOpen && !isSearching}
           data-menu-open={isMoreMenuOpen || undefined}
           data-context-open={isContextMenuOpen || undefined}
@@ -147,20 +147,20 @@ export function ProjectGroupSection({
           <button
             ref={toggleRef}
             type="button"
-            className="deai-group-toggle"
+            className="inkwash-group-toggle"
             aria-expanded={isExpanded}
             aria-controls={childrenId}
             onClick={onToggle}
           >
             <ChevronRightIcon
-              className="deai-group-chevron"
+              className="inkwash-group-chevron"
               data-expanded={isExpanded || undefined}
               aria-hidden="true"
             />
-            <span className="deai-group-name">{group.name}</span>
+            <span className="inkwash-group-name">{group.name}</span>
           </button>
 
-          <div className="deai-nav-row-actions">
+          <div className="inkwash-nav-row-actions">
             <IconButton
               size="sm"
               variant="ghost"
@@ -192,7 +192,7 @@ export function ProjectGroupSection({
           id={childrenId}
           role="group"
           aria-label={group.name}
-          className="deai-group-children"
+          className="inkwash-group-children"
           data-drop-project={isProjectDropActive || undefined}
         >
           {visibleMembers.length > 0 ? (
@@ -201,7 +201,7 @@ export function ProjectGroupSection({
               {hiddenCount > 0 ? (
                 <button
                   type="button"
-                  className="deai-group-more"
+                  className="inkwash-group-more"
                   onClick={() => setIsShowingAll(true)}
                 >
                   展开更多（还有 {hiddenCount} 个会话）
@@ -209,7 +209,7 @@ export function ProjectGroupSection({
               ) : !isSearching && isShowingAll && members.length > GROUP_DEFAULT_VISIBLE_LIMIT ? (
                 <button
                   type="button"
-                  className="deai-group-more"
+                  className="inkwash-group-more"
                   onClick={() => setIsShowingAll(false)}
                 >
                   收起
@@ -219,12 +219,12 @@ export function ProjectGroupSection({
           ) : (
             <button
               type="button"
-              className="deai-group-empty"
+              className="inkwash-group-empty"
               data-drag-inviting={isDraggingProject || undefined}
               data-drop-active={isProjectDropActive || undefined}
               onClick={onNewSession}
             >
-              <span className="deai-group-empty-label">暂无会话 · 点此新建</span>
+              <span className="inkwash-group-empty-label">暂无会话 · 点此新建</span>
             </button>
           )}
         </div>

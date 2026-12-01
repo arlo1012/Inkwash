@@ -3,7 +3,7 @@
 /* ============================================================================
  * AppShell Layout & Unified 52px Topbar
  * ============================================================================ */
-.deai-shell-root {
+.inkwash-shell-root {
   height: 100dvh;
   width: 100%;
   container-type: inline-size;
@@ -11,7 +11,7 @@
   background-color: var(--color-background-body);
 }
 
-.deai-shell-main {
+.inkwash-shell-main {
   height: 100%;
   width: 100%;
   display: flex;
@@ -20,7 +20,7 @@
   overflow: hidden;
 }
 
-.deai-shell-body {
+.inkwash-shell-body {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -32,8 +32,8 @@
 /* ============================================================================
  * Folder Project File Tree (left side of main content area)
  * ============================================================================ */
-.deai-tree-desktop-slot {
-  width: var(--deai-tree-width, 260px);
+.inkwash-tree-desktop-slot {
+  width: var(--inkwash-tree-width, 260px);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -42,7 +42,7 @@
   background-color: var(--color-background-surface);
 }
 
-.deai-tree-desktop-slot-handle {
+.inkwash-tree-desktop-slot-handle {
   display: flex;
   flex-shrink: 0;
 }
@@ -50,7 +50,7 @@
 /* ============================================================================
  * Main Workspace & Right AI Chat Panes (ChatGPT-style soft seam & natural tone shift)
  * ============================================================================ */
-.deai-main-pane {
+.inkwash-main-pane {
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -60,78 +60,78 @@
   background-color: var(--color-background-surface);
 }
 
-.deai-inspector-pane {
-  --deai-chat-surface: color-mix(
+.inkwash-inspector-pane {
+  --inkwash-chat-surface: color-mix(
     in srgb,
     var(--color-background-body) 42%,
     var(--color-background-surface)
   );
-  --color-background: var(--deai-chat-surface);
-  width: var(--deai-inspector-width, 440px);
+  --color-background: var(--inkwash-chat-surface);
+  width: var(--inkwash-inspector-width, 440px);
   flex-shrink: 0;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   border-left: 1px solid color-mix(in srgb, var(--color-border) 36%, transparent);
-  background-color: var(--deai-chat-surface);
+  background-color: var(--inkwash-chat-surface);
   overflow: hidden;
 }
 
 /* Keep resize seams whisper-quiet at rest and softly reveal on hover / focus / drag */
-.deai-resize-handle {
+.inkwash-resize-handle {
   display: flex;
   flex-shrink: 0;
   opacity: 0;
   transition: opacity 160ms ease-out;
 }
 
-.deai-resize-handle:hover,
-.deai-resize-handle:focus-within,
-.deai-resize-handle:active,
-.deai-tree-desktop-slot-handle:hover .deai-resize-handle {
+.inkwash-resize-handle:hover,
+.inkwash-resize-handle:focus-within,
+.inkwash-resize-handle:active,
+.inkwash-tree-desktop-slot-handle:hover .inkwash-resize-handle {
   opacity: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .deai-resize-handle {
+  .inkwash-resize-handle {
     transition: none;
   }
 }
 
 @media (forced-colors: active) {
-  .deai-tree-desktop-slot {
+  .inkwash-tree-desktop-slot {
     border-right-color: CanvasText;
   }
-  .deai-inspector-pane {
+  .inkwash-inspector-pane {
     border-left-color: CanvasText;
   }
 }
 
 @container workspace (max-width: 1100px) {
-  .deai-tree-desktop-slot,
-  .deai-tree-desktop-slot-handle {
+  .inkwash-tree-desktop-slot,
+  .inkwash-tree-desktop-slot-handle {
     display: none;
   }
 }
 @container workspace (max-width: 767px) {
-  .deai-resize-handle {
+  .inkwash-resize-handle {
     display: none;
   }
-  .deai-shell-body {
+  .inkwash-shell-body {
     flex-direction: column;
   }
-  .deai-main-pane,
-  .deai-inspector-pane {
+  .inkwash-main-pane,
+  .inkwash-inspector-pane {
     width: 100% !important;
     flex: 1;
     border-left: none;
     border-right: none;
   }
-  .deai-mobile-hidden {
+  .inkwash-mobile-hidden {
     display: none !important;
   }
-  .deai-mobile-visible {
+  .inkwash-mobile-visible {
     display: flex !important;
   }
 }

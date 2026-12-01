@@ -35,12 +35,12 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Popover } from '@astryxdesign/core/Popover';
 import {
   computeRoutingRecommendation,
-  DEAI_TARGET_LEVELS,
+  INKWASH_TARGET_LEVELS,
   formatParagraphRanges,
   mergeParagraphNumbers,
-  type DeaiPolicyConfig,
+  type InkwashPolicyConfig,
   type RevisionNode,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import { ReaderSettingsPanel } from '../reader/ReaderSettingsPanel';
 import { readerCssVars, useReaderSettings } from '../reader/readerSettings';
 import type { WorkspaceSection } from '../../app/shell-side-nav/WorkspaceSideNav';
@@ -59,7 +59,7 @@ export interface ArticleWorkspaceProps {
   onSelectSection: (section: WorkspaceSection) => void;
   revision: RevisionNode;
   versionTag: string;
-  policy: DeaiPolicyConfig;
+  policy: InkwashPolicyConfig;
   windowThreshold: number;
   isBusy: boolean;
   busyLabel: string | null;
@@ -71,7 +71,7 @@ export interface ArticleWorkspaceProps {
   diskSyncBar?: ReactNode;
   onOpenTreeDrawer: () => void;
   onToggleInspector: () => void;
-  onChangePolicy: (next: DeaiPolicyConfig) => void;
+  onChangePolicy: (next: InkwashPolicyConfig) => void;
   onOpenPolicySettings: () => void;
   onSaveEdit: (newContent: string, commitMessage: string) => void;
   onScanNow: () => void;
@@ -292,7 +292,7 @@ export function ArticleWorkspace({
   const rangeSummary = selectedNums.length > 0 ? formatParagraphRanges(selectedRanges) : '';
 
   return (
-    <div className="deai-article-ws">
+    <div className="inkwash-article-ws">
       <input
         ref={fileInputRef}
         type="file"
@@ -307,11 +307,11 @@ export function ArticleWorkspace({
 
       <Toolbar
         label="正文标题栏"
-        className="deai-pane-topbar"
+        className="inkwash-pane-topbar"
         startContent={
           <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
             {isFolderProject && (
-              <span className="deai-tree-mobile-trigger">
+              <span className="inkwash-tree-mobile-trigger">
                 <IconButton
                   label="目录"
                   tooltip="打开目录"
@@ -324,14 +324,14 @@ export function ArticleWorkspace({
             <Text type="body" weight="semibold" maxLines={1} style={{ minWidth: 0 }}>
               {docTitle}
             </Text>
-            <span className="deai-toolbar-sep" role="separator" aria-orientation="vertical" />
+            <span className="inkwash-toolbar-sep" role="separator" aria-orientation="vertical" />
             <WorkspaceViewSwitcher
               activeSection={activeSection}
               onSelectSection={handleSelectSection}
             />
             {paragraphs.length > 0 && (
               <span
-                className="deai-meta-text deai-topbar-meta"
+                className="inkwash-meta-text inkwash-topbar-meta"
                 style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
               >
                 {versionTag} · {paragraphs.length} 段 · {revision.charCount} 字
@@ -343,7 +343,7 @@ export function ArticleWorkspace({
           <HStack gap={1} vAlign="center" style={{ flexShrink: 0 }}>
             {diskSyncControl}
             {diskSyncControl && !isEmptyDoc && (
-              <span className="deai-toolbar-sep" role="separator" aria-orientation="vertical" />
+              <span className="inkwash-toolbar-sep" role="separator" aria-orientation="vertical" />
             )}
             {!isEmptyDoc && (
               <>
@@ -384,7 +384,7 @@ export function ArticleWorkspace({
               }
             >
               <Button
-                label={`策略 · ${DEAI_TARGET_LEVELS[policy.targetLevel].shortLabel}`}
+                label={`策略 · ${INKWASH_TARGET_LEVELS[policy.targetLevel].shortLabel}`}
                 variant="ghost"
                 size="sm"
                 icon={<Icon icon={AdjustmentsHorizontalIcon} size="sm" />}
@@ -445,7 +445,7 @@ export function ArticleWorkspace({
                 ]}
               />
             )}
-            <span className="deai-desktop-only">
+            <span className="inkwash-desktop-only">
               {!isInspectorOpen && (
                 <Button
                   label="助手"
@@ -464,13 +464,13 @@ export function ArticleWorkspace({
       {diskSyncBar}
 
       {paragraphs.length > 0 && !isFullDocEdit && hasReviewStrip && (
-        <div className="deai-review-strip">
-          <div className="deai-review-strip-left">
+        <div className="inkwash-review-strip">
+          <div className="inkwash-review-strip-left">
             {isBusy ? (
               <>
                 <Icon icon={LockClosedIcon} size="sm" />
-                <span className="deai-review-label">{busyLabel ?? '正在处理'}</span>
-                <span className="deai-meta-text deai-strip-ellipsis">
+                <span className="inkwash-review-label">{busyLabel ?? '正在处理'}</span>
+                <span className="inkwash-meta-text inkwash-strip-ellipsis">
                   {busySlow ? '远端引擎预热或推理中（冷启约 1~2 分钟）' : '完成前正文已锁定'}
                 </span>
               </>
@@ -480,16 +480,16 @@ export function ArticleWorkspace({
                   variant={liveRouting.targetMet ? 'success' : 'warning'}
                   label={liveRouting.targetMet ? '已达标' : '未达标'}
                 />
-                <span className="deai-review-label deai-strip-ellipsis" title={liveRouting.label}>
+                <span className="inkwash-review-label inkwash-strip-ellipsis" title={liveRouting.label}>
                   {liveRouting.label}
                 </span>
-                <span className="deai-meta-text deai-strip-ellipsis deai-strip-shrink-first">
+                <span className="inkwash-meta-text inkwash-strip-ellipsis inkwash-strip-shrink-first">
                   整段 {scan.summary.segmentAiProb.toFixed(2)} · 最高窗{' '}
                   {(scan.summary.windowMaxAiProb ?? 0).toFixed(2)}
                 </span>
               </>
             ) : (
-              <span className="deai-meta-text deai-strip-ellipsis">尚未检测</span>
+              <span className="inkwash-meta-text inkwash-strip-ellipsis">尚未检测</span>
             )}
             {!isBusy && revision.fidelityDiff && revision.fidelityDiff.summaryLines.length > 0 && (
               <Tooltip content={`保真核对：${revision.fidelityDiff.summaryLines.join('；')}`}>
@@ -501,7 +501,7 @@ export function ArticleWorkspace({
             )}
           </div>
 
-          <div className="deai-review-strip-right">
+          <div className="inkwash-review-strip-right">
             {built.items.length + built.resolvedNotes.length > 0 && (
               <TabList
                 size="sm"
@@ -578,7 +578,7 @@ export function ArticleWorkspace({
             {!isBusy && liveRouting && !liveRouting.targetMet && aiProblemNums.length > 0 && (
               <Button
                 label={
-                  policy.deaiMode === 'engine-auto' && aiProblemRanges.length <= 12
+                  policy.inkwashMode === 'engine-auto' && aiProblemRanges.length <= 12
                     ? '精修'
                     : '交给助手'
                 }
@@ -587,7 +587,7 @@ export function ArticleWorkspace({
                 icon={
                   <Icon
                     icon={
-                      policy.deaiMode === 'engine-auto' && aiProblemRanges.length <= 12
+                      policy.inkwashMode === 'engine-auto' && aiProblemRanges.length <= 12
                         ? WrenchScrewdriverIcon
                         : SparklesIcon
                     }
@@ -595,12 +595,12 @@ export function ArticleWorkspace({
                   />
                 }
                 tooltip={
-                  policy.deaiMode === 'engine-auto' && aiProblemRanges.length <= 12
+                  policy.inkwashMode === 'engine-auto' && aiProblemRanges.length <= 12
                     ? `对全部 ${aiProblemNums.length} 个异味段直接调用定点精修`
                     : `把全部 ${aiProblemNums.length} 个异味段交给助手处理`
                 }
                 onClick={() => {
-                  if (policy.deaiMode === 'engine-auto' && aiProblemRanges.length <= 12) {
+                  if (policy.inkwashMode === 'engine-auto' && aiProblemRanges.length <= 12) {
                     review.patchViaEngine(aiProblemRanges);
                   } else {
                     review.askAgent(
@@ -612,7 +612,7 @@ export function ArticleWorkspace({
                 }}
               />
             )}
-            <div className="deai-review-jumper">
+            <div className="inkwash-review-jumper">
               <IconButton
                 label="上一处"
                 tooltip="上一处（Alt+↑）"
@@ -622,7 +622,7 @@ export function ArticleWorkspace({
                 isDisabled={itemCount === 0}
                 onClick={() => review.jumpItem(-1, marginItems)}
               />
-              <span className="deai-strip-jump-count">
+              <span className="inkwash-strip-jump-count">
                 {activeIdx >= 0 ? activeIdx + 1 : '–'}/{itemCount}
               </span>
               <IconButton
@@ -641,7 +641,7 @@ export function ArticleWorkspace({
 
       {isFullDocEdit ? (
         <div
-          className="deai-full-editor-host"
+          className="inkwash-full-editor-host"
           data-theme={settings.theme}
           style={readerCssVars(settings)}
         >
@@ -656,7 +656,7 @@ export function ArticleWorkspace({
           />
         </div>
       ) : paragraphs.length === 0 ? (
-        <div className="deai-scroll-area">
+        <div className="inkwash-scroll-area">
           <EmptyState
             icon={<Icon icon={DocumentTextIcon} size="lg" />}
             title="当前文稿为空"
@@ -675,7 +675,7 @@ export function ArticleWorkspace({
           />
         </div>
       ) : (
-        <div className="deai-canvas-host">
+        <div className="inkwash-canvas-host">
           <DocumentCanvas
             review={review}
             scan={scan}
@@ -691,27 +691,27 @@ export function ArticleWorkspace({
             <Toolbar
               label={editing ? '段落编辑' : '所选段落操作'}
               size="sm"
-              className="deai-dock-bar"
+              className="inkwash-dock-bar"
               startContent={
                 editing ? (
-                  <div className="deai-dock-group" role="group" aria-label="段落编辑状态">
-                    <span className="deai-dock-title">
+                  <div className="inkwash-dock-group" role="group" aria-label="段落编辑状态">
+                    <span className="inkwash-dock-title">
                       正在编辑{' '}
                       {editing.from === editing.to
                         ? `第 ${editing.from} 段`
                         : `第 ${editing.from}–${editing.to} 段`}
                     </span>
-                    <span className="deai-meta-text deai-dock-meta">
+                    <span className="inkwash-meta-text inkwash-dock-meta">
                       {editing.draft.trim() === editing.original.trim()
                         ? '未修改'
                         : editDelta === 0
                           ? '字数不变'
                           : `${editDelta > 0 ? '+' : ''}${editDelta} 字`}
-                      <span className="deai-dock-shortcut"> · Ctrl+S 保存 · Esc 取消</span>
+                      <span className="inkwash-dock-shortcut"> · Ctrl+S 保存 · Esc 取消</span>
                     </span>
                   </div>
                 ) : (
-                  <div className="deai-dock-group" role="group" aria-label="当前选区">
+                  <div className="inkwash-dock-group" role="group" aria-label="当前选区">
                     <DropdownMenu
                       alignment="start"
                       placement="above"
@@ -732,7 +732,7 @@ export function ArticleWorkspace({
                         { label: '反选', onClick: review.invertSelection },
                       ]}
                     />
-                    <span className="deai-meta-text deai-dock-ranges" title={rangeSummary}>
+                    <span className="inkwash-meta-text inkwash-dock-ranges" title={rangeSummary}>
                       {rangeSummary}
                     </span>
                     <IconButton
@@ -748,7 +748,7 @@ export function ArticleWorkspace({
               }
               endContent={
                 editing ? (
-                  <div className="deai-dock-group" role="group" aria-label="保存或取消编辑">
+                  <div className="inkwash-dock-group" role="group" aria-label="保存或取消编辑">
                     <Button label="取消" size="sm" variant="ghost" onClick={review.cancelEdit} />
                     <Button
                       label="保存为新版本"
@@ -761,8 +761,8 @@ export function ArticleWorkspace({
                     />
                   </div>
                 ) : (
-                  <div className="deai-dock-actions">
-                    <div className="deai-dock-group" role="group" aria-label="批注与编辑">
+                  <div className="inkwash-dock-actions">
+                    <div className="inkwash-dock-group" role="group" aria-label="批注与编辑">
                       <Button
                         label="批注"
                         size="sm"
@@ -796,11 +796,11 @@ export function ArticleWorkspace({
                       />
                     </div>
                     <span
-                      className="deai-toolbar-sep"
+                      className="inkwash-toolbar-sep"
                       role="separator"
                       aria-orientation="vertical"
                     />
-                    <div className="deai-dock-group" role="group" aria-label="精修处理">
+                    <div className="inkwash-dock-group" role="group" aria-label="精修处理">
                       <Button
                         label="问助手"
                         size="sm"

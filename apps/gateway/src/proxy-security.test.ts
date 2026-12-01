@@ -91,14 +91,14 @@ describe('HTTPS reverse proxy security', () => {
   });
 
   it('preserves cross-site OAuth callback navigation and blocks cross-site API fetches without Origin', async () => {
-    const deaiFetch = vi.fn<typeof fetch>();
+    const inkwashFetch = vi.fn<typeof fetch>();
     app = await buildGatewayApp({
       config: loadGatewayConfig({
         ...env,
-        DEAI_UPSTREAM_BASE_URL: 'https://upstream.example',
-        DEAI_API_KEY: 'test-key',
+        INKWASH_UPSTREAM_BASE_URL: 'https://upstream.example',
+        INKWASH_API_KEY: 'test-key',
       }),
-      deaiFetch,
+      inkwashFetch,
       logger: false,
     });
     const headers = { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' };
@@ -128,7 +128,7 @@ describe('HTTPS reverse proxy security', () => {
         })
       ).statusCode,
     ).toBe(403);
-    expect(deaiFetch).not.toHaveBeenCalled();
+    expect(inkwashFetch).not.toHaveBeenCalled();
   });
 
   it('uses trusted forwarded clients for rate limits and ignores headers from untrusted peers', async () => {

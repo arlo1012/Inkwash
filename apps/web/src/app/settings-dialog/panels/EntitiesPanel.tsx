@@ -67,7 +67,7 @@ function EntityTagEditor({
             </HStack>
 
             {entities.length === 0 ? (
-              <span className="deai-meta-text">
+              <span className="inkwash-meta-text">
                 暂未添加词条。添加后，每次改写将自动比对这些词是否缺失或频次骤降。
               </span>
             ) : (

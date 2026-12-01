@@ -1,0 +1,217 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  INKWASH_TARGET_LEVELS,
+  GatewaySurgicalBatchRequestSchema,
+  GatewaySurgicalRequestSchema,
+} from '@inkwash/core';
+import { loadGatewayConfig } from '../config.js';
+import { SerialTaskQueue } from './task-queue.js';
+import { InkwashUpstreamClient, type UpstreamLogger } from './upstream.js';
+
+function upstreamConfig() {
+  return loadGatewayConfig({
+    NODE_ENV: 'test',
+    INKWASH_UPSTREAM_BASE_URL: 'https://upstream.example.test',
+    INKWASH_API_KEY: 'test-key',
+    INKWASH_SCAN_TIMEOUT_MS: '15000',
+    INKWASH_SURGICAL_TIMEOUT_MS: '75000',
+  }).inkwash;
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('upstream task boundaries', () => {
+  it('redacts exact short-key values while preserving protocol fields and other text', async () => {
+    const upstream = new InkwashUpstreamClient(
+      { ...upstreamConfig(), apiKey: 'sk' },
+      new SerialTaskQueue(8),
+      () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ task: 'ask for sketches', echoed_key: 'sk' })),
+        ),
+    );
+    const payload = GatewaySurgicalRequestSchema.parse({
+      text: '这是一段用于检验短密钥只在完整值相同时被遮盖的中文正文。',
+    });
+    expect((await upstream.surgical('short-secret', payload)).data).toEqual({
+      task: 'ask for sketches',
+      echoed_key: '[REDACTED]',
+    });
+  });
+
+  it('preserves numeric JSON values that happen to equal a numeric API key', async () => {
+    const upstream = new InkwashUpstreamClient(
+      { ...upstreamConfig(), apiKey: '1234567' },
+      new SerialTaskQueue(8),
+      () => Promise.resolve(new Response(JSON.stringify({ score: 1234567, text: '1234567' }))),
+    );
+    const payload = GatewaySurgicalRequestSchema.parse({
+      text: '这是一段用于检验数字密钥不会损坏响应结构的中文正文。',
+    });
+    expect((await upstream.surgical('numeric-secret', payload)).data).toEqual({
+      score: 1234567,
+      text: '[REDACTED]',
+    });
+  });
+
+  it('redacts JSON-escaped API keys in nested response strings and property names', async () => {
+    const secret = 'key"with\\escapes';
+    const upstream = new InkwashUpstreamClient(
+      { ...upstreamConfig(), apiKey: secret },
+      new SerialTaskQueue(8),
+      () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ [secret]: [{ text: `echo ${secret}`, score: 0.5 }] })),
+        ),
+    );
+    const payload = GatewaySurgicalRequestSchema.parse({
+      text: '这是一段用于检验转义后的密钥不会通过成功响应泄露的正文。',
+    });
+    expect((await upstream.surgical('escaped-secret', payload)).data).toEqual({
+      '[REDACTED]': [{ text: 'echo [REDACTED]', score: 0.5 }],
+    });
+  });
+
+  it('releases upstream error bodies without reading manuscript or credentials into logs', async () => {
+    const secret = 'key"with\\escapes';
+    const warn = vi.fn<UpstreamLogger['warn']>();
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(JSON.stringify({ error: secret, text: 'private manuscript' })),
+        );
+      },
+      cancel,
+    });
+    const upstream = new InkwashUpstreamClient(
+      { ...upstreamConfig(), apiKey: secret },
+      new SerialTaskQueue(8),
+      () => Promise.resolve(new Response(body, { status: 500 })),
+      { warn },
+    );
+    const payload = GatewaySurgicalRequestSchema.parse({
+      text: '这是一段用于检验转义后的密钥不会通过错误日志泄露的正文。',
+    });
+    await expect(upstream.surgical('escaped-error', payload)).rejects.toMatchObject({
+      code: 'SERVICE_ERROR',
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+    const elapsedMs = warn.mock.calls[0]?.[0].elapsedMs;
+    expect(elapsedMs).toBeTypeOf('number');
+    expect(warn).toHaveBeenCalledWith(
+      { path: '/v1/rewrite/surgical', status: 500, elapsedMs },
+      'Inkwash service returned non-OK status',
+    );
+  });
+
+  it('shares one scheduled health prewarm and applies the actual upstream budget', async () => {
+    let finish!: (response: Response) => void;
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const queue = new SerialTaskQueue(8, { globalRequestsPerMinute: 1 });
+    const upstream = new InkwashUpstreamClient(upstreamConfig(), queue, fetchMock);
+    const results = await Promise.all([
+      upstream.health(true, 'alice'),
+      upstream.health(true, 'bob'),
+    ]);
+    expect(results.every((result) => result.status === 'initializing')).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const ready = upstream.health(false, 'charlie');
+    finish(new Response(JSON.stringify({ status: 'ok' })));
+    expect(await ready).toMatchObject({ ok: true, status: 'ready' });
+    await expect(upstream.health(true, 'alice')).rejects.toMatchObject({
+      code: 'GLOBAL_BUDGET_EXCEEDED',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('exposes only whitelisted non-sensitive service metadata from /health', async () => {
+    const upstream = new InkwashUpstreamClient(upstreamConfig(), new SerialTaskQueue(8), () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            status: 'ok',
+            version: 'test-ver',
+            run_name: 'test-run',
+            rewriter: 'test-rewriter',
+            detector: 'test-detector',
+            gpu: 'GPU-0',
+            secret_debug: 'should-be-stripped',
+          }),
+        ),
+      ),
+    );
+    const res = await upstream.health(false, 'alice');
+    expect(res).toEqual({
+      ok: true,
+      status: 'ready',
+      configured: true,
+      service: {
+        version: 'test-ver',
+        runName: 'test-run',
+        rewriter: 'test-rewriter',
+        detector: 'test-detector',
+      },
+    });
+  });
+
+  it('uses the independent surgical timeout for both individual and batch requests', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(new Response(JSON.stringify({ results: [], count: 0 }))),
+    );
+    const upstream = new InkwashUpstreamClient(upstreamConfig(), new SerialTaskQueue(8), fetchMock);
+    const text = '这是一段用于检验精修单独超时配置的中文正文内容。';
+    await upstream.surgical('single', GatewaySurgicalRequestSchema.parse({ text }));
+    await upstream.surgicalBatch(
+      'batch',
+      GatewaySurgicalBatchRequestSchema.parse({ items: [{ text }] }),
+    );
+    expect(timeout.mock.calls.map(([milliseconds]) => milliseconds)).toEqual([75000, 75000]);
+  });
+
+  it('classifies failures while reading the response body as transport errors', async () => {
+    const response = new Response('body');
+    vi.spyOn(response, 'text').mockRejectedValue(new TypeError('connection reset'));
+    const upstream = new InkwashUpstreamClient(upstreamConfig(), new SerialTaskQueue(8), () =>
+      Promise.resolve(response),
+    );
+    const payload = GatewaySurgicalRequestSchema.parse({
+      text: '这是一段用于检验读取响应中断错误的中文正文。',
+    });
+    await expect(upstream.surgical('body-error', payload)).rejects.toMatchObject({
+      code: 'SERVICE_UNAVAILABLE',
+      status: 502,
+    });
+  });
+
+  it('keeps INKWASH_TARGET_LEVELS in 1:1 parity with skills/inkwash/config/defaults.json', () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const defaultsPath = resolve(here, '../../../../skills/inkwash/config/defaults.json');
+    const skillDefaults = JSON.parse(readFileSync(defaultsPath, 'utf-8')) as {
+      inkwash_mode: string;
+      target_levels: Record<string, Record<string, unknown>>;
+    };
+    expect(skillDefaults.inkwash_mode).toBe('llm-first');
+    for (const [level, preset] of Object.entries(INKWASH_TARGET_LEVELS)) {
+      const skillPreset = skillDefaults.target_levels[level]!;
+      expect(skillPreset).toBeDefined();
+      expect(skillPreset.skip_threshold_segment).toBe(preset.thresholds.skipThresholdSegment);
+      expect(skillPreset.skip_threshold_window_max).toBe(preset.thresholds.skipThresholdWindowMax);
+      expect(skillPreset.target_window_pass_rate).toBe(preset.thresholds.targetWindowPassRate);
+      if (preset.thresholds.surgicalThreshold !== undefined) {
+        expect(skillPreset.surgical_threshold).toBe(preset.thresholds.surgicalThreshold);
+        expect(skillPreset.surgical_max_rounds).toBe(preset.thresholds.surgicalMaxRounds);
+        expect(skillPreset.surgical_best_of).toBe(preset.thresholds.surgicalBestOf);
+      }
+    }
+  });
+});

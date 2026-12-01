@@ -8,21 +8,21 @@ import {
   createBranchFromRevision,
   createProjectMeta,
   createWorkspaceProject,
-  defaultDeaiPolicy,
+  defaultInkwashPolicy,
   getHeadRevision,
   getRootRevision,
   mergeKnownEntities,
   normalizeExtensions,
   type AgentExecutionMode,
   type ChatTurn,
-  type DeaiPolicyConfig,
+  type InkwashPolicyConfig,
   type DocumentNote,
   type ProjectMeta,
   type ProviderProfile,
   type RevisionNode,
   type WorkspaceProject,
   validateProjectDag,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import {
   deleteProjectCascade,
   ensureInitialProjects,
@@ -90,7 +90,7 @@ class DiskConflictError extends Error {
 }
 
 const TURN_PERSIST_THROTTLE_MS = 900;
-const SYNC_CHANNEL = 'deai-studio-doc-sync';
+const SYNC_CHANNEL = 'inkwash-doc-sync';
 
 function hiddenKeyFor(meta: ProjectMeta, relativePath: string | null | undefined): string {
   return relativePath ?? meta.sourceLabel ?? meta.id;
@@ -151,6 +151,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     afterManualEdit: true,
     afterEnginePatch: true,
   });
+  const [selectedInkwashModelId, setSelectedInkwashModelId] = useState<string | undefined>(undefined);
 
   const [notice, setNotice] = useState<StoreNotice | null>(null);
   const noticeSeq = useRef(0);
@@ -678,6 +679,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
         afterManualEdit: prefs.autoRescanAfterManualEdit ?? true,
         afterEnginePatch: prefs.autoRescanAfterEnginePatch ?? true,
       });
+      setSelectedInkwashModelId(prefs.selectedInkwashModelId);
       await activateProject(initial);
     })();
     return () => {
@@ -720,6 +722,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
         projectGroups: ProjectGroup[];
         projectGroupMap: Record<string, string>;
         pinnedProjectIds: string[];
+        selectedInkwashModelId: string;
       }>,
     ) => {
       void patchAppPreferences(patch);
@@ -764,7 +767,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       imported?: WorkspaceProject,
     ): Promise<ProjectMeta> => {
       const policy =
-        activeMetaRef.current?.defaultPolicy ?? defaultDeaiPolicy('all-green', 'llm-first');
+        activeMetaRef.current?.defaultPolicy ?? defaultInkwashPolicy('all-green', 'llm-first');
       const meta = createProjectMeta({
         title: title.trim() || `新文稿 ${projectMetas.length + 1}`,
         sourceType: 'manual',
@@ -801,7 +804,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       syncWriteMode: 'manual' | 'auto';
     }): Promise<ProjectMeta> => {
       const policy =
-        activeMetaRef.current?.defaultPolicy ?? defaultDeaiPolicy('all-green', 'llm-first');
+        activeMetaRef.current?.defaultPolicy ?? defaultInkwashPolicy('all-green', 'llm-first');
       const useHidden = Boolean(params.useHiddenWorkspace && params.workspaceDirHandle);
       // W05: adopt an existing companion history/config instead of overwriting it.
       const existingCfg =
@@ -886,7 +889,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       syncWriteMode: 'manual' | 'auto';
     }): Promise<ProjectMeta> => {
       const policy =
-        activeMetaRef.current?.defaultPolicy ?? defaultDeaiPolicy('all-green', 'llm-first');
+        activeMetaRef.current?.defaultPolicy ?? defaultInkwashPolicy('all-green', 'llm-first');
       const useHidden = Boolean(params.useHiddenWorkspace && params.dirHandle);
       const existingCfg =
         useHidden && params.dirHandle ? await loadHiddenProjectConfig(params.dirHandle) : null;
@@ -1015,7 +1018,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
         }
         return;
       }
-      const policy = defaultDeaiPolicy('all-green', 'llm-first');
+      const policy = defaultInkwashPolicy('all-green', 'llm-first');
       const blankMeta = createProjectMeta({
         title: '未命名文稿',
         sourceType: 'manual',
@@ -1039,7 +1042,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
   );
 
   const updatePolicy = useCallback(
-    (nextPolicy: DeaiPolicyConfig, scope: 'project' | 'file' = 'project') => {
+    (nextPolicy: InkwashPolicyConfig, scope: 'project' | 'file' = 'project') => {
       const meta = activeMetaRef.current;
       const doc = projectRef.current;
       if (!meta) return;
@@ -1357,6 +1360,14 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     [persistPreferences],
   );
 
+  const changeSelectedInkwashModelId = useCallback(
+    (modelId: string) => {
+      setSelectedInkwashModelId(modelId);
+      persistPreferences({ selectedInkwashModelId: modelId });
+    },
+    [persistPreferences],
+  );
+
   const headContent = activeDocument
     ? (activeDocument.revisions[activeDocument.headRevisionId]?.content ?? '')
     : '';
@@ -1389,6 +1400,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     executionModeRef,
     maxLoopSteps,
     autoRescan,
+    selectedInkwashModelId,
     projectGroups,
     projectGroupMap,
     pinnedProjectIds,
@@ -1430,5 +1442,6 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     changeExecutionMode,
     changeMaxLoopSteps,
     changeAutoRescan,
+    changeSelectedInkwashModelId,
   };
 }

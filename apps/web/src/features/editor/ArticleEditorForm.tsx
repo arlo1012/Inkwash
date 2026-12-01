@@ -5,7 +5,7 @@ import { HStack } from '@astryxdesign/core/Layout';
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { parseParagraphs } from '@deai-studio/core';
+import { parseParagraphs } from '@inkwash/core';
 import './editor.css';
 import './ArticleEditorForm.css';
 
@@ -48,12 +48,12 @@ export function ArticleEditorForm({
   }, [initialScrollRatio]);
 
   return (
-    <div className="deai-full-editor-shell">
-      <div className="deai-full-editor-stage">
-        <div className="deai-full-editor-paper">
+    <div className="inkwash-full-editor-shell">
+      <div className="inkwash-full-editor-stage">
+        <div className="inkwash-full-editor-paper">
           <textarea
             ref={textareaRef}
-            className="deai-full-editor-textarea"
+            className="inkwash-full-editor-textarea"
             aria-label="全文正文编辑"
             placeholder="粘贴或输入待优化的中文文章（以空行分段）…"
             value={draftText}
@@ -71,9 +71,9 @@ export function ArticleEditorForm({
         </div>
       </div>
 
-      <div className="deai-full-editor-footer">
+      <div className="inkwash-full-editor-footer">
         <HStack gap={2} vAlign="center" style={{ flexWrap: 'wrap' }}>
-          <span className="deai-meta-text">
+          <span className="inkwash-meta-text">
             {paraCount} 段 · {charCount} 字
           </span>
           {isDirty && <Badge variant="warning" label="有未保存修改 · Ctrl+S 快速保存" />}

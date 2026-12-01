@@ -25,7 +25,7 @@ import {
   testProviderConnection,
   type ProviderProfile,
   type WireFormat,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import { ProviderProfileForm } from '../../../features/settings/ProviderProfileForm';
 
 export interface ProvidersPanelProps {
@@ -197,7 +197,7 @@ export function ProvidersPanel({ profiles, activeProfileId, onSaveProfiles }: Pr
               <Text type="label" weight="semibold">
                 已保存的供应商（{profiles.length}）
               </Text>
-              <span className="deai-meta-text">
+              <span className="inkwash-meta-text">
                 点击卡片编辑参数，可独立设置当前默认并在对话栏随时切换
               </span>
             </VStack>

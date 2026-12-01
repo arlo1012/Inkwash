@@ -1,4 +1,11 @@
 import { z } from 'zod';
+import { AuthProviderIdSchema } from './auth.js';
+import {
+  CreditsSummarySchema,
+  ModelIdSchema,
+  PublicModelInfoSchema,
+  TokenSourceSchema,
+} from './billing.js';
 import { RawScanResponseSchema } from './scan.js';
 
 export const GatewayScanRequestSchema = z.object({
@@ -8,6 +15,7 @@ export const GatewayScanRequestSchema = z.object({
   window_chars: z.number().int().min(120).max(600).default(265),
   top_k_paragraphs: z.number().int().min(1).max(30).default(12),
   temp: z.number().min(0.1).max(2.0).default(0.9),
+  modelId: ModelIdSchema.optional(),
 });
 export type GatewayScanRequest = z.infer<typeof GatewayScanRequestSchema>;
 
@@ -28,6 +36,7 @@ export const GatewayRewriteJobRequestSchema = z.object({
   coalesce_micro_paragraphs: z.boolean().default(true),
   return_jev_scores: z.boolean().default(true),
   preserve_frontmatter: z.boolean().default(false),
+  modelId: ModelIdSchema.optional(),
 });
 export type GatewayRewriteJobRequest = z.infer<typeof GatewayRewriteJobRequestSchema>;
 
@@ -55,6 +64,7 @@ export const GatewaySurgicalRequestSchema = z.object({
   best_of: z.number().int().min(1).max(4).default(4),
   aggressive: z.boolean().default(true),
   return_jev_scores: z.boolean().default(true),
+  modelId: ModelIdSchema.optional(),
 });
 export type GatewaySurgicalRequest = z.infer<typeof GatewaySurgicalRequestSchema>;
 
@@ -74,6 +84,7 @@ export const GatewaySurgicalBatchRequestSchema = z.object({
   best_of: z.number().int().min(1).max(4).default(4),
   aggressive: z.boolean().default(true),
   return_jev_scores: z.boolean().default(true),
+  modelId: ModelIdSchema.optional(),
 });
 export type GatewaySurgicalBatchRequest = z.infer<typeof GatewaySurgicalBatchRequestSchema>;
 
@@ -105,6 +116,11 @@ export const RewriteJobStateSchema = z.object({
   error: z.string().nullable().default(null),
   errorCode: z.string().nullable().default(null),
   result: RawRewriteResponseSchema.nullable().default(null),
+  modelId: z.string().optional(),
+  creditsCharged: z.number().int().min(0).optional(),
+  inputTokens: z.number().int().min(0).optional(),
+  outputTokens: z.number().int().min(0).optional(),
+  tokenSource: TokenSourceSchema.optional(),
 });
 export type RewriteJobState = z.infer<typeof RewriteJobStateSchema>;
 
@@ -123,13 +139,6 @@ export const GatewayHealthResponseSchema = z.object({
   service: GatewayHealthServiceMetaSchema.optional(),
 });
 export type GatewayHealthResponse = z.infer<typeof GatewayHealthResponseSchema>;
-
-export const AuthProviderIdSchema = z
-  .string()
-  .min(1)
-  .max(40)
-  .regex(/^[a-z0-9][a-z0-9_-]*$/, 'Invalid auth provider identifier');
-export type AuthProviderId = z.infer<typeof AuthProviderIdSchema>;
 
 export const OAuthProviderDescriptorSchema = z.object({
   id: AuthProviderIdSchema,
@@ -156,7 +165,10 @@ export const GatewayCapabilitiesSchema = z.object({
   authRequired: z.boolean(),
   passcodeEnabled: z.boolean().default(false),
   oauthProviders: z.array(OAuthProviderDescriptorSchema),
-  deaiConfigured: z.boolean(),
+  engineConfigured: z.boolean(),
   user: AuthUserSchema.nullable(),
+  isAdmin: z.boolean().default(false),
+  credits: CreditsSummarySchema.nullable().default(null),
+  models: z.array(PublicModelInfoSchema).default([]),
 });
 export type GatewayCapabilities = z.infer<typeof GatewayCapabilitiesSchema>;

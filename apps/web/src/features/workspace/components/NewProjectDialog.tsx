@@ -21,7 +21,7 @@ import {
   normalizeExtensions,
   type DiskSyncWriteMode,
   type ProjectSourceType,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import {
   getFsCapabilities,
   pickLocalDirectory,
@@ -127,7 +127,7 @@ export function NewProjectDialog({
     try {
       const res = await pickLocalDirectory('readwrite');
       setCompanionDir(res.handle);
-      showToast({ body: `已授权目录「${res.name}」用于存放 .deai-studio/`, uniqueID: 'pick-comp' });
+      showToast({ body: `已授权目录「${res.name}」用于存放 .inkwash/`, uniqueID: 'pick-comp' });
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       showToast({
@@ -333,7 +333,7 @@ export function NewProjectDialog({
                         <Text type="label">
                           {pickedFile ? `已选文件：${pickedFile.name}` : '尚未选择本地文件'}
                         </Text>
-                        <span className="deai-meta-text">
+                        <span className="inkwash-meta-text">
                           {pickedFile
                             ? `共 ${pickedFile.content.length} 字 · ${pickedFile.handle ? '支持读写同步' : '只读导入模式'}`
                             : '支持 .md / .txt 等纯文本文件'}
@@ -377,7 +377,7 @@ export function NewProjectDialog({
                     <Card padding={3} variant="muted">
                       <VStack gap={2} hAlign="stretch">
                         <Switch
-                          label="同时在所在目录建立 .deai-studio 隐藏工作区（需额外授权一次目录）"
+                          label="同时在所在目录建立 .inkwash 隐藏工作区（需额外授权一次目录）"
                           value={useHiddenWorkspace}
                           onChange={setUseHiddenWorkspace}
                         />
@@ -388,9 +388,9 @@ export function NewProjectDialog({
                             hAlign="between"
                             style={{ flexWrap: 'wrap' }}
                           >
-                            <span className="deai-meta-text" style={{ flex: 1, minWidth: 220 }}>
+                            <span className="inkwash-meta-text" style={{ flex: 1, minWidth: 220 }}>
                               {companionDir
-                                ? `已授权工作区目录：${companionDir.name}/.deai-studio/`
+                                ? `已授权工作区目录：${companionDir.name}/.inkwash/`
                                 : '单文件授权无法自动访问上级目录；不授权时版本历史将保存在本机浏览器中。'}
                             </span>
                             <Button
@@ -421,7 +421,7 @@ export function NewProjectDialog({
                         <Text type="label">
                           {pickedFolder ? `已选文件夹：${pickedFolder.name}` : '尚未选择项目文件夹'}
                         </Text>
-                        <span className="deai-meta-text">
+                        <span className="inkwash-meta-text">
                           {pickedFolder
                             ? pickedFolder.handle
                               ? '已获得本地目录读写权限，文件夹内各文档独立管理版本与对话'
@@ -469,7 +469,7 @@ export function NewProjectDialog({
 
                   {fsCaps.supported && (
                     <Switch
-                      label="在项目目录下建立 .deai-studio 隐藏工作区（保存各文件版本历史、检测、对话与词表）"
+                      label="在项目目录下建立 .inkwash 隐藏工作区（保存各文件版本历史、检测、对话与词表）"
                       value={useHiddenWorkspace}
                       onChange={setUseHiddenWorkspace}
                     />
@@ -479,7 +479,7 @@ export function NewProjectDialog({
 
               {sourceType !== 'manual' && fsCaps.supported && (
                 <HStack gap={2} vAlign="center" hAlign="between" style={{ flexWrap: 'wrap' }}>
-                  <span className="deai-meta-text">磁盘写回时机（可在业务设置随时修改）</span>
+                  <span className="inkwash-meta-text">磁盘写回时机（可在业务设置随时修改）</span>
                   <SegmentedControl
                     label="磁盘写回时机"
                     size="sm"

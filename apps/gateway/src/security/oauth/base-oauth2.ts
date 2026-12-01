@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AuthUser, OAuthProviderDescriptor } from '@deai-studio/core';
+import type { AuthUser, OAuthProviderDescriptor } from '@inkwash/core';
 import {
   OAuthFlowError,
   OAUTH_RESERVED_AUTHORIZE_PARAMS,

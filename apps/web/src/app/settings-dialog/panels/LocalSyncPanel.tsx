@@ -14,7 +14,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
-import { normalizeExtensions, type ProjectMeta } from '@deai-studio/core';
+import { normalizeExtensions, type ProjectMeta } from '@inkwash/core';
 import type { LocalFsPermissionStatus } from '../../../features/workspace/hooks/useLocalFsBridge';
 import { SettingsCard, SettingsRow } from '../SettingsPrimitives';
 
@@ -110,7 +110,7 @@ export function LocalSyncPanel({
       </SettingsCard>
 
       {isLocal && (
-        <SettingsCard title="相对目录隐藏工作区 (.deai-studio)">
+        <SettingsCard title="相对目录隐藏工作区 (.inkwash)">
           <SettingsRow
             icon={ServerStackIcon}
             title={`启用 ${projectMeta.hiddenWorkspaceDirName}/ 隐藏工作区`}

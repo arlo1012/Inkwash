@@ -5,20 +5,20 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Slider } from '@astryxdesign/core/Slider';
 import {
   applyTargetLevelPreset,
-  DEAI_MODES,
-  DEAI_TARGET_LEVELS,
-  type DeaiMode,
-  type DeaiPolicyConfig,
+  INKWASH_MODES,
+  INKWASH_TARGET_LEVELS,
+  type InkwashMode,
+  type InkwashPolicyConfig,
   type TargetLevel,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 
 export interface PolicyQuickPanelProps {
-  policy: DeaiPolicyConfig;
-  onChange: (next: DeaiPolicyConfig) => void;
+  policy: InkwashPolicyConfig;
+  onChange: (next: InkwashPolicyConfig) => void;
   onOpenFullSettings: () => void;
 }
 
-const MODES: DeaiMode[] = ['llm-first', 'engine-auto', 'llm-only'];
+const MODES: InkwashMode[] = ['llm-first', 'engine-auto', 'llm-only'];
 const LEVELS: TargetLevel[] = ['all-green', 'balanced', 'relaxed', 'off'];
 
 /**
@@ -30,36 +30,36 @@ export const PolicyQuickPanel = memo(function PolicyQuickPanel({
   onChange,
   onOpenFullSettings,
 }: PolicyQuickPanelProps) {
-  const modeMeta = DEAI_MODES[policy.deaiMode];
-  const levelMeta = DEAI_TARGET_LEVELS[policy.targetLevel];
+  const modeMeta = INKWASH_MODES[policy.inkwashMode];
+  const levelMeta = INKWASH_TARGET_LEVELS[policy.targetLevel];
   const isOff = policy.targetLevel === 'off';
   const segValue = Math.min(0.6, Math.max(0.03, policy.skipThresholdSegment));
   const winValue = Math.min(0.8, Math.max(0.08, policy.skipThresholdWindowMax));
 
   return (
     <VStack gap={3} style={{ width: 320 }}>
-      <div className="deai-reader-setting-row">
-        <span className="deai-section-kicker">处理模式</span>
+      <div className="inkwash-reader-setting-row">
+        <span className="inkwash-section-kicker">处理模式</span>
         <SegmentedControl
           label="处理模式"
           size="sm"
           layout="fill"
-          value={policy.deaiMode}
+          value={policy.inkwashMode}
           onChange={(v) => {
             if (v === 'llm-first' || v === 'engine-auto' || v === 'llm-only') {
-              onChange({ ...policy, deaiMode: v });
+              onChange({ ...policy, inkwashMode: v });
             }
           }}
         >
           {MODES.map((id) => (
-            <SegmentedControlItem key={id} value={id} label={DEAI_MODES[id].shortLabel} />
+            <SegmentedControlItem key={id} value={id} label={INKWASH_MODES[id].shortLabel} />
           ))}
         </SegmentedControl>
-        <span className="deai-meta-text">{modeMeta.label}</span>
+        <span className="inkwash-meta-text">{modeMeta.label}</span>
       </div>
 
-      <div className="deai-reader-setting-row">
-        <span className="deai-section-kicker">严格档位</span>
+      <div className="inkwash-reader-setting-row">
+        <span className="inkwash-section-kicker">严格档位</span>
         <SegmentedControl
           label="严格档位"
           size="sm"
@@ -72,10 +72,10 @@ export const PolicyQuickPanel = memo(function PolicyQuickPanel({
           }}
         >
           {LEVELS.map((id) => (
-            <SegmentedControlItem key={id} value={id} label={DEAI_TARGET_LEVELS[id].shortLabel} />
+            <SegmentedControlItem key={id} value={id} label={INKWASH_TARGET_LEVELS[id].shortLabel} />
           ))}
         </SegmentedControl>
-        <span className="deai-meta-text">{levelMeta.description}</span>
+        <span className="inkwash-meta-text">{levelMeta.description}</span>
       </div>
 
       <Slider

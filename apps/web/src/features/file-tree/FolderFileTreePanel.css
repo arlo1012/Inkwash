@@ -1,6 +1,6 @@
 /* Styles used only by FolderFileTreePanel.tsx. */
 
-.deai-file-tree-pane {
+.inkwash-file-tree-pane {
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -8,16 +8,16 @@
   width: 100%;
 }
 
-.deai-tree-header-title {
+.inkwash-tree-header-title {
   min-width: 0;
   flex: 1;
 }
 
-.deai-tree-header-actions {
+.inkwash-tree-header-actions {
   flex-shrink: 0;
 }
 
-.deai-tree-title {
+.inkwash-tree-title {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -27,13 +27,13 @@
   font-weight: 600;
 }
 
-.deai-tree-search {
+.inkwash-tree-search {
   flex-shrink: 0;
   padding-block: 10px 4px;
   padding-inline: 10px;
 }
 
-.deai-tree-scroll {
+.inkwash-tree-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -41,11 +41,11 @@
   padding-inline: 6px;
 }
 
-.deai-tree-empty {
+.inkwash-tree-empty {
   align-items: flex-start;
 }
 
-.deai-tree-count {
+.inkwash-tree-count {
   flex-shrink: 0;
   font-size: 12px;
   color: var(--color-text-secondary);
@@ -53,12 +53,12 @@
 }
 
 /* Active dot on the filter trigger when extension filter, status filter, or sort mode is customized. */
-.deai-tree-filter-trigger {
+.inkwash-tree-filter-trigger {
   position: relative;
   display: inline-flex;
 }
 
-.deai-tree-filter-trigger[data-custom='true']::after {
+.inkwash-tree-filter-trigger[data-custom='true']::after {
   content: '';
   position: absolute;
   inset-block-start: 5px;
@@ -70,16 +70,16 @@
   pointer-events: none;
 }
 
-.deai-tree-filter-popover {
+.inkwash-tree-filter-popover {
   width: 100%;
 }
 
-.deai-tree-custom-ext-field {
+.inkwash-tree-custom-ext-field {
   flex: 1;
   min-width: 0;
 }
 
-.deai-tree-label {
+.inkwash-tree-label {
   display: block;
   min-width: 0;
   overflow: hidden;
@@ -88,12 +88,12 @@
 }
 
 /* Let TreeList rows truncate long file names instead of colliding with trailing indicators. */
-.deai-file-tree-pane .astryx-tree-list-item-label {
+.inkwash-file-tree-pane .astryx-tree-list-item-label {
   min-width: 0;
   overflow: hidden;
 }
 
-.deai-tree-indicators {
+.inkwash-tree-indicators {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -101,7 +101,7 @@
 }
 
 /* Distinct hollow accent ring for unsaved workspace edits so it never collides with warning/success StatusDots. */
-.deai-tree-dirty-dot {
+.inkwash-tree-dirty-dot {
   display: inline-block;
   width: 8px;
   height: 8px;
@@ -113,7 +113,7 @@
 }
 
 /* Compact footer progress summary & quick status filter chips. */
-.deai-tree-footer {
+.inkwash-tree-footer {
   flex-shrink: 0;
   border-top: 1px solid var(--color-border);
   padding-block: 6px;
@@ -121,7 +121,7 @@
   background-color: var(--color-background-surface);
 }
 
-.deai-tree-footer-summary {
+.inkwash-tree-footer-summary {
   display: block;
   font-size: 12px;
   line-height: 1.5;
@@ -129,14 +129,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-.deai-tree-footer-chips {
+.inkwash-tree-footer-chips {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
 
-.deai-tree-status-chip {
+.inkwash-tree-status-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -172,29 +172,29 @@
   }
 }
 
-.deai-tree-status-chip[aria-pressed='true'] {
+.inkwash-tree-status-chip[aria-pressed='true'] {
   font-weight: 600;
 }
 
-.deai-tree-status-chip[data-status='warn'][aria-pressed='true'] {
+.inkwash-tree-status-chip[data-status='warn'][aria-pressed='true'] {
   background-color: var(--color-background-yellow);
   border-color: var(--color-warning);
   color: var(--color-text-yellow);
 }
 
-.deai-tree-status-chip[data-status='clean'][aria-pressed='true'] {
+.inkwash-tree-status-chip[data-status='clean'][aria-pressed='true'] {
   background-color: var(--color-background-green);
   border-color: var(--color-success);
   color: var(--color-text-green);
 }
 
-.deai-tree-status-chip[data-status='unscanned'][aria-pressed='true'] {
+.inkwash-tree-status-chip[data-status='unscanned'][aria-pressed='true'] {
   background-color: var(--color-accent-muted);
   border-color: var(--color-border-emphasized);
   color: var(--color-text-primary);
 }
 
-.deai-tree-status-chip-dot {
+.inkwash-tree-status-chip-dot {
   display: inline-block;
   width: 6px;
   height: 6px;
@@ -203,56 +203,56 @@
   box-sizing: border-box;
 }
 
-.deai-tree-status-chip[data-status='warn'] .deai-tree-status-chip-dot {
+.inkwash-tree-status-chip[data-status='warn'] .inkwash-tree-status-chip-dot {
   background-color: var(--color-warning);
 }
 
-.deai-tree-status-chip[data-status='clean'] .deai-tree-status-chip-dot {
+.inkwash-tree-status-chip[data-status='clean'] .inkwash-tree-status-chip-dot {
   background-color: var(--color-success);
 }
 
-.deai-tree-status-chip[data-status='unscanned'] .deai-tree-status-chip-dot {
+.inkwash-tree-status-chip[data-status='unscanned'] .inkwash-tree-status-chip-dot {
   border: 1.5px solid var(--color-icon-secondary);
   background-color: transparent;
 }
 
-.deai-tree-status-chip-count {
+.inkwash-tree-status-chip-count {
   font-variant-numeric: tabular-nums;
 }
 
 @media (pointer: coarse) {
-  .deai-tree-status-chip {
+  .inkwash-tree-status-chip {
     min-block-size: 36px;
     padding-inline: 10px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .deai-tree-status-chip {
+  .inkwash-tree-status-chip {
     transition: none;
   }
 }
 
 @media (forced-colors: active) {
-  .deai-tree-dirty-dot {
+  .inkwash-tree-dirty-dot {
     border-color: Highlight;
   }
 
-  .deai-tree-filter-trigger[data-custom='true']::after {
+  .inkwash-tree-filter-trigger[data-custom='true']::after {
     border: 2px solid Highlight;
     background-color: Highlight;
   }
 
-  .deai-tree-status-chip[aria-pressed='true'] {
+  .inkwash-tree-status-chip[aria-pressed='true'] {
     border-color: Highlight;
     outline: 1px solid Highlight;
   }
 
-  .deai-tree-status-chip-dot {
+  .inkwash-tree-status-chip-dot {
     border: 1.5px solid currentColor;
   }
 
-  .deai-tree-status-chip:focus-visible {
+  .inkwash-tree-status-chip:focus-visible {
     outline-color: Highlight;
   }
 }

@@ -3,12 +3,12 @@ import {
   parseParagraphs,
   type DocumentNote,
   type WorkspaceProject,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 
-const LEGACY_PREFIX = 'deai-studio:user-notes:v1:';
+const LEGACY_PREFIX = 'inkwash-studio:user-notes:v1:';
 
 /**
- * Migrates v1 per-revision localStorage notes (`deai-studio:user-notes:v1:<docId>:<revId>`)
+ * Migrates v1 per-revision localStorage notes (`inkwash-studio:user-notes:v1:<docId>:<revId>`)
  * into document-level notes anchored on that revision's paragraphs (E04).
  * Returns null when there is nothing to migrate. Removes migrated keys.
  */

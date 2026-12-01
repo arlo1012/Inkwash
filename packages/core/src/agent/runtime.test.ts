@@ -3,7 +3,7 @@ import {
   commitRevision,
   createProfileFromPreset,
   createWorkspaceProject,
-  defaultDeaiPolicy,
+  defaultInkwashPolicy,
   runAgentTurn,
   type AgentToolExecutor,
 } from '../index.js';
@@ -26,12 +26,12 @@ describe('Agent runtime guardrails & step-approval loop', () => {
     vi.restoreAllMocks();
   });
 
-  it('hard-blocks run_deai_rewrite when deaiMode is llm-only even if model tries to invoke it', async () => {
+  it('hard-blocks run_inkwash_rewrite when inkwashMode is llm-only even if model tries to invoke it', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
         makeChatSse([
-          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"run_deai_rewrite","arguments":"{}"}}]}}]}\n\n',
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"run_inkwash_rewrite","arguments":"{}"}}]}}]}\n\n',
           'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
           'data: [DONE]\n\n',
         ]),
@@ -48,7 +48,7 @@ describe('Agent runtime guardrails & step-approval loop', () => {
     const project = createWorkspaceProject({
       title: 't',
       initialContent: '这是一段用于测试纯 Agent 模式的中文示例段落。',
-      policy: defaultDeaiPolicy('all-green', 'llm-only'),
+      policy: defaultInkwashPolicy('all-green', 'llm-only'),
     });
     const rewriteSpy = vi.fn();
     const executor: AgentToolExecutor = {
@@ -56,8 +56,8 @@ describe('Agent runtime guardrails & step-approval loop', () => {
       scan_article: vi.fn(),
       patch_paragraphs: vi.fn(),
       replace_article: vi.fn(),
-      run_deai_rewrite: rewriteSpy,
-      run_deai_patch: vi.fn(),
+      run_inkwash_rewrite: rewriteSpy,
+      run_inkwash_patch: vi.fn(),
     };
 
     const turn = await runAgentTurn({
@@ -104,8 +104,8 @@ describe('Agent runtime guardrails & step-approval loop', () => {
       scan_article: vi.fn(),
       patch_paragraphs: patchSpy,
       replace_article: vi.fn(),
-      run_deai_rewrite: vi.fn(),
-      run_deai_patch: vi.fn(),
+      run_inkwash_rewrite: vi.fn(),
+      run_inkwash_patch: vi.fn(),
     };
 
     const turn = await runAgentTurn({
@@ -145,8 +145,8 @@ function successfulExecutor(): AgentToolExecutor {
     scan_article: vi.fn().mockResolvedValue(outcome),
     patch_paragraphs: vi.fn().mockResolvedValue(outcome),
     replace_article: vi.fn().mockResolvedValue(outcome),
-    run_deai_rewrite: vi.fn().mockResolvedValue(outcome),
-    run_deai_patch: vi.fn().mockResolvedValue(outcome),
+    run_inkwash_rewrite: vi.fn().mockResolvedValue(outcome),
+    run_inkwash_patch: vi.fn().mockResolvedValue(outcome),
   };
 }
 
@@ -161,12 +161,12 @@ describe('Agent execution scope and per-step context', () => {
       name: 'patch_paragraphs' as const,
       args: { patches: [{ from: 1, to: 3, newText: '修改' }], summary: '修改' },
     },
-    { name: 'run_deai_patch' as const, args: { segments: [{ from: 2 }] } },
+    { name: 'run_inkwash_patch' as const, args: { segments: [{ from: 2 }] } },
     {
       name: 'replace_article' as const,
       args: { content: '这是一段超过十字的替换正文内容。', summary: '替换' },
     },
-    { name: 'run_deai_rewrite' as const, args: {} },
+    { name: 'run_inkwash_rewrite' as const, args: {} },
   ])(
     'rejects $name outside the selected scope before approval or execution',
     async ({ name, args }) => {

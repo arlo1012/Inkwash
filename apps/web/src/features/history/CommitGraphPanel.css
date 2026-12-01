@@ -1,7 +1,7 @@
 /* Styles used only by CommitGraphPanel.tsx. */
 
 /* Linear Change History (Top List + Bottom Linked Preview) */
-.deai-history-split {
+.inkwash-history-split {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -11,7 +11,7 @@
   container-name: history-pane;
 }
 
-.deai-history-table {
+.inkwash-history-table {
   flex: 0 1 42%;
   min-height: 180px;
   max-height: 46%;
@@ -22,30 +22,30 @@
   background-color: var(--color-background-surface);
 }
 
-.deai-history-table[data-compact='true'] {
+.inkwash-history-table[data-compact='true'] {
   flex: 0 0 auto;
   min-height: 0;
   max-height: 240px;
 }
 
 /* Rows of the Astryx history Table (marked by the selectRow plugin). */
-.deai-history-row {
+.inkwash-history-row {
   cursor: pointer;
 }
 
-.deai-history-row:last-child {
+.inkwash-history-row:last-child {
   border-bottom: none;
 }
 
-.deai-history-row:hover {
+.inkwash-history-row:hover {
   background-color: var(--color-background-muted);
 }
 
-.deai-history-row[data-selected='true'] {
+.inkwash-history-row[data-selected='true'] {
   background-color: var(--color-accent-muted);
 }
 
-.deai-history-preview {
+.inkwash-history-preview {
   flex: 1;
   min-height: 180px;
   display: flex;
@@ -54,7 +54,7 @@
   background-color: var(--color-background-body);
 }
 
-.deai-history-preview-scroll {
+.inkwash-history-preview-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;

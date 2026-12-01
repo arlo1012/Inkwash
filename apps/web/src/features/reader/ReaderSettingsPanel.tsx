@@ -32,16 +32,16 @@ const ReaderSettingsPanelInner = memo(function ReaderSettingsPanelInner({
 }: ReaderSettingsPanelProps) {
   return (
     <VStack gap={3} style={{ width: 300 }}>
-      <div className="deai-reader-setting-row">
-        <span className="deai-section-kicker">背景</span>
-        <div className="deai-reader-theme-swatches" role="radiogroup" aria-label="阅读背景">
+      <div className="inkwash-reader-setting-row">
+        <span className="inkwash-section-kicker">背景</span>
+        <div className="inkwash-reader-theme-swatches" role="radiogroup" aria-label="阅读背景">
           {THEMES.map((t) => (
             <button
               key={t}
               type="button"
               role="radio"
               aria-checked={settings.theme === t}
-              className="deai-reader-swatch"
+              className="inkwash-reader-swatch"
               data-theme={t}
               data-active={settings.theme === t ? 'true' : 'false'}
               title={READER_THEME_LABELS[t]}
@@ -53,8 +53,8 @@ const ReaderSettingsPanelInner = memo(function ReaderSettingsPanelInner({
         </div>
       </div>
 
-      <div className="deai-reader-setting-row">
-        <span className="deai-section-kicker">字体</span>
+      <div className="inkwash-reader-setting-row">
+        <span className="inkwash-section-kicker">字体</span>
         <SegmentedControl
           label="字体"
           size="sm"
@@ -128,8 +128,8 @@ const ReaderSettingsPanelInner = memo(function ReaderSettingsPanelInner({
         />
       </VStack>
 
-      <div className="deai-reader-setting-row">
-        <span className="deai-section-kicker">热区高亮</span>
+      <div className="inkwash-reader-setting-row">
+        <span className="inkwash-section-kicker">热区高亮</span>
         <SegmentedControl
           label="热区高亮"
           size="sm"
@@ -143,8 +143,8 @@ const ReaderSettingsPanelInner = memo(function ReaderSettingsPanelInner({
         </SegmentedControl>
       </div>
 
-      <div className="deai-reader-setting-row">
-        <span className="deai-section-kicker">页边批注</span>
+      <div className="inkwash-reader-setting-row">
+        <span className="inkwash-section-kicker">页边批注</span>
         <SegmentedControl
           label="页边批注"
           size="sm"

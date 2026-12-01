@@ -1,6 +1,6 @@
 /* Styles used only by MarginBalloons.tsx. */
 /* ---------- margin balloons ---------- */
-.deai-margin-col {
+.inkwash-margin-col {
   position: relative;
   min-width: 0;
   font-family: var(--font-family-body, system-ui);

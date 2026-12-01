@@ -22,10 +22,10 @@ export interface MobileBottomNavProps {
   onSelectTab: (tab: MobileTab) => void;
 }
 
-/** Phone-width bottom navigation (hidden on wider layouts by .deai-mobile-nav). */
+/** Phone-width bottom navigation (hidden on wider layouts by .inkwash-mobile-nav). */
 export function MobileBottomNav({ activeTab, onSelectTab }: MobileBottomNavProps) {
   return (
-    <nav className="deai-mobile-nav" aria-label="移动端主导航">
+    <nav className="inkwash-mobile-nav" aria-label="移动端主导航">
       <TabList
         value={activeTab}
         onChange={(v) => onSelectTab(v as MobileTab)}

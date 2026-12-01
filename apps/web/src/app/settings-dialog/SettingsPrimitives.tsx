@@ -63,7 +63,7 @@ export function SettingsCard({ title, children }: { title?: string; children: Re
 
   return (
     <VStack gap={2}>
-      {title != null && <span className="deai-section-kicker">{title}</span>}
+      {title != null && <span className="inkwash-section-kicker">{title}</span>}
       <Card padding={0} width="100%" variant="muted">
         <VStack as="ul" role="list" gap={0}>
           {rows.map((item, index) => (
@@ -110,7 +110,7 @@ export function SettingsRow({
                   {titleAccessory}
                 </HStack>
               )}
-              {description != null && <span className="deai-meta-text">{description}</span>}
+              {description != null && <span className="inkwash-meta-text">{description}</span>}
             </VStack>
           </HStack>
         </StackItem>

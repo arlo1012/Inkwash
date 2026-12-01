@@ -10,7 +10,7 @@
    - **隐私与零上传保证**：用户的 LLM 供应商地址、API Key（可选仅本次标签页 `sessionStorage` 或本地 `localStorage`）与对话请求全部留在浏览器端，绝不发送至本服务后端。
 2. **完整对齐去味策略闭环与可复用 Agent Skill**：
    - 目标档位 `targetLevel`：`all-green` / `balanced` / `relaxed` / `off`；
-   - 处理模式 `deaiMode`：默认 `llm-first`（优先对话助手自改、超限兜底调引擎，可配 `maxLlmAttempts` 1..5），支持随时切换为 `engine-auto` / `llm-only`；
+   - 处理模式 `inkwashMode`：默认 `llm-first`（优先对话助手自改、超限兜底调引擎，可配 `maxLlmAttempts` 1..5），支持随时切换为 `engine-auto` / `llm-only`；
    - 5 条确定性路由：`keep` / `llm_self_fix` / `surgical_only` / `llm_trim_then_engine` / `engine_direct`；
    - 支持「全自动闭环」与「步进审批（Human-in-the-loop）」切换，以及热力图手动勾选红段并发补刀/发给右侧 Agent 精修；
    - 浏览器与本地 CLI 共享确定性保真雷达：退化检测、浅抄/保真崩坏门禁、第一人称视角防丢失、第三人称旁白漏「我」雷达（排除复合词误报）、双引号状态机闭合校验、停顿口癖激增预警、时段/空间方位漂移检测、专名/数字防丢失、糙词窜味与段落糊墙检测；
@@ -30,7 +30,7 @@
 
 ```bash
 cp .env.example .env
-# 使用检测或去味时，填写 DEAI_UPSTREAM_BASE_URL，并配置 DEAI_API_KEY 或 DEAI_API_KEY_FILE
+# 使用检测或去味时，填写 INKWASH_UPSTREAM_BASE_URL，并配置 INKWASH_API_KEY 或 INKWASH_API_KEY_FILE
 
 pnpm install
 pnpm dev
@@ -44,14 +44,14 @@ pnpm dev
 ### Compose 部署
 
 1. 在 `.env` 设置 `PUBLIC_BASE_URL` 为浏览器实际访问的站点根地址。使用登录门禁时填写 OAuth 凭据、至少 32 个字符的随机 `SESSION_SECRET`，并设 `AUTH_REQUIRED=true`。生产环境要公开匿名使用时，显式设置 `AUTH_REQUIRED=false` 与 `ALLOW_ANONYMOUS=true`。
-2. 填写自己的 `DEAI_UPSTREAM_BASE_URL`。密钥可通过 `DEAI_API_KEY` 提供，或在 `DEAI_API_KEY_FILE` 填写宿主机普通文件的绝对路径。Compose 将该文件只读挂载到网关的 `/run/secrets/deai_api_key`。文件权限需要允许容器内的 `node` 用户读取，推荐单独授予该用户读权限。使用内联密钥时将文件路径留空。
+2. 填写自己的 `INKWASH_UPSTREAM_BASE_URL`。密钥可通过 `INKWASH_API_KEY` 提供，或在 `INKWASH_API_KEY_FILE` 填写宿主机普通文件的绝对路径。Compose 将该文件只读挂载到网关的 `/run/secrets/inkwash_api_key`。文件权限需要允许容器内的 `node` 用户读取，推荐单独授予该用户读权限。使用内联密钥时将文件路径留空。
 3. 执行 `docker compose up -d --build`。默认 Web 端口为 18380，可用 `WEB_PORT` 更改。网关只在 Compose 网络内提供服务。请求 `/api/health` 检查本地进程，请求 `/api/capabilities` 查看鉴权和上游配置状态。
 
-Nginx 根据实际连接地址重建转发头。Compose 为 Web 容器保留固定地址，网关只信任该地址。如果默认网段与已有网络冲突，成对设置 `DEAI_PROXY_SUBNET` 和其中的 `DEAI_PROXY_IP`。宿主机直连模式的 `TRUST_PROXY` 默认为 false。若前面还有独立的 TLS 入口，按其固定来源配置 Nginx real-IP 信任链，并在 TLS 入口设置页面的 HSTS。网关对 HTTPS 站点响应的 HSTS 有效期由 `HSTS_MAX_AGE_SEC` 指定，0 表示关闭。
+Nginx 根据实际连接地址重建转发头。Compose 为 Web 容器保留固定地址，网关只信任该地址。如果默认网段与已有网络冲突，成对设置 `INKWASH_PROXY_SUBNET` 和其中的 `INKWASH_PROXY_IP`。宿主机直连模式的 `TRUST_PROXY` 默认为 false。若前面还有独立的 TLS 入口，按其固定来源配置 Nginx real-IP 信任链，并在 TLS 入口设置页面的 HSTS。网关对 HTTPS 站点响应的 HSTS 有效期由 `HSTS_MAX_AGE_SEC` 指定，0 表示关闭。
 
-浏览器直连额外的局域网供应商时，可在 `DEAI_CSP_CONNECT_SRC` 中填写可信 Origin，以空格分隔。Web 容器启动时将其加入 Nginx 的 `connect-src`。HTTPS 页面宜使用 HTTPS 供应商端点，浏览器仍会执行混合内容检查。
+浏览器直连额外的局域网供应商时，可在 `INKWASH_CSP_CONNECT_SRC` 中填写可信 Origin，以空格分隔。Web 容器启动时将其加入 Nginx 的 `connect-src`。HTTPS 页面宜使用 HTTPS 供应商端点，浏览器仍会执行混合内容检查。
 
-每个网关进程独立维护任务与预算。`DEAI_MAX_CONCURRENCY` 和 `DEAI_MAX_QUEUE_DEPTH` 控制全局运行数与等待位，`DEAI_ACTOR_MAX_CONCURRENT` 和 `DEAI_ACTOR_MAX_QUEUED` 控制单个用户或匿名会话的运行数与等待位。`DEAI_GLOBAL_REQUESTS_PER_MINUTE` 限制每分钟启动的上游请求数，远端预热也受调度约束。默认全局只执行一项上游工作。扫描、精修、整章改写分别使用 `DEAI_SCAN_TIMEOUT_MS`、`DEAI_SURGICAL_TIMEOUT_MS`、`DEAI_REWRITE_TIMEOUT_MS`。
+每个网关进程独立维护任务与预算。`INKWASH_MAX_CONCURRENCY` 和 `INKWASH_MAX_QUEUE_DEPTH` 控制全局运行数与等待位，`INKWASH_ACTOR_MAX_CONCURRENT` 和 `INKWASH_ACTOR_MAX_QUEUED` 控制单个用户或匿名会话的运行数与等待位。`INKWASH_GLOBAL_REQUESTS_PER_MINUTE` 限制每分钟启动的上游请求数，远端预热也受调度约束。默认全局只执行一项上游工作。扫描、精修、整章改写分别使用 `INKWASH_SCAN_TIMEOUT_MS`、`INKWASH_SURGICAL_TIMEOUT_MS`、`INKWASH_REWRITE_TIMEOUT_MS`。
 
 改写任务、客户端操作编号和待完成的 OAuth 登录事务都保存在进程内。已完成任务可在 30 分钟内按原编号查询。网关重启后，已有任务和幂等记录无法恢复，登录中的用户需要重新发起授权。
 

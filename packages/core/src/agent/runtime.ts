@@ -11,8 +11,8 @@ import {
   GetArticleStateArgsSchema,
   PatchParagraphsArgsSchema,
   ReplaceArticleArgsSchema,
-  RunDeaiPatchArgsSchema,
-  RunDeaiRewriteArgsSchema,
+  RunInkwashPatchArgsSchema,
+  RunInkwashRewriteArgsSchema,
   ScanArticleArgsSchema,
   type AgentExecutionMode,
   type AgentToolName,
@@ -56,12 +56,12 @@ export interface AgentToolExecutor {
     args: ReturnType<typeof ReplaceArticleArgsSchema.parse>,
     ctx: AgentToolContext,
   ) => Promise<ToolExecutionOutcome>;
-  run_deai_rewrite: (
-    args: ReturnType<typeof RunDeaiRewriteArgsSchema.parse>,
+  run_inkwash_rewrite: (
+    args: ReturnType<typeof RunInkwashRewriteArgsSchema.parse>,
     ctx: AgentToolContext,
   ) => Promise<ToolExecutionOutcome>;
-  run_deai_patch: (
-    args: ReturnType<typeof RunDeaiPatchArgsSchema.parse>,
+  run_inkwash_patch: (
+    args: ReturnType<typeof RunInkwashPatchArgsSchema.parse>,
     ctx: AgentToolContext,
   ) => Promise<ToolExecutionOutcome>;
 }
@@ -91,8 +91,8 @@ export interface AgentRunOptions {
 const MUTATING_OR_GPU_TOOLS = new Set<AgentToolName>([
   'patch_paragraphs',
   'replace_article',
-  'run_deai_rewrite',
-  'run_deai_patch',
+  'run_inkwash_rewrite',
+  'run_inkwash_patch',
 ]);
 
 function parseAndValidateArgs(name: AgentToolName, rawJson: string): unknown {
@@ -112,10 +112,10 @@ function parseAndValidateArgs(name: AgentToolName, rawJson: string): unknown {
       return PatchParagraphsArgsSchema.parse(raw);
     case 'replace_article':
       return ReplaceArticleArgsSchema.parse(raw);
-    case 'run_deai_rewrite':
-      return RunDeaiRewriteArgsSchema.parse(raw);
-    case 'run_deai_patch':
-      return RunDeaiPatchArgsSchema.parse(raw);
+    case 'run_inkwash_rewrite':
+      return RunInkwashRewriteArgsSchema.parse(raw);
+    case 'run_inkwash_patch':
+      return RunInkwashPatchArgsSchema.parse(raw);
   }
 }
 
@@ -125,14 +125,14 @@ function scopeRejection(
   scope: AgentToolContext['scope'],
 ): string | null {
   if (!scope) return null;
-  if (name === 'replace_article' || name === 'run_deai_rewrite') {
-    return '本轮仅允许修改所选段落，已拒绝全文修改。请使用 patch_paragraphs 或 run_deai_patch。';
+  if (name === 'replace_article' || name === 'run_inkwash_rewrite') {
+    return '本轮仅允许修改所选段落，已拒绝全文修改。请使用 patch_paragraphs 或 run_inkwash_patch。';
   }
   const ranges =
     name === 'patch_paragraphs'
       ? (args as ReturnType<typeof PatchParagraphsArgsSchema.parse>).patches
-      : name === 'run_deai_patch'
-        ? (args as ReturnType<typeof RunDeaiPatchArgsSchema.parse>).segments
+      : name === 'run_inkwash_patch'
+        ? (args as ReturnType<typeof RunInkwashPatchArgsSchema.parse>).segments
         : [];
   const allowed = new Set(scope.allowedParagraphs);
   for (const range of ranges) {
@@ -173,7 +173,7 @@ function historyToLlmMessages(history: ChatTurn[]): LlmMessage[] {
 
 /**
  * Multi-step frontend AI-Agent runtime: streams assistant output + reasoning, validates
- * and executes tools against the local Git document repository and gateway De-AI relay,
+ * and executes tools against the local Git document repository and gateway Inkwash relay,
  * supports auto-loop (optionally capped by maxLoopSteps; 0 = uncapped) and step-by-step human approval.
  */
 export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> {
@@ -241,7 +241,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
       latestScan: head.scanReport,
       knownEntities: project.knownEntities,
     });
-    const tools = getAgentToolSpecs(project.policy.deaiMode);
+    const tools = getAgentToolSpecs(project.policy.inkwashMode);
 
     let stepText = '';
     let stepReasoning = '';
@@ -331,10 +331,10 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
       emit();
 
       // Enforce llm-only mode policy at runtime even if the model ignores system prompt
-      const currentMode = getProject().policy.deaiMode;
+      const currentMode = getProject().policy.inkwashMode;
       if (
         currentMode === 'llm-only' &&
-        (toolName === 'run_deai_rewrite' || toolName === 'run_deai_patch')
+        (toolName === 'run_inkwash_rewrite' || toolName === 'run_inkwash_patch')
       ) {
         record.status = 'rejected';
         record.error = '当前为 llm-only（纯 Agent 模式），已拦截云端改写接口调用';
@@ -452,15 +452,15 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
               toolContext,
             );
             break;
-          case 'run_deai_rewrite':
-            outcome = await executor.run_deai_rewrite(
-              validatedArgs as ReturnType<typeof RunDeaiRewriteArgsSchema.parse>,
+          case 'run_inkwash_rewrite':
+            outcome = await executor.run_inkwash_rewrite(
+              validatedArgs as ReturnType<typeof RunInkwashRewriteArgsSchema.parse>,
               toolContext,
             );
             break;
-          case 'run_deai_patch':
-            outcome = await executor.run_deai_patch(
-              validatedArgs as ReturnType<typeof RunDeaiPatchArgsSchema.parse>,
+          case 'run_inkwash_patch':
+            outcome = await executor.run_inkwash_patch(
+              validatedArgs as ReturnType<typeof RunInkwashPatchArgsSchema.parse>,
               toolContext,
             );
             break;

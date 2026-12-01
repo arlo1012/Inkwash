@@ -148,7 +148,7 @@ export function MarginBalloons({
 
   return (
     <div
-      className="deai-margin-col"
+      className="inkwash-margin-col"
       data-mode={mode}
       style={{ minHeight: height }}
       aria-label="页边批注"
@@ -160,7 +160,7 @@ export function MarginBalloons({
             if (el) itemRefs.current.set(e.id, el);
             else itemRefs.current.delete(e.id);
           }}
-          className="deai-margin-slot"
+          className="inkwash-margin-slot"
           data-placed={tops[e.id] !== undefined ? 'true' : 'false'}
           style={{ transform: `translateY(${tops[e.id] ?? 0}px)` }}
         >
@@ -170,7 +170,7 @@ export function MarginBalloons({
       {active && (
         <div
           ref={popRef}
-          className="deai-margin-pop"
+          className="inkwash-margin-pop"
           style={{ top: popTop ?? tops[active.id] ?? 0 }}
           onMouseDown={(ev) => ev.stopPropagation()}
         >

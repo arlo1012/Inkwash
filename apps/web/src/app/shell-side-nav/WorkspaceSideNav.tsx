@@ -1,10 +1,15 @@
 import { memo, useState } from 'react';
-import { Cog6ToothIcon, SparklesIcon, UserCircleIcon } from '@heroicons/react/24/outline';
+import {
+  Cog6ToothIcon,
+  ShieldCheckIcon,
+  SparklesIcon,
+  UserCircleIcon,
+} from '@heroicons/react/24/outline';
 import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Icon } from '@astryxdesign/core/Icon';
 import { NavIcon } from '@astryxdesign/core/NavIcon';
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
-import type { GatewayCapabilities, ProjectMeta } from '@deai-studio/core';
+import type { GatewayCapabilities, ProjectMeta } from '@inkwash/core';
 import type { ProjectGroup } from '../../infra/storage/db';
 import type { SettingsPanelId } from '../settings-dialog/registry';
 import { NameDialog, type NameDialogRequest } from './NameDialog';
@@ -45,6 +50,7 @@ export interface WorkspaceSideNavProps {
   onMoveProjectToGroup: (projectId: string, groupId: string | null) => void;
   onOpenSettings: (panel: SettingsPanelId) => void;
   onRequireLogin: () => void;
+  onOpenAdmin?: () => void;
 }
 
 const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: WorkspaceSideNavProps) {
@@ -60,6 +66,7 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
     onNewSessionInGroup,
     onOpenSettings,
     onRequireLogin,
+    onOpenAdmin,
   } = props;
   const hasEnabledOAuth = capabilities.oauthProviders.some((p) => p.enabled);
   const hasAnyLogin = hasEnabledOAuth || capabilities.passcodeEnabled;
@@ -103,7 +110,7 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
         defaultWidth: 256,
         minWidth: 210,
         maxWidth: 340,
-        autoSaveId: 'deai-studio-sidenav-width',
+        autoSaveId: 'inkwash-sidenav-width',
       }}
       header={
         <SideNavHeading
@@ -113,6 +120,13 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
       }
       footer={
         <SideNavSection title="设置与账号" isHeaderHidden>
+          {capabilities.isAdmin && onOpenAdmin && (
+            <SideNavItem
+              label="管理后台"
+              icon={ShieldCheckIcon}
+              onClick={onOpenAdmin}
+            />
+          )}
           <SideNavItem
             label="业务设置"
             icon={Cog6ToothIcon}
@@ -120,7 +134,11 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
           />
           {capabilities.user ? (
             <SideNavItem
-              label={capabilities.user.name}
+              label={
+                capabilities.credits
+                  ? `${capabilities.user.name} · ${capabilities.credits.balance}分${capabilities.credits.checkedInToday ? '' : ' (可签)'}`
+                  : capabilities.user.name
+              }
               icon={UserCircleIcon}
               onClick={() => onOpenSettings('account')}
             />

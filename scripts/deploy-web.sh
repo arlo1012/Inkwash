@@ -8,10 +8,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TARGET="${DEAI_WEB_DEPLOY_DIR:-/var/www/inkwash}"
+TARGET="${INKWASH_WEB_DEPLOY_DIR:-/var/www/inkwash}"
 
 if [[ "${SKIP_BUILD:-}" != "1" ]]; then
-  (cd "$ROOT" && pnpm --filter @deai-studio/core build && pnpm --filter @deai-studio/web build)
+  (cd "$ROOT" && pnpm --filter @inkwash/core build && pnpm --filter @inkwash/web build)
 fi
 
 DIST="$ROOT/apps/web/dist"

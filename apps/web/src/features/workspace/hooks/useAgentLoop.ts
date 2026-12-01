@@ -19,8 +19,8 @@ import {
   type ScanReport,
   type ToolCallRecord,
   type WorkspaceProject,
-} from '@deai-studio/core';
-import type { DeaiActionResult } from './useDeaiActions';
+} from '@inkwash/core';
+import type { InkwashActionResult } from './useInkwashActions';
 
 /** Loose shape of the per-step tool context provided by the core runtime. */
 interface ToolCtx {
@@ -99,11 +99,11 @@ export function useAgentLoop(params: {
     force?: boolean;
     linkedTurnId?: string;
     signal?: AbortSignal;
-  }) => Promise<DeaiActionResult>;
+  }) => Promise<InkwashActionResult>;
   executeEnginePatch: (
     ranges: ParagraphRange[],
     opts?: { aggressive?: boolean; bestOf?: number; linkedTurnId?: string; signal?: AbortSignal },
-  ) => Promise<DeaiActionResult>;
+  ) => Promise<InkwashActionResult>;
   handleGatewayError: (err: unknown) => string;
   onOpenProviderSettings: () => void;
   onErrorToast: (msg: string) => void;
@@ -336,13 +336,13 @@ export function useAgentLoop(params: {
             contentForModel: `已保存为新版本（${head.charCount}→${committed.revision.charCount} 字）。${fidelityDiff.summaryLines.length ? `保真预警：${fidelityDiff.summaryLines.join('；')}` : '保真检查正常。'}`,
           };
         },
-        run_deai_rewrite: async (args) => {
+        run_inkwash_rewrite: async (args) => {
           if (scope) {
             return {
               ok: false,
               summary: '本轮限定了段落范围，禁止整章改写',
               contentForModel:
-                '用户本轮限定了段落范围，禁止整章改写。请改用 run_deai_patch 或 patch_paragraphs 处理所选段落。',
+                '用户本轮限定了段落范围，禁止整章改写。请改用 run_inkwash_patch 或 patch_paragraphs 处理所选段落。',
               error: '超出范围',
             };
           }
@@ -364,7 +364,7 @@ export function useAgentLoop(params: {
             return { ok: false, summary: msg, contentForModel: `整章精修失败：${msg}`, error: msg };
           }
         },
-        run_deai_patch: async (args, ctx?: ToolCtx) => {
+        run_inkwash_patch: async (args, ctx?: ToolCtx) => {
           const cur = projectRef.current!;
           const mapped = mapRangesToHead(cur, ctx?.stepBaseRevisionId, args.segments);
           if (!mapped) {

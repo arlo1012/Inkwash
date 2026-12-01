@@ -1,13 +1,13 @@
 /* Styles used only by DiskSyncBar.tsx. */
 
-.deai-sync-control {
+.inkwash-sync-control {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
 }
 
-.deai-sync-menu-header {
+.inkwash-sync-menu-header {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -15,7 +15,7 @@
   border-bottom: 1px solid var(--color-border);
 }
 
-.deai-sync-menu-path {
+.inkwash-sync-menu-path {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12.5px;
   line-height: 1.4;
@@ -25,7 +25,7 @@
   white-space: nowrap;
 }
 
-.deai-sync-menu-meta {
+.inkwash-sync-menu-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -35,7 +35,7 @@
   color: var(--color-text-secondary);
 }
 
-.deai-disk-sync-banner {
+.inkwash-disk-sync-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -48,14 +48,14 @@
   flex-shrink: 0;
 }
 
-.deai-sync-banner-text {
+.inkwash-sync-banner-text {
   font-size: 13px;
   font-weight: 500;
   color: var(--color-text-yellow);
   white-space: nowrap;
 }
 
-.deai-sync-banner-path {
+.inkwash-sync-banner-path {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -64,16 +64,16 @@
 }
 
 @container workspace (max-width: 767px) {
-  .deai-disk-sync-banner {
+  .inkwash-disk-sync-banner {
     padding: 6px 12px;
   }
-  .deai-sync-banner-path {
+  .inkwash-sync-banner-path {
     display: none;
   }
 }
 
 @media (forced-colors: active) {
-  .deai-disk-sync-banner {
+  .inkwash-disk-sync-banner {
     border-bottom-color: CanvasText;
   }
 }

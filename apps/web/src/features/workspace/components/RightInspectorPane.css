@@ -2,9 +2,9 @@
 
 /* ============================================================================
  * Unified Right Inspector Sidebar (AI Assistant)
- * Inherits the subtle ChatGPT-style chat surface from .deai-inspector-pane.
+ * Inherits the subtle ChatGPT-style chat surface from .inkwash-inspector-pane.
  * ============================================================================ */
-.deai-inspector-shell {
+.inkwash-inspector-shell {
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -13,11 +13,11 @@
   background-color: transparent;
 }
 
-.deai-inspector-shell .deai-pane-topbar {
+.inkwash-inspector-shell .inkwash-pane-topbar {
   background-color: transparent;
 }
 
-.deai-inspector-single-body {
+.inkwash-inspector-single-body {
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -26,7 +26,7 @@
   overflow: hidden;
 }
 
-.deai-inspector-tabpane {
+.inkwash-inspector-tabpane {
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -34,7 +34,7 @@
 }
 
 /* Keep long thread titles from pushing the header icons out. */
-.deai-inspector-thread-title {
+.inkwash-inspector-thread-title {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -43,7 +43,7 @@
   color: var(--color-text-secondary);
 }
 
-.deai-inspector-thread-title::before {
+.inkwash-inspector-thread-title::before {
   content: '·';
   margin-right: 6px;
 }

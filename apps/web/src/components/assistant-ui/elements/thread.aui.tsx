@@ -131,9 +131,9 @@ export type ThreadComponents = {
     | undefined;
   TaskGroup?: ComponentType<{ group: ThreadGroupPart }> | undefined;
   ComposerExtra?: ComponentType | undefined;
-  /** deai: rendered in the docked footer above the composer (approval, context, quick actions). */
+  /** inkwash: rendered in the docked footer above the composer (approval, context, quick actions). */
   FooterExtra?: ComponentType | undefined;
-  /** deai: rendered under each assistant message's parts (linked versions, run errors). */
+  /** inkwash: rendered under each assistant message's parts (linked versions, run errors). */
   AssistantMessageFooter?: ComponentType | undefined;
 };
 
@@ -170,7 +170,7 @@ const taskAwareGroupBy = (
 export type ThreadProps = {
   components?: ThreadComponents | undefined;
   autoFocus?: boolean | undefined;
-  /** deai: composer placeholder. */
+  /** inkwash: composer placeholder. */
   placeholder?: string | undefined;
 };
 

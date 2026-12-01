@@ -5,7 +5,7 @@ import {
   WorkspaceProjectSchema,
   type HiddenWorkspaceConfig,
   type WorkspaceProject,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import { z } from 'zod';
 import { queryHandlePermission } from './localFs';
 import { getActiveThread, normalizeBook, type ChatBook } from '../../features/chat/chatThreads';
@@ -41,29 +41,32 @@ async function writeJsonToDir(
 }
 
 /**
- * Persistence engine for optional relative hidden workspace directory (default `.deai-studio/`).
+ * Persistence engine for optional relative hidden workspace directory (default `.inkwash/`).
  * Stores:
- *  - `.deai-studio/project.json` (shared policy, shared entities, extension filters, sync mode)
- *  - `.deai-studio/docs/<docSlug>/vcs.json` (isolated per-file Git DAG, scans, fidelity diffs)
- *  - `.deai-studio/docs/<docSlug>/chat.json` (isolated per-file AI chat history)
+ *  - `.inkwash/project.json` (shared policy, shared entities, extension filters, sync mode)
+ *  - `.inkwash/docs/<docSlug>/vcs.json` (isolated per-file Git DAG, scans, fidelity diffs)
+ *  - `.inkwash/docs/<docSlug>/chat.json` (isolated per-file AI chat history)
  */
 export async function loadHiddenProjectConfig(
   rootDir: FsDirectoryHandle,
-  hiddenDirName = '.deai-studio',
+  hiddenDirName = '.inkwash',
 ): Promise<HiddenWorkspaceConfig | null> {
-  try {
-    const raw = await readJsonFromDir(rootDir, [hiddenDirName, 'project.json']);
-    const parsed = HiddenWorkspaceConfigSchema.safeParse(raw);
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
+  for (const candidate of hiddenDirName === '.inkwash' ? ['.inkwash', '.deai-studio'] : [hiddenDirName]) {
+    try {
+      const raw = await readJsonFromDir(rootDir, [candidate, 'project.json']);
+      const parsed = HiddenWorkspaceConfigSchema.safeParse(raw);
+      if (parsed.success) return parsed.data;
+    } catch {
+      // Try next candidate
+    }
   }
+  return null;
 }
 
 export async function saveHiddenProjectConfig(
   rootDir: FsDirectoryHandle,
   config: HiddenWorkspaceConfig,
-  hiddenDirName = '.deai-studio',
+  hiddenDirName = '.inkwash',
 ): Promise<void> {
   try {
     await writeJsonToDir(rootDir, [hiddenDirName, 'project.json'], config);
@@ -75,32 +78,35 @@ export async function saveHiddenProjectConfig(
 export async function loadHiddenDocumentVcs(
   rootDir: FsDirectoryHandle,
   relativePath: string,
-  hiddenDirName = '.deai-studio',
+  hiddenDirName = '.inkwash',
 ): Promise<WorkspaceProject | null> {
-  try {
-    const slug = hiddenDocStorageId(relativePath);
-    const raw = await readJsonFromDir(rootDir, [hiddenDirName, 'docs', slug, 'vcs.json']);
-    const parsed = WorkspaceProjectSchema.safeParse(raw);
-    if (!parsed.success) {
-      // Never let a later save overwrite an unreadable history: keep a copy next to it (W06).
-      await writeJsonToDir(
-        rootDir,
-        [hiddenDirName, 'docs', slug, `vcs.invalid-${Date.now()}.json`],
-        raw,
-      ).catch(() => undefined);
-      return null;
+  const slug = hiddenDocStorageId(relativePath);
+  for (const candidate of hiddenDirName === '.inkwash' ? ['.inkwash', '.deai-studio'] : [hiddenDirName]) {
+    try {
+      const raw = await readJsonFromDir(rootDir, [candidate, 'docs', slug, 'vcs.json']);
+      const parsed = WorkspaceProjectSchema.safeParse(raw);
+      if (!parsed.success) {
+        // Never let a later save overwrite an unreadable history: keep a copy next to it (W06).
+        await writeJsonToDir(
+          rootDir,
+          [candidate, 'docs', slug, `vcs.invalid-${Date.now()}.json`],
+          raw,
+        ).catch(() => undefined);
+        return null;
+      }
+      return parsed.data;
+    } catch {
+      // Try next candidate
     }
-    return parsed.data;
-  } catch {
-    return null;
   }
+  return null;
 }
 
 export async function saveHiddenDocumentVcs(
   rootDir: FsDirectoryHandle,
   relativePath: string,
   doc: WorkspaceProject,
-  hiddenDirName = '.deai-studio',
+  hiddenDirName = '.inkwash',
 ): Promise<void> {
   try {
     const slug = hiddenDocStorageId(relativePath);
@@ -118,38 +124,42 @@ export interface HiddenChatRecord {
 export async function loadHiddenDocumentChat(
   rootDir: FsDirectoryHandle,
   relativePath: string,
-  hiddenDirName = '.deai-studio',
+  hiddenDirName = '.inkwash',
 ): Promise<HiddenChatRecord | null> {
-  try {
-    const slug = hiddenDocStorageId(relativePath);
-    const raw = await readJsonFromDir(rootDir, [hiddenDirName, 'docs', slug, 'chat.json']);
-    // v1 stored a bare array; v2 { updatedAt, turns } (W15); v3 adds `book` with every conversation.
-    if (Array.isArray(raw)) {
-      const parsed = z.array(ChatTurnSchema).safeParse(raw);
-      return parsed.success
-        ? { book: normalizeBook({ turns: parsed.data }), updatedAt: null }
-        : null;
+  const slug = hiddenDocStorageId(relativePath);
+  for (const candidate of hiddenDirName === '.inkwash' ? ['.inkwash', '.deai-studio'] : [hiddenDirName]) {
+    try {
+      const raw = await readJsonFromDir(rootDir, [candidate, 'docs', slug, 'chat.json']);
+      // v1 stored a bare array; v2 { updatedAt, turns } (W15); v3 adds `book` with every conversation.
+      if (Array.isArray(raw)) {
+        const parsed = z.array(ChatTurnSchema).safeParse(raw);
+        if (parsed.success) {
+          return { book: normalizeBook({ turns: parsed.data }), updatedAt: null };
+        }
+        continue;
+      }
+      const parsed = z
+        .object({
+          updatedAt: z.string(),
+          turns: z.array(ChatTurnSchema).optional(),
+          book: z.unknown(),
+        })
+        .safeParse(raw);
+      if (parsed.success) {
+        return { book: normalizeBook(parsed.data), updatedAt: parsed.data.updatedAt };
+      }
+    } catch {
+      // Try next candidate
     }
-    const parsed = z
-      .object({
-        updatedAt: z.string(),
-        turns: z.array(ChatTurnSchema).optional(),
-        book: z.unknown(),
-      })
-      .safeParse(raw);
-    return parsed.success
-      ? { book: normalizeBook(parsed.data), updatedAt: parsed.data.updatedAt }
-      : null;
-  } catch {
-    return null;
   }
+  return null;
 }
 
 export async function saveHiddenDocumentChat(
   rootDir: FsDirectoryHandle,
   relativePath: string,
   book: ChatBook,
-  hiddenDirName = '.deai-studio',
+  hiddenDirName = '.inkwash',
   updatedAt: string = new Date().toISOString(),
 ): Promise<void> {
   try {

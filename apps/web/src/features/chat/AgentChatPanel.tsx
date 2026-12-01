@@ -13,10 +13,10 @@ import {
   type AgentExecutionMode,
   type ApprovalDecision,
   type ChatTurn,
-  type DeaiPolicyConfig,
+  type InkwashPolicyConfig,
   type ProviderProfile,
   type ToolCallRecord,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import { Thread } from '@/components/assistant-ui/elements/thread.aui';
 import { ThreadList } from '@/components/assistant-ui/elements/thread-list.aui';
 import { Button } from '@/components/ui/button';
@@ -25,13 +25,13 @@ import { ApprovalCard } from './ApprovalCard';
 import {
   AssistantMessageFooter,
   ChatTurnLookupContext,
-  DeaiToolFallback,
-  DeaiWelcome,
+  InkwashToolFallback,
+  InkwashWelcome,
   type ChatTurnLookup,
 } from './AssistantParts';
 import type { ChatBook } from './chatThreads';
-import { DeaiModelSelector } from './DeaiModelSelector';
-import { useDeaiChatRuntime } from './useDeaiChatRuntime';
+import { InkwashModelSelector } from './InkwashModelSelector';
+import { useInkwashChatRuntime } from './useInkwashChatRuntime';
 import { useStableCallbacks } from '../../lib/useStableCallbacks';
 import './AgentChatPanel.css';
 
@@ -41,7 +41,7 @@ export interface AgentChatPanelProps {
   book: ChatBook;
   isRunning: boolean;
   isBusy: boolean;
-  policy: DeaiPolicyConfig;
+  policy: InkwashPolicyConfig;
   executionMode: AgentExecutionMode;
   activeProfile: ProviderProfile;
   profiles: ProviderProfile[];
@@ -128,7 +128,7 @@ const AgentChatPanelInner = memo(function AgentChatPanelInner(props: AgentChatPa
   } = props;
   const rootRef = useRef<HTMLDivElement | null>(null);
 
-  const runtime = useDeaiChatRuntime({
+  const runtime = useInkwashChatRuntime({
     turns,
     book,
     isRunning,
@@ -179,8 +179,8 @@ const AgentChatPanelInner = memo(function AgentChatPanelInner(props: AgentChatPa
   latest.current = { props, hasContext, contextLabel };
   const components = useMemo(
     () => ({
-      Welcome: DeaiWelcome,
-      ToolFallback: DeaiToolFallback,
+      Welcome: InkwashWelcome,
+      ToolFallback: InkwashToolFallback,
       AssistantMessageFooter,
       FooterExtra: () => <FooterExtra get={() => latest.current} />,
       ComposerExtra: () => <ComposerExtra get={() => latest.current} />,
@@ -192,7 +192,7 @@ const AgentChatPanelInner = memo(function AgentChatPanelInner(props: AgentChatPa
     <AssistantRuntimeProvider runtime={runtime}>
       <ChatTurnLookupContext.Provider value={lookup}>
         <TooltipProvider delayDuration={300}>
-          <div ref={rootRef} className="aui-root deai-chat-root">
+          <div ref={rootRef} className="aui-root inkwash-chat-root">
             <ComposerBridge draft={draft} focusToken={focusToken} onDraftChange={onDraftChange} />
             {isHistoryOpen ? (
               <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto tw:p-3">
@@ -261,7 +261,7 @@ const FooterExtra: FC<{ get: () => SlotState }> = ({ get }) => {
         {
           label: '自动处理',
           icon: WandSparklesIcon,
-          prompt: `请严格按照当前模式（${policy.deaiMode}）与档位（${policy.targetLevel}）执行多轮检测与优化，每轮反馈结果并复检直到达标。`,
+          prompt: `请严格按照当前模式（${policy.inkwashMode}）与档位（${policy.targetLevel}）执行多轮检测与优化，每轮反馈结果并复检直到达标。`,
         },
         {
           label: '核对硬伤',
@@ -324,7 +324,7 @@ const ComposerExtra: FC<{ get: () => SlotState }> = ({ get }) => {
   const auto = props.executionMode === 'auto';
   return (
     <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-1">
-      <DeaiModelSelector
+      <InkwashModelSelector
         profiles={props.profiles}
         activeProfile={props.activeProfile}
         onSelect={props.onSelectModel}

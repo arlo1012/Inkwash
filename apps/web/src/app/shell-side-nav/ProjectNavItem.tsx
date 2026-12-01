@@ -16,7 +16,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { SideNavItem, useSideNavCollapse } from '@astryxdesign/core/SideNav';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import type { ProjectMeta } from '@deai-studio/core';
+import type { ProjectMeta } from '@inkwash/core';
 import type { ProjectGroup } from '../../infra/storage/db';
 import { formatRelativeTime } from './projectGroupOps';
 
@@ -170,7 +170,7 @@ export function ProjectNavItem({
     if (!canAssignToManualProject) return;
     e.stopPropagation();
     e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('application/x-deai-project', project.id);
+    e.dataTransfer.setData('application/x-inkwash-project', project.id);
     e.dataTransfer.setData('text/plain', project.title);
     onDragStartProject?.(project.id, groupId);
   };
@@ -207,7 +207,7 @@ export function ProjectNavItem({
         onOpenChange={setIsContextMenuOpen}
       >
         <div
-          className="deai-project-row"
+          className="inkwash-project-row"
           draggable={canAssignToManualProject && !isAnyMenuOpen}
           data-selected={isSelected || undefined}
           data-workspace={isWorkspaceNode || undefined}
@@ -220,27 +220,27 @@ export function ProjectNavItem({
           <button
             ref={primaryRef}
             type="button"
-            className="deai-item-btn"
+            className="inkwash-item-btn"
             aria-current={isSelected ? 'page' : undefined}
             onClick={onSelect}
           >
             {LeadingIcon && (
               <LeadingIcon
-                className="deai-item-icon"
+                className="inkwash-item-icon"
                 data-kind={project.sourceType}
                 aria-hidden="true"
               />
             )}
-            <span className="deai-item-title">{project.title}</span>
+            <span className="inkwash-item-title">{project.title}</span>
           </button>
 
-          <div className="deai-row-trailing">
+          <div className="inkwash-row-trailing">
             {relativeTime && (
-              <time className="deai-item-time" dateTime={project.updatedAt}>
+              <time className="inkwash-item-time" dateTime={project.updatedAt}>
                 {relativeTime}
               </time>
             )}
-            <div className="deai-nav-row-actions">
+            <div className="inkwash-nav-row-actions">
               <IconButton
                 size="sm"
                 variant="ghost"

@@ -4,7 +4,7 @@ import {
   computeLosslessFingerprint,
   type ProjectMeta,
   type WorkspaceProject,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import {
   buildTreeFromFileMap,
   pickLocalDirectory,

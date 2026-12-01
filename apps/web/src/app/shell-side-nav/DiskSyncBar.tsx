@@ -13,7 +13,7 @@ import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Popover } from '@astryxdesign/core/Popover';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Text } from '@astryxdesign/core/Text';
-import type { ProjectMeta } from '@deai-studio/core';
+import type { ProjectMeta } from '@inkwash/core';
 import type { LocalFsPermissionStatus } from '../../features/workspace/hooks/useLocalFsBridge';
 import './DiskSyncBar.css';
 
@@ -64,7 +64,7 @@ export function DiskSyncControl({
             <Text type="body" weight="semibold">
               只读导入模式
             </Text>
-            <div className="deai-sync-menu-path" title={targetLabel}>
+            <div className="inkwash-sync-menu-path" title={targetLabel}>
               {targetLabel}
             </div>
             <Text type="body" color="secondary">
@@ -86,11 +86,11 @@ export function DiskSyncControl({
 
   const statusText = isDirtyAgainstDisk ? '待写回本地' : '已同步';
   const menuHeader = (
-    <div className="deai-sync-menu-header">
-      <div className="deai-sync-menu-path" title={targetLabel}>
+    <div className="inkwash-sync-menu-header">
+      <div className="inkwash-sync-menu-path" title={targetLabel}>
         {targetLabel}
       </div>
-      <div className="deai-sync-menu-meta">
+      <div className="inkwash-sync-menu-meta">
         <StatusDot variant={isDirtyAgainstDisk ? 'warning' : 'success'} label={statusText} />
         <span>{statusText}</span>
         {meta.useHiddenWorkspace && (
@@ -118,7 +118,7 @@ export function DiskSyncControl({
 
   if (isDirtyAgainstDisk) {
     return (
-      <div className="deai-sync-control" role="group" aria-label="本地磁盘同步">
+      <div className="inkwash-sync-control" role="group" aria-label="本地磁盘同步">
         <Button
           label="写回本地"
           size="sm"
@@ -198,11 +198,11 @@ export function DiskSyncBanner({
   const targetLabel = relativePath ?? meta.sourceLabel ?? meta.title;
 
   return (
-    <div className="deai-disk-sync-banner" role="status">
+    <div className="inkwash-disk-sync-banner" role="status">
       <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
         <StatusDot variant="warning" label="需恢复本地授权" />
-        <span className="deai-sync-banner-text">页面刷新后需恢复本地读写授权</span>
-        <span className="deai-mono deai-sync-banner-path" title={targetLabel}>
+        <span className="inkwash-sync-banner-text">页面刷新后需恢复本地读写授权</span>
+        <span className="inkwash-mono inkwash-sync-banner-path" title={targetLabel}>
           {targetLabel}
         </span>
       </HStack>

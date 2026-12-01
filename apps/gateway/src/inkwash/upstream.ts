@@ -1,0 +1,428 @@
+import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
+import type {
+  GatewayHealthResponse,
+  GatewayRewriteJobRequest,
+  GatewayScanRequest,
+  GatewaySurgicalBatchRequest,
+  GatewaySurgicalRequest,
+  ModelAuthMode,
+  RawRewriteResponse,
+  RawScanResponse,
+  RawSurgicalBatchResponse,
+} from '@inkwash/core';
+import {
+  RawRewriteResponseSchema,
+  RawScanResponseSchema,
+  RawSurgicalBatchResponseSchema,
+  redactSecret,
+} from '@inkwash/core';
+import type { GatewayConfig } from '../config.js';
+import type { QueueOptions, SerialTaskQueue } from './task-queue.js';
+
+export class UpstreamError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(message: string, status: number, code: string) {
+    super(message);
+    this.name = 'UpstreamError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export interface UpstreamLogger {
+  warn(obj: Record<string, unknown>, msg: string): void;
+}
+
+function redactJson(value: unknown, secret: string | null): unknown {
+  if (!secret) return value;
+  if (typeof value === 'string') {
+    if (secret.length < 4) return value === secret ? '[REDACTED]' : value;
+    return redactSecret(value, secret);
+  }
+  if (Array.isArray(value)) return value.map((item) => redactJson(item, secret));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        secret.length < 4 ? key : redactSecret(key, secret),
+        redactJson(item, secret),
+      ]),
+    );
+  }
+  return value;
+}
+
+function redactUpstreamText(text: string, secret: string | null): string {
+  const escapedSecret = secret ? JSON.stringify(secret).slice(1, -1) : undefined;
+  return redactSecret(redactSecret(text, secret ?? undefined), escapedSecret);
+}
+
+export interface UpstreamUsage {
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export function extractUpstreamUsage(raw: unknown): UpstreamUsage | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const usage = (raw as Record<string, unknown>).usage;
+  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return undefined;
+  const obj = usage as Record<string, unknown>;
+  const inRaw = obj.prompt_tokens ?? obj.input_tokens;
+  const outRaw = obj.completion_tokens ?? obj.output_tokens;
+  if (
+    typeof inRaw === 'number' &&
+    Number.isFinite(inRaw) &&
+    inRaw >= 0 &&
+    typeof outRaw === 'number' &&
+    Number.isFinite(outRaw) &&
+    outRaw >= 0
+  ) {
+    return { inputTokens: Math.round(inRaw), outputTokens: Math.round(outRaw) };
+  }
+  return undefined;
+}
+
+export class InkwashUpstreamClient {
+  private inFlightHealth: Promise<GatewayHealthResponse> | null = null;
+  private readonly fetchImpl: typeof fetch;
+  private readonly authMode: ModelAuthMode;
+
+  constructor(
+    private readonly config: GatewayConfig['inkwash'],
+    private readonly queue: SerialTaskQueue,
+    fetchImpl?: typeof fetch,
+    private readonly logger?: UpstreamLogger,
+    authMode: ModelAuthMode = 'default',
+  ) {
+    this.fetchImpl = fetchImpl ?? fetch;
+    this.authMode = authMode;
+  }
+
+  get isConfigured(): boolean {
+    if (this.authMode === 'none') {
+      return Boolean(this.config.upstreamBaseUrl);
+    }
+    return Boolean(this.config.upstreamBaseUrl && this.config.apiKey);
+  }
+
+  private requireApiKey(): string | null {
+    if (!this.isConfigured) {
+      this.logger?.warn({ code: 'SERVICE_UNCONFIGURED' }, 'Inkwash backend credentials missing');
+      throw new UpstreamError('去味服务暂未就绪，请联系管理员', 503, 'SERVICE_UNAVAILABLE');
+    }
+    return this.authMode === 'none' ? null : this.config.apiKey!;
+  }
+
+  private async requestJson(
+    path: string,
+    options: {
+      method: 'GET' | 'POST';
+      body?: unknown;
+      requireAuth: boolean;
+      timeoutMs: number;
+      signal?: AbortSignal;
+    },
+  ): Promise<{ data: unknown; elapsedMs: number }> {
+    if (!this.config.upstreamBaseUrl) {
+      throw new UpstreamError('去味服务暂未就绪，请联系管理员', 503, 'SERVICE_UNAVAILABLE');
+    }
+    const url = `${this.config.upstreamBaseUrl}${path}`;
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    const apiKey = options.requireAuth ? this.requireApiKey() : null;
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+
+    const timeoutSignal = AbortSignal.timeout(options.timeoutMs);
+    const combinedSignal = options.signal
+      ? AbortSignal.any([options.signal, timeoutSignal])
+      : timeoutSignal;
+
+    const t0 = performance.now();
+    let res: Response;
+    let rawText = '';
+    try {
+      res = await this.fetchImpl(url, {
+        method: options.method,
+        headers,
+        ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+        redirect: 'follow',
+        signal: combinedSignal,
+      });
+      if (res.ok) rawText = await res.text();
+      else await res.body?.cancel().catch(() => undefined);
+    } catch (err) {
+      const elapsedMs = Math.round(performance.now() - t0);
+      if (options.signal?.aborted) {
+        throw new UpstreamError('请求已取消', 499, 'REQUEST_CANCELLED');
+      }
+      if (
+        timeoutSignal.aborted ||
+        (err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError'))
+      ) {
+        this.logger?.warn(
+          { path, elapsedMs, timeoutMs: options.timeoutMs },
+          'Inkwash request timeout',
+        );
+        throw new UpstreamError('服务响应超时，请稍后重试', 504, 'SERVICE_TIMEOUT');
+      }
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      this.logger?.warn(
+        { path, elapsedMs, err: redactUpstreamText(rawMsg, apiKey) },
+        'Inkwash network failure',
+      );
+      throw new UpstreamError('去味服务暂时不可用，请稍后重试', 502, 'SERVICE_UNAVAILABLE');
+    }
+
+    const elapsedMs = Math.round(performance.now() - t0);
+    if (!res.ok) {
+      this.logger?.warn(
+        {
+          path,
+          status: res.status,
+          elapsedMs,
+        },
+        'Inkwash service returned non-OK status',
+      );
+      if (res.status === 401 || res.status === 403) {
+        throw new UpstreamError('去味服务暂不可用，请联系管理员', 502, 'SERVICE_UNAVAILABLE');
+      }
+      if (res.status === 429) {
+        throw new UpstreamError('当前请求较多，请稍后再试', 429, 'SERVICE_BUSY');
+      }
+      if (res.status >= 400 && res.status < 500) {
+        throw new UpstreamError('请求参数不符合服务要求，请检查正文内容后重试', 400, 'BAD_REQUEST');
+      }
+      throw new UpstreamError('服务处理失败，请稍后重试', 502, 'SERVICE_ERROR');
+    }
+
+    let data: unknown = null;
+    try {
+      // Redact decoded strings so escaped keys are matched and numbers keep their type.
+      if (rawText) data = redactJson(JSON.parse(rawText), apiKey);
+    } catch {
+      data = null;
+    }
+    return { data, elapsedMs };
+  }
+
+  async health(asyncTrigger: boolean, actorId = 'health'): Promise<GatewayHealthResponse> {
+    this.requireApiKey();
+    if (!this.inFlightHealth) {
+      const pending = this.queue.enqueue(
+        `health_${randomUUID()}`,
+        async () => {
+          const { data } = await this.requestJson('/health', {
+            method: 'GET',
+            requireAuth: false,
+            timeoutMs: 240_000,
+          });
+          const serviceObj =
+            data && typeof data === 'object' && !Array.isArray(data)
+              ? (data as Record<string, unknown>)
+              : null;
+          const pickStr = (key: string): string | undefined => {
+            const val = serviceObj?.[key];
+            return typeof val === 'string' && val.trim() ? val.trim().slice(0, 120) : undefined;
+          };
+          const serviceMeta = {
+            ...(pickStr('version') ? { version: pickStr('version') } : {}),
+            ...(pickStr('run_name') ? { runName: pickStr('run_name') } : {}),
+            ...(pickStr('rewriter') ? { rewriter: pickStr('rewriter') } : {}),
+            ...(pickStr('detector') ? { detector: pickStr('detector') } : {}),
+          };
+          return {
+            ok: serviceObj?.status === 'ok',
+            status: 'ready' as const,
+            configured: this.isConfigured,
+            ...(Object.keys(serviceMeta).length ? { service: serviceMeta } : {}),
+          };
+        },
+        { actorId },
+      );
+      this.inFlightHealth = pending;
+      const clear = () => {
+        if (this.inFlightHealth === pending) this.inFlightHealth = null;
+      };
+      void pending.then(clear, clear);
+    }
+    const pending = this.inFlightHealth;
+    if (!asyncTrigger) return pending;
+    // Immediate admission/budget failures reach the caller. Slow prewarming continues
+    // in the bounded queue, and every concurrent caller shares this same task.
+    return Promise.race([
+      pending,
+      new Promise<GatewayHealthResponse>((resolve) => {
+        setImmediate(() =>
+          resolve({ ok: true, status: 'initializing', configured: this.isConfigured }),
+        );
+      }),
+    ]);
+  }
+
+  async scan(
+    taskId: string,
+    payload: GatewayScanRequest,
+    signal?: AbortSignal,
+    options: Omit<QueueOptions, 'signal'> = {},
+  ): Promise<{
+    data: RawScanResponse;
+    elapsedMs: number;
+    queueWaitMs: number;
+    upstreamUsage?: UpstreamUsage;
+  }> {
+    this.requireApiKey();
+    return this.queue.enqueue(
+      taskId,
+      async ({ queueWaitMs }) => {
+        const { data, elapsedMs } = await this.requestJson('/v1/jev/scan', {
+          method: 'POST',
+          body: payload,
+          requireAuth: true,
+          timeoutMs: this.config.scanTimeoutMs,
+          signal,
+        });
+        const upstreamUsage = extractUpstreamUsage(data);
+        const parsed = RawScanResponseSchema.safeParse(data);
+        if (!parsed.success) {
+          this.logger?.warn(
+            { taskId, issues: parsed.error.issues },
+            'Invalid scan response schema',
+          );
+          throw new UpstreamError(
+            '检测服务返回数据异常，请稍后重试',
+            502,
+            'SERVICE_INVALID_RESPONSE',
+          );
+        }
+        return { data: parsed.data, elapsedMs, queueWaitMs, upstreamUsage };
+      },
+      { ...options, signal },
+    );
+  }
+
+  async rewrite(
+    taskId: string,
+    payload: GatewayRewriteJobRequest,
+    signal?: AbortSignal,
+    options: Omit<QueueOptions, 'signal'> = {},
+  ): Promise<{
+    data: RawRewriteResponse;
+    elapsedMs: number;
+    queueWaitMs: number;
+    upstreamUsage?: UpstreamUsage;
+  }> {
+    this.requireApiKey();
+    return this.queue.enqueue(
+      taskId,
+      async ({ queueWaitMs }) => {
+        const { data, elapsedMs } = await this.requestJson('/v1/rewrite', {
+          method: 'POST',
+          body: payload,
+          requireAuth: true,
+          timeoutMs: this.config.rewriteTimeoutMs,
+          signal,
+        });
+        const upstreamUsage = extractUpstreamUsage(data);
+        const parsed = RawRewriteResponseSchema.safeParse(data);
+        if (!parsed.success) {
+          this.logger?.warn(
+            { taskId, issues: parsed.error.issues },
+            'Invalid rewrite response schema',
+          );
+          throw new UpstreamError(
+            '去味服务返回数据异常，请稍后重试',
+            502,
+            'SERVICE_INVALID_RESPONSE',
+          );
+        }
+        return { data: parsed.data, elapsedMs, queueWaitMs, upstreamUsage };
+      },
+      { ...options, signal },
+    );
+  }
+
+  async surgical(
+    taskId: string,
+    payload: GatewaySurgicalRequest,
+    signal?: AbortSignal,
+    options: Omit<QueueOptions, 'signal'> = {},
+  ): Promise<{
+    data: Record<string, unknown>;
+    elapsedMs: number;
+    queueWaitMs: number;
+    upstreamUsage?: UpstreamUsage;
+  }> {
+    this.requireApiKey();
+    return this.queue.enqueue(
+      taskId,
+      async ({ queueWaitMs }) => {
+        const { data, elapsedMs } = await this.requestJson('/v1/rewrite/surgical', {
+          method: 'POST',
+          body: payload,
+          requireAuth: true,
+          timeoutMs: this.config.surgicalTimeoutMs,
+          signal,
+        });
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          this.logger?.warn({ taskId }, 'Invalid surgical response shape');
+          throw new UpstreamError(
+            '精修服务返回数据异常，请稍后重试',
+            502,
+            'SERVICE_INVALID_RESPONSE',
+          );
+        }
+        const upstreamUsage = extractUpstreamUsage(data);
+        return {
+          data: data as Record<string, unknown>,
+          elapsedMs,
+          queueWaitMs,
+          upstreamUsage,
+        };
+      },
+      { ...options, signal },
+    );
+  }
+
+  async surgicalBatch(
+    taskId: string,
+    payload: GatewaySurgicalBatchRequest,
+    signal?: AbortSignal,
+    options: Omit<QueueOptions, 'signal'> = {},
+  ): Promise<{
+    data: RawSurgicalBatchResponse;
+    elapsedMs: number;
+    queueWaitMs: number;
+    upstreamUsage?: UpstreamUsage;
+  }> {
+    this.requireApiKey();
+    return this.queue.enqueue(
+      taskId,
+      async ({ queueWaitMs }) => {
+        const { data, elapsedMs } = await this.requestJson('/v1/rewrite/surgical-batch', {
+          method: 'POST',
+          body: payload,
+          requireAuth: true,
+          timeoutMs: this.config.surgicalTimeoutMs,
+          signal,
+        });
+        const upstreamUsage = extractUpstreamUsage(data);
+        const parsed = RawSurgicalBatchResponseSchema.safeParse(data);
+        if (!parsed.success) {
+          this.logger?.warn(
+            { taskId, issues: parsed.error.issues },
+            'Invalid surgical-batch response schema',
+          );
+          throw new UpstreamError(
+            '批量精修返回数据异常，请稍后重试',
+            502,
+            'SERVICE_INVALID_RESPONSE',
+          );
+        }
+        return { data: parsed.data, elapsedMs, queueWaitMs, upstreamUsage };
+      },
+      { ...options, signal },
+    );
+  }
+}

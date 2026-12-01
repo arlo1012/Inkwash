@@ -9,7 +9,7 @@ import { Divider } from '@astryxdesign/core/Divider';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Banner } from '@astryxdesign/core/Banner';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import type { GatewayCapabilities } from '@deai-studio/core';
+import type { GatewayCapabilities } from '@inkwash/core';
 import { GatewayApiError, submitPasscodeLogin } from '../../infra/api/gateway';
 
 type SvgIconComponent = ComponentType<SVGProps<SVGSVGElement>>;
@@ -206,7 +206,7 @@ export default function LoginCardPage({
 
             <Divider label="隐私与安全说明" />
 
-            <span className="deai-meta-text" style={{ textAlign: 'center' }}>
+            <span className="inkwash-meta-text" style={{ textAlign: 'center' }}>
               你的对话模型配置、API Key 及文章版本历史均保存在本机浏览器，不会上传至服务器。
             </span>
 

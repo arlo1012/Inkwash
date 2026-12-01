@@ -31,7 +31,7 @@ import {
   getRootRevision,
   type RevisionActor,
   type WorkspaceProject,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import { IdeaDiffGrid } from '../diff/IdeaDiffGrid';
 import { buildVersionNumberMap, formatVersionTag, listLinearRevisions } from './versionLabels';
 import './CommitGraphPanel.css';
@@ -232,7 +232,7 @@ export function CommitGraphPanel({
             tabIndex: 0,
             'aria-selected': item.id === selectedIdRef.current,
             'data-selected': item.id === selectedIdRef.current ? 'true' : 'false',
-            className: 'deai-history-row',
+            className: 'inkwash-history-row',
             onClick: () => setSelectedRevId(item.id),
             onKeyDown: (e) => {
               if (e.key === 'Enter' || e.key === ' ') {
@@ -249,11 +249,11 @@ export function CommitGraphPanel({
   );
 
   return (
-    <div className="deai-history-split">
+    <div className="inkwash-history-split">
       {/* Top Toolbar */}
       <Toolbar
         label="修改历史工具栏"
-        className="deai-sub-toolbar"
+        className="inkwash-sub-toolbar"
         startContent={
           <HStack gap={2} vAlign="center" style={{ flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
             <div style={{ minWidth: 200, flex: '0 1 280px' }}>
@@ -268,7 +268,7 @@ export function CommitGraphPanel({
                 onChange={setSearch}
               />
             </div>
-            <span className="deai-meta-text" style={{ fontVariantNumeric: 'tabular-nums' }}>
+            <span className="inkwash-meta-text" style={{ fontVariantNumeric: 'tabular-nums' }}>
               共 {allRevisions.length} 条记录
               {search.trim() ? `（匹配 ${rows.length} 条）` : ''}
             </span>
@@ -312,7 +312,7 @@ export function CommitGraphPanel({
       />
 
       {/* Top pane: change history (Astryx Table; a row plugin makes rows selectable) */}
-      <div className="deai-history-table" data-compact={isCompactList ? 'true' : 'false'}>
+      <div className="inkwash-history-table" data-compact={isCompactList ? 'true' : 'false'}>
         <Table<HistoryRow>
           aria-label="单文件修改历史"
           data={tableRows}
@@ -327,16 +327,16 @@ export function CommitGraphPanel({
       </div>
 
       {/* Bottom Pane: Linked Change Preview of Selected Version */}
-      <div className="deai-history-preview">
+      <div className="inkwash-history-preview">
         <Toolbar
           label="变更预览工具栏"
-          className="deai-sub-toolbar"
+          className="inkwash-sub-toolbar"
           startContent={
             <HStack gap={2} vAlign="center" style={{ flexWrap: 'wrap' }}>
               <Text type="body" weight="semibold">
                 {parentTag ? `变更预览：${parentTag} → ${selectedTag}` : `初始记录：${selectedTag}`}
               </Text>
-              <span className="deai-meta-text" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              <span className="inkwash-meta-text" style={{ fontVariantNumeric: 'tabular-nums' }}>
                 {previewDiff
                   ? `${previewDiff.stats.changedHunks} 处变动 · ${selectedRev.charCount} 字`
                   : `${selectedRev.charCount} 字`}
@@ -366,7 +366,7 @@ export function CommitGraphPanel({
         />
 
         {parentRev && previewDiff && (
-          <div className="deai-history-preview-scroll">
+          <div className="inkwash-history-preview-scroll">
             {previewHunks.length > previewLimit && (
               <Banner
                 status="info"

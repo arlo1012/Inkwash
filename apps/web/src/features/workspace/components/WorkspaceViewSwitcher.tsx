@@ -43,8 +43,8 @@ export function WorkspaceViewSwitcher({
   const activeOption = VIEW_OPTIONS.find((v) => v.id === activeSection) ?? VIEW_OPTIONS[0]!;
 
   return (
-    <div className="deai-view-switcher">
-      <div className="deai-view-switcher-seg">
+    <div className="inkwash-view-switcher">
+      <div className="inkwash-view-switcher-seg">
         <SegmentedControl
           label="当前文稿视图"
           size="sm"
@@ -59,7 +59,7 @@ export function WorkspaceViewSwitcher({
         </SegmentedControl>
       </div>
 
-      <div className="deai-view-switcher-menu">
+      <div className="inkwash-view-switcher-menu">
         <DropdownMenu
           alignment="start"
           button={{

@@ -6,7 +6,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Divider } from '@astryxdesign/core/Divider';
-import type { ProviderProfile } from '@deai-studio/core';
+import type { ProviderProfile } from '@inkwash/core';
 import { isSensitiveHeaderName } from '../../infra/storage/providers';
 
 function maskSecret(v: string): string {

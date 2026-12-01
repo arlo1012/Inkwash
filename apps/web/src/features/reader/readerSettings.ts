@@ -32,7 +32,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   margin: 'auto',
 };
 
-const STORAGE_KEY = 'deai-studio:reader-settings:v1';
+const STORAGE_KEY = 'inkwash:reader-settings:v1';
 
 export const READER_FONT_STACKS: Record<ReaderFont, string> = {
   serif:
@@ -86,7 +86,11 @@ export function normalizeReaderSettings(raw: unknown): ReaderSettings {
 
 function loadSettings(): ReaderSettings {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    let raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      raw = window.localStorage.getItem('deai-studio:reader-settings:v1');
+      if (raw) window.localStorage.setItem(STORAGE_KEY, raw);
+    }
     return normalizeReaderSettings(raw ? JSON.parse(raw) : null);
   } catch {
     return DEFAULT_READER_SETTINGS;
@@ -113,7 +117,7 @@ export function useReaderSettings() {
   return { settings, update, reset };
 }
 
-/** CSS custom properties consumed by `.deai-reader-*` styles. */
+/** CSS custom properties consumed by `.inkwash-reader-*` styles. */
 export function readerCssVars(s: ReaderSettings): CSSProperties {
   return {
     '--reader-font': READER_FONT_STACKS[s.font],

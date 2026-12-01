@@ -1,8 +1,8 @@
 import { diffArrays, diffChars } from 'diff';
-import type { FidelityDiff, ScanReport } from '../schemas/deai.js';
+import type { FidelityDiff, ScanReport } from '../schemas/inkwash.js';
 import type { RevisionNode } from '../schemas/vcs.js';
-import { parseParagraphs, type ParagraphBlock } from '../deai/paragraphs.js';
-import { computeFidelityDiff, computeTextSimilarity } from '../deai/quality.js';
+import { parseParagraphs, type ParagraphBlock } from '../inkwash/paragraphs.js';
+import { computeFidelityDiff, computeTextSimilarity } from '../inkwash/quality.js';
 
 export interface InlineDiffToken {
   kind: 'equal' | 'insert' | 'delete';

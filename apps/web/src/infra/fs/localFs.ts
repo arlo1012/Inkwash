@@ -1,4 +1,4 @@
-import { matchesAllowedExtension } from '@deai-studio/core';
+import { matchesAllowedExtension } from '@inkwash/core';
 import type {
   FsCapabilities,
   FsDirectoryHandle,
@@ -254,7 +254,7 @@ function sortNodes(nodes: FsNode[]): FsNode[] {
 export async function scanLocalDirectoryTree(
   root: FsDirectoryHandle,
   allowedExtensions: string[],
-  hiddenWorkspaceDirName = '.deai-studio',
+  hiddenWorkspaceDirName = '.inkwash',
   maxDepth = 6,
 ): Promise<FsNode[]> {
   async function walk(dir: FsDirectoryHandle, prefix: string, depth: number): Promise<FsNode[]> {

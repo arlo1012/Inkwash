@@ -602,7 +602,7 @@ describe('provider completion and parameter guards', () => {
       parameters: {
         ...base.parameters,
         reasoningEffort: 'none' as const,
-        extraBody: { metadata: { call_source: 'deai' } },
+        extraBody: { metadata: { call_source: 'inkwash' } },
       },
     };
     await collect(streamLlmCompletion({ profile, messages: [] }));
@@ -610,6 +610,6 @@ describe('provider completion and parameter guards', () => {
     expect(body.max_completion_tokens).toBe(profile.parameters.maxTokens);
     expect(body.temperature).toBeUndefined();
     expect(body.reasoning_effort).toBe('none');
-    expect(body.metadata).toEqual({ call_source: 'deai' });
+    expect(body.metadata).toEqual({ call_source: 'inkwash' });
   });
 });

@@ -1,8 +1,9 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { AuthProviderIdSchema, type AuthErrorCode, type AuthUser } from '@deai-studio/core';
-import type { GatewayConfig } from '../config.js';
+import { AuthProviderIdSchema, type AuthErrorCode, type AuthUser } from '@inkwash/core';
+import { isEnvAdminUser, type GatewayConfig } from '../config.js';
+import type { GatewayRepository } from '../db/repository.js';
 import { OAuthFlowError, type OAuthProviderRegistry } from '../security/oauth/index.js';
 import { enforceRateLimit, type SlidingWindowLimiter } from '../security/middleware.js';
 import {
@@ -52,6 +53,7 @@ export function registerAuthRoutes(
   limiter: SlidingWindowLimiter,
   oauthRegistry: OAuthProviderRegistry,
   oauthFetch?: typeof fetch,
+  repository?: GatewayRepository,
 ): void {
   const sCookie = sessionCookieName(config.isHttps);
   const stateCookiePrefix = `${oauthStateCookieName(config.isHttps)}_`;
@@ -113,6 +115,9 @@ export function registerAuthRoutes(
       provider: 'passcode',
       name: config.passcode.displayName,
     };
+    if (repository) {
+      await repository.ensureUser(user, isEnvAdminUser(user, config.adminUsers));
+    }
     const sessionToken = createSessionToken(user, config.sessionSecret, config.sessionTtlSec);
     reply.setCookie(sCookie, sessionToken, {
       ...cookieOptions,
@@ -232,6 +237,16 @@ export function registerAuthRoutes(
           'OAuth user rejected by allowlist',
         );
         return reply.redirect(`${config.publicBaseUrl}/?authError=user_not_allowed`);
+      }
+
+      if (repository) {
+        const dbUser = await repository.ensureUser(
+          user,
+          isEnvAdminUser(user, config.adminUsers),
+        );
+        if (dbUser.status === 'disabled') {
+          return reply.redirect(`${config.publicBaseUrl}/?authError=user_not_allowed`);
+        }
       }
 
       const sessionToken = createSessionToken(user, config.sessionSecret, config.sessionTtlSec);

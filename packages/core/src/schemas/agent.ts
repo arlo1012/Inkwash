@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ParagraphRangeSchema } from './deai.js';
+import { ParagraphRangeSchema } from './inkwash.js';
 
 export const AgentExecutionModeSchema = z.enum(['auto', 'step']);
 export type AgentExecutionMode = z.infer<typeof AgentExecutionModeSchema>;
@@ -9,8 +9,8 @@ export const AgentToolNameSchema = z.enum([
   'scan_article',
   'patch_paragraphs',
   'replace_article',
-  'run_deai_rewrite',
-  'run_deai_patch',
+  'run_inkwash_rewrite',
+  'run_inkwash_patch',
 ]);
 export type AgentToolName = z.infer<typeof AgentToolNameSchema>;
 
@@ -63,19 +63,19 @@ export const ReplaceArticleArgsSchema = z.object({
 });
 export type ReplaceArticleArgs = z.infer<typeof ReplaceArticleArgsSchema>;
 
-export const RunDeaiRewriteArgsSchema = z.object({
+export const RunInkwashRewriteArgsSchema = z.object({
   force: z.boolean().default(false),
   reason: z.string().max(200).optional(),
 });
-export type RunDeaiRewriteArgs = z.infer<typeof RunDeaiRewriteArgsSchema>;
+export type RunInkwashRewriteArgs = z.infer<typeof RunInkwashRewriteArgsSchema>;
 
-export const RunDeaiPatchArgsSchema = z.object({
+export const RunInkwashPatchArgsSchema = z.object({
   segments: z.array(ParagraphRangeSchema).min(1).max(12),
   aggressive: z.boolean().default(true),
   bestOf: z.number().int().min(1).max(4).optional(),
   reason: z.string().max(200).optional(),
 });
-export type RunDeaiPatchArgs = z.infer<typeof RunDeaiPatchArgsSchema>;
+export type RunInkwashPatchArgs = z.infer<typeof RunInkwashPatchArgsSchema>;
 
 export const ToolCallRecordSchema = z.object({
   id: z.string(),

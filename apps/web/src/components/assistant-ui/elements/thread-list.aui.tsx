@@ -467,7 +467,7 @@ const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
           <PencilIcon className="tw:size-4" />
           重命名
         </ThreadListItemMorePrimitive.Item>
-        {/* deai: archive removed — conversations are kept or deleted, never hidden. */}
+        {/* inkwash: archive removed — conversations are kept or deleted, never hidden. */}
         <ThreadListItemPrimitive.Delete asChild>
           <ThreadListItemMorePrimitive.Item
             data-slot="aui_thread-list-item-more-item"

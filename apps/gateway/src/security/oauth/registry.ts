@@ -1,4 +1,4 @@
-import type { OAuthProviderDescriptor } from '@deai-studio/core';
+import type { OAuthProviderDescriptor } from '@inkwash/core';
 import type { GatewayConfig } from '../../config.js';
 import type { OAuthProviderStrategy } from './types.js';
 import { GoogleOAuthProvider } from './providers/google.js';

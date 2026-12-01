@@ -5,8 +5,8 @@ import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
 
 // G14: only listed host names are accepted (IP addresses and localhost always work).
-// Set DEAI_VITE_ALLOWED_HOSTS="a.example.com,.example.org" to allow more; "*" disables the check.
-const allowedHostsEnv = (process.env.DEAI_VITE_ALLOWED_HOSTS ?? '').trim();
+// Set INKWASH_VITE_ALLOWED_HOSTS="a.example.com,.example.org" to allow more; "*" disables the check.
+const allowedHostsEnv = (process.env.INKWASH_VITE_ALLOWED_HOSTS ?? '').trim();
 const allowedHosts: true | string[] =
   allowedHostsEnv === '*'
     ? true
@@ -26,7 +26,7 @@ export default defineConfig({
     // Keep Astryx's minified property keys for xstyle merging while isolating
     // generated CSS into our own prefix so unlayered app atoms cannot override
     // Astryx's layered interaction states.
-    stylex.vite({ debug: false, classNamePrefix: 'deai' }),
+    stylex.vite({ debug: false, classNamePrefix: 'inkwash' }),
     react(),
     // Tailwind only for the assistant-ui (shadcn) components: every class and theme variable is
     // prefixed with `tw`, and no preflight is loaded, so Astryx styles stay untouched.

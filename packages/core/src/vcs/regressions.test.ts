@@ -13,7 +13,7 @@ import {
   createVirtualDiskRevision,
   hiddenDocStorageId,
 } from './project.js';
-import { parseParagraphs, spliceParagraphPatches } from '../deai/paragraphs.js';
+import { parseParagraphs, spliceParagraphPatches } from '../inkwash/paragraphs.js';
 import { ParagraphPatchItemSchema, ReplaceArticleArgsSchema } from '../schemas/agent.js';
 
 function makeHistory(initial = '原稿') {

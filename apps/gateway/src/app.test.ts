@@ -14,13 +14,13 @@ function baseTestEnv(overrides: Record<string, string> = {}): NodeJS.ProcessEnv 
     LINUXDO_CLIENT_ID: 'ld-cid',
     LINUXDO_CLIENT_SECRET: 'ld-csec',
     LINUXDO_MIN_TRUST_LEVEL: '1',
-    DEAI_UPSTREAM_BASE_URL: 'https://upstream.example.test',
-    DEAI_API_KEY: 'super-secret-upstream-key-999',
+    INKWASH_UPSTREAM_BASE_URL: 'https://upstream.example.test',
+    INKWASH_API_KEY: 'super-secret-upstream-key-999',
     ...overrides,
   };
 }
 
-describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI relay', () => {
+describe('Enterprise Gateway security, pluggable OAuth2 registry, and Inkwash relay', () => {
   it('sets mandatory web security headers and enforces Fetch Metadata + dynamic CORS', async () => {
     const config = loadGatewayConfig(baseTestEnv());
     const app = await buildGatewayApp({ config, logger: false });
@@ -255,8 +255,8 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
     await app.close();
   });
 
-  it('proxies De-AI scan & async rewrite jobs without leaking secrets or internal infra details', async () => {
-    const deaiFetch = vi.fn((input: string | URL, init?: RequestInit) => {
+  it('proxies Inkwash scan & async rewrite jobs without leaking secrets or internal infra details', async () => {
+    const inkwashFetch = vi.fn((input: string | URL, init?: RequestInit) => {
       const url = String(input);
       const auth = (init?.headers as Record<string, string>)?.Authorization;
       expect(auth).toBe('Bearer super-secret-upstream-key-999');
@@ -301,7 +301,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
     }) as unknown as typeof fetch;
 
     const config = loadGatewayConfig(baseTestEnv({ AUTH_REQUIRED: 'false' }));
-    const app = await buildGatewayApp({ config, deaiFetch, logger: false });
+    const app = await buildGatewayApp({ config, inkwashFetch, logger: false });
 
     const scanRes = await app.inject({
       method: 'POST',
@@ -359,7 +359,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
     expect(disabledRes.statusCode).toBe(404);
     await disabledApp.close();
 
-    const deaiFetch = vi.fn(() =>
+    const inkwashFetch = vi.fn(() =>
       Promise.resolve(
         new Response(JSON.stringify({ ok: true, status: 'ready' }), { status: 200 }),
       ),
@@ -395,7 +395,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and De-AI rela
         AUTH_ALLOWED_USERS: 'linuxdo:allowed_only,someone@example.com',
       }),
     );
-    const app = await buildGatewayApp({ config, deaiFetch, oauthFetch: mockOAuthFetch, logger: false });
+    const app = await buildGatewayApp({ config, inkwashFetch, oauthFetch: mockOAuthFetch, logger: false });
 
     const caps = (await app.inject({ method: 'GET', url: '/api/capabilities' })).json<{
       passcodeEnabled: boolean;

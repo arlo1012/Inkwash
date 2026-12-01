@@ -1,6 +1,6 @@
 /* Styles used only by DiffViewer.tsx. */
 
-.deai-stats-bar {
+.inkwash-stats-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -14,12 +14,12 @@
   flex-shrink: 0;
 }
 
-.deai-stat-pos {
+.inkwash-stat-pos {
   color: #15803d;
   font-weight: 600;
 }
 
-.deai-stat-neg {
+.inkwash-stat-neg {
   color: #b91c1c;
   font-weight: 600;
 }
@@ -27,7 +27,7 @@
 /* ============================================================================
  * Side-by-Side Version Comparison & Linear Change History
  * ============================================================================ */
-.deai-diff-pair {
+.inkwash-diff-pair {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -35,7 +35,7 @@
   min-width: 0;
 }
 
-.deai-diff-selector {
+.inkwash-diff-selector {
   flex: 1 1 0;
   min-width: 140px;
   max-width: 300px;

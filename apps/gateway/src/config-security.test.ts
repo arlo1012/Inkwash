@@ -69,11 +69,11 @@ describe('Gateway security configuration', () => {
 
   it('allows local editing without an upstream but rejects an explicitly missing key file', () => {
     const config = loadGatewayConfig({});
-    expect(config.deai.upstreamBaseUrl).toBe('');
-    expect(config.deai.apiKey).toBeNull();
+    expect(config.inkwash.upstreamBaseUrl).toBe('');
+    expect(config.inkwash.apiKey).toBeNull();
     expect(() =>
-      loadGatewayConfig({ DEAI_API_KEY_FILE: '/nonexistent-deai-config-test/key' }),
-    ).toThrow('DEAI_API_KEY_FILE');
+      loadGatewayConfig({ INKWASH_API_KEY_FILE: '/nonexistent-inkwash-config-test/key' }),
+    ).toThrow('INKWASH_API_KEY_FILE');
   });
 
   it('rejects conflicting OAuth provider IDs and reserved authorization parameters', () => {

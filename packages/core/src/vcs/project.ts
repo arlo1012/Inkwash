@@ -1,12 +1,12 @@
-import type { DeaiPolicyConfig } from '../schemas/deai.js';
+import type { InkwashPolicyConfig } from '../schemas/inkwash.js';
 import type {
   DiskSyncWriteMode,
   ProjectMeta,
   ProjectSourceType,
   RevisionNode,
 } from '../schemas/vcs.js';
-import { parseParagraphs } from '../deai/paragraphs.js';
-import { defaultDeaiPolicy } from '../deai/presets.js';
+import { parseParagraphs } from '../inkwash/paragraphs.js';
+import { defaultInkwashPolicy } from '../inkwash/presets.js';
 import { createId } from './dag.js';
 
 function fnv1aHex(input: string): string {
@@ -39,7 +39,7 @@ export function buildDocumentKey(projectId: string, relativePath?: string | null
 }
 
 /**
- * Deterministic, filesystem-safe directory slug inside `.deai-studio/docs/`
+ * Deterministic, filesystem-safe directory slug inside `.inkwash/docs/`
  * supporting arbitrary Unicode filenames and nested subdirectories without collisions.
  */
 export function hiddenDocStorageId(relativePath: string): string {
@@ -97,7 +97,7 @@ export function createProjectMeta(params: {
   useHiddenWorkspace?: boolean;
   hiddenWorkspaceDirName?: string;
   syncWriteMode?: DiskSyncWriteMode;
-  defaultPolicy?: DeaiPolicyConfig;
+  defaultPolicy?: InkwashPolicyConfig;
   sharedEntities?: string[];
   activeFilePath?: string | null;
 }): ProjectMeta {
@@ -114,9 +114,9 @@ export function createProjectMeta(params: {
     ...(params.sourceLabel ? { sourceLabel: params.sourceLabel } : {}),
     allowedExtensions: normalizeExtensions(params.allowedExtensions ?? ['.md', '.txt']),
     useHiddenWorkspace: params.useHiddenWorkspace ?? false,
-    hiddenWorkspaceDirName: params.hiddenWorkspaceDirName?.trim() || '.deai-studio',
+    hiddenWorkspaceDirName: params.hiddenWorkspaceDirName?.trim() || '.inkwash',
     syncWriteMode: params.syncWriteMode ?? 'manual',
-    defaultPolicy: params.defaultPolicy ?? defaultDeaiPolicy('all-green', 'llm-first'),
+    defaultPolicy: params.defaultPolicy ?? defaultInkwashPolicy('all-green', 'llm-first'),
     sharedEntities: params.sharedEntities ?? [],
     activeFilePath: params.activeFilePath ?? null,
     createdAt: now,

@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { AuthUser } from '@deai-studio/core';
+import type { AuthUser } from '@inkwash/core';
 import type { GatewayConfig } from '../config.js';
 import { readSessionUser, sessionCookieName } from './session.js';
 
@@ -72,7 +72,7 @@ export function registerSecurityHooks(app: FastifyInstance, config: GatewayConfi
     if (origin && config.allowedOrigins.has(origin)) {
       reply.header('Access-Control-Allow-Origin', origin);
       reply.header('Access-Control-Allow-Credentials', 'true');
-      reply.header('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+      reply.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       reply.header('Access-Control-Allow-Headers', 'Content-Type, X-Client-Op-Id');
       reply.header('Access-Control-Max-Age', '600');
     }
@@ -134,7 +134,7 @@ export function enforceRateLimit(
   return true;
 }
 
-export function requireDeaiSession(
+export function requireInkwashSession(
   config: GatewayConfig,
   req: FastifyRequest,
   reply: FastifyReply,

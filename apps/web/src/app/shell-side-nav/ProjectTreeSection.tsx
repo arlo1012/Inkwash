@@ -9,7 +9,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { SideNavItem, SideNavSection, useSideNavCollapse } from '@astryxdesign/core/SideNav';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import type { ProjectMeta } from '@deai-studio/core';
+import type { ProjectMeta } from '@inkwash/core';
 import type { ProjectGroup } from '../../infra/storage/db';
 import { ProjectGroupSection } from './ProjectGroupSection';
 import { ProjectNavItem } from './ProjectNavItem';
@@ -30,7 +30,7 @@ type DropTarget =
   | { kind: 'more-drop-project' }
   | { kind: 'group-reorder'; targetGroupId: string; position: GroupDropPosition };
 
-const SECTION_COLLAPSE_STORAGE_KEY = 'deai-studio:sidebar-parent-collapse:v1';
+const SECTION_COLLAPSE_STORAGE_KEY = 'inkwash:sidebar-parent-collapse:v1';
 
 interface ParentCollapseState {
   projects: boolean;
@@ -409,17 +409,17 @@ export function ProjectTreeSection({
 
   return (
     <div
-      className="deai-review-nav"
+      className="inkwash-sidebar-nav"
       data-dragging-kind={activeDrag?.kind}
       onDragLeave={handleTreeDragLeave}
     >
-      <div className="deai-review-top">
-        <button type="button" className="deai-nav-action-row" onClick={onNewQuickDoc}>
-          <PencilSquareIcon className="deai-nav-action-icon" aria-hidden="true" />
+      <div className="inkwash-sidebar-top">
+        <button type="button" className="inkwash-nav-action-row" onClick={onNewQuickDoc}>
+          <PencilSquareIcon className="inkwash-nav-action-icon" aria-hidden="true" />
           <span>新建</span>
         </button>
 
-        <div className="deai-nav-search">
+        <div className="inkwash-nav-search">
           <TextInput
             label="搜索项目与会话"
             isLabelHidden
@@ -436,9 +436,9 @@ export function ProjectTreeSection({
       </div>
 
       {pinnedProjects.length > 0 && (
-        <section className="deai-parent-section" aria-label="置顶">
-          <div className="deai-parent-kicker">置顶</div>
-          <div className="deai-project-list">
+        <section className="inkwash-parent-section" aria-label="置顶">
+          <div className="inkwash-parent-kicker">置顶</div>
+          <div className="inkwash-project-list">
             {pinnedProjects.map((p) =>
               renderProject(p, {
                 isWorkspaceNode: p.sourceType !== 'manual',
@@ -450,21 +450,21 @@ export function ProjectTreeSection({
       )}
 
       {/* Parent 1: 「项目」 (Manual Projects with multi-sessions, Linked Files, Linked Folders) */}
-      <section className="deai-parent-section" aria-label="项目">
-        <div className="deai-parent-header">
+      <section className="inkwash-parent-section" aria-label="项目">
+        <div className="inkwash-parent-header">
           <button
             type="button"
-            className="deai-parent-toggle"
+            className="inkwash-parent-toggle"
             aria-expanded={isProjectsExpanded}
             aria-controls={projectsPanelId}
             onClick={() => toggleParentSection('projects')}
           >
             <ChevronRightIcon
-              className="deai-parent-chevron"
+              className="inkwash-parent-chevron"
               data-expanded={isProjectsExpanded || undefined}
               aria-hidden="true"
             />
-            <span className="deai-parent-title">项目</span>
+            <span className="inkwash-parent-title">项目</span>
           </button>
           <IconButton
             label="新建项目"
@@ -477,7 +477,7 @@ export function ProjectTreeSection({
         </div>
 
         {isProjectsExpanded && (
-          <div id={projectsPanelId} className="deai-parent-body">
+          <div id={projectsPanelId} className="inkwash-parent-body">
             {visibleManualProjects.map(({ group, groupIndex, members }) => {
               const isDraggingThisGroup =
                 activeDrag?.kind === 'group' && activeDrag.groupId === group.id;
@@ -519,7 +519,7 @@ export function ProjectTreeSection({
             {linkedProjects.map((p) => renderProject(p, { isWorkspaceNode: true }))}
 
             {!hasAnyProjects && !isSearching && (
-              <button type="button" className="deai-section-empty-btn" onClick={onNewProject}>
+              <button type="button" className="inkwash-section-empty-btn" onClick={onNewProject}>
                 新建手动 / 文件 / 文件夹项目
               </button>
             )}
@@ -529,27 +529,27 @@ export function ProjectTreeSection({
 
       {/* Parent 2: 「更多」 (Temporary de-AI sessions auto-archived by creation date) */}
       <section
-        className="deai-parent-section"
+        className="inkwash-parent-section"
         aria-label="更多"
         data-drop-active={isMoreDropActive || undefined}
         onDragOver={handleMoreDragOver}
         onDragLeave={handleMoreDragLeave}
         onDrop={handleMoreDrop}
       >
-        <div className="deai-parent-header">
+        <div className="inkwash-parent-header">
           <button
             type="button"
-            className="deai-parent-toggle"
+            className="inkwash-parent-toggle"
             aria-expanded={isMoreExpanded}
             aria-controls={morePanelId}
             onClick={() => toggleParentSection('more')}
           >
             <ChevronRightIcon
-              className="deai-parent-chevron"
+              className="inkwash-parent-chevron"
               data-expanded={isMoreExpanded || undefined}
               aria-hidden="true"
             />
-            <span className="deai-parent-title">更多</span>
+            <span className="inkwash-parent-title">更多</span>
           </button>
           <IconButton
             label="新建"
@@ -562,27 +562,27 @@ export function ProjectTreeSection({
         </div>
 
         {isMoreExpanded && (
-          <div id={morePanelId} className="deai-parent-body">
+          <div id={morePanelId} className="inkwash-parent-body">
             {dateBuckets.map((bucket) => {
               const isDateExpanded = isSearching || !collapsedDateKeys[bucket.dateKey];
               return (
-                <div key={bucket.dateKey} className="deai-date-bucket">
+                <div key={bucket.dateKey} className="inkwash-date-bucket">
                   <button
                     type="button"
-                    className="deai-date-toggle"
+                    className="inkwash-date-toggle"
                     aria-expanded={isDateExpanded}
                     title={bucket.dateKey}
                     onClick={() => toggleDateBucket(bucket.dateKey)}
                   >
                     <ChevronRightIcon
-                      className="deai-date-chevron"
+                      className="inkwash-date-chevron"
                       data-expanded={isDateExpanded || undefined}
                       aria-hidden="true"
                     />
                     <span>{bucket.label}</span>
                   </button>
                   {isDateExpanded && (
-                    <div className="deai-date-items">
+                    <div className="inkwash-date-items">
                       {bucket.items.map((p) => renderProject(p))}
                     </div>
                   )}
@@ -591,7 +591,7 @@ export function ProjectTreeSection({
             })}
 
             {dateBuckets.length === 0 && !isSearching && (
-              <button type="button" className="deai-section-empty-btn" onClick={onNewQuickDoc}>
+              <button type="button" className="inkwash-section-empty-btn" onClick={onNewQuickDoc}>
                 {isDraggingGroupedProject ? '释放以归档回「更多」' : '暂无临时文稿 · 点此新建'}
               </button>
             )}
@@ -600,9 +600,9 @@ export function ProjectTreeSection({
       </section>
 
       {isSearching && !hasAnyResults && (
-        <div className="deai-search-empty">
+        <div className="inkwash-search-empty">
           <span>未找到「{trimmedQuery}」</span>
-          <button type="button" className="deai-search-reset" onClick={() => setSearchQuery('')}>
+          <button type="button" className="inkwash-search-reset" onClick={() => setSearchQuery('')}>
             清除筛选
           </button>
         </div>

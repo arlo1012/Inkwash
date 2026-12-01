@@ -1,8 +1,8 @@
-import type { DeaiPolicyConfig, FidelityDiff, ScanReport } from '../schemas/deai.js';
+import type { InkwashPolicyConfig, FidelityDiff, ScanReport } from '../schemas/inkwash.js';
 import type { RevisionActor, RevisionNode, WorkspaceProject } from '../schemas/vcs.js';
-import { parseParagraphs } from '../deai/paragraphs.js';
-import { defaultDeaiPolicy } from '../deai/presets.js';
-import { computeTextSimilarity } from '../deai/quality.js';
+import { parseParagraphs } from '../inkwash/paragraphs.js';
+import { defaultInkwashPolicy } from '../inkwash/presets.js';
+import { computeTextSimilarity } from '../inkwash/quality.js';
 
 function shortHashFromSeed(seed: string): string {
   // Deterministic 7-char hex hash (FNV-1a 32-bit) suitable for compact Git-like commit IDs
@@ -27,7 +27,7 @@ export function createWorkspaceProject(params: {
   relativePath?: string | null;
   title: string;
   initialContent: string;
-  policy?: DeaiPolicyConfig;
+  policy?: InkwashPolicyConfig;
   hasPolicyOverride?: boolean;
   knownEntities?: string[];
   fileEntities?: string[];
@@ -39,7 +39,7 @@ export function createWorkspaceProject(params: {
   const revId = createId('rev');
   const content = params.initialContent;
   const paragraphs = parseParagraphs(content);
-  const policy = params.policy ?? defaultDeaiPolicy('all-green', 'llm-first');
+  const policy = params.policy ?? defaultInkwashPolicy('all-green', 'llm-first');
 
   const rootRev: RevisionNode = {
     id: revId,
@@ -52,7 +52,7 @@ export function createWorkspaceProject(params: {
     charCount: content.length,
     paragraphCount: paragraphs.length,
     modeSnapshot: {
-      deaiMode: policy.deaiMode,
+      inkwashMode: policy.inkwashMode,
       targetLevel: policy.targetLevel,
       attempt: 0,
     },
@@ -211,7 +211,7 @@ export function commitRevision(
     charCount: content.length,
     paragraphCount: paragraphs.length,
     modeSnapshot: {
-      deaiMode: project.policy.deaiMode,
+      inkwashMode: project.policy.inkwashMode,
       targetLevel: project.policy.targetLevel,
       attempt: params.attempt ?? parent.modeSnapshot?.attempt ?? 0,
     },
@@ -258,7 +258,7 @@ export function attachScanToRevision(
         ...target,
         scanReport,
         modeSnapshot: {
-          deaiMode: scanReport.routing.policy.deaiMode,
+          inkwashMode: scanReport.routing.policy.inkwashMode,
           targetLevel: scanReport.routing.policy.targetLevel,
           attempt: scanReport.routing.policy.attempt,
         },

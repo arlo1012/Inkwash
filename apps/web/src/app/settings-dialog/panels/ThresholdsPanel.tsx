@@ -10,12 +10,12 @@ import {
 import { Switch } from '@astryxdesign/core/Switch';
 import { Slider } from '@astryxdesign/core/Slider';
 import { VStack } from '@astryxdesign/core/VStack';
-import type { DeaiPolicyConfig } from '@deai-studio/core';
+import type { InkwashPolicyConfig } from '@inkwash/core';
 import { SettingsCard, SettingsRow } from '../SettingsPrimitives';
 
 export interface ThresholdsPanelProps {
-  policy: DeaiPolicyConfig;
-  onChangePolicy: (next: DeaiPolicyConfig) => void;
+  policy: InkwashPolicyConfig;
+  onChangePolicy: (next: InkwashPolicyConfig) => void;
 }
 
 export function ThresholdsPanel({ policy, onChangePolicy }: ThresholdsPanelProps) {

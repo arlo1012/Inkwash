@@ -1,3 +1,12 @@
+import { z } from 'zod';
+
+export const AuthProviderIdSchema = z
+  .string()
+  .min(1)
+  .max(40)
+  .regex(/^[a-z0-9][a-z0-9_-]*$/, 'Invalid auth provider identifier');
+export type AuthProviderId = z.infer<typeof AuthProviderIdSchema>;
+
 const knownAuthErrorMessages = {
   invalid_provider: '不支持的登录方式，请重新选择',
   provider_unavailable: '该登录方式暂未启用，请选择其他方式',

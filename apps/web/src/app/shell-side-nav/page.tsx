@@ -17,7 +17,7 @@ import {
   getHeadRevision,
   getRootRevision,
   type GatewayCapabilities,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import { GatewayApiError, logoutSession } from '../../infra/api/gateway';
 import { ArticleWorkspace } from '../../features/editor/ArticleWorkspace';
 import {
@@ -32,7 +32,7 @@ import { AgentChatPanel } from '../../features/chat/AgentChatPanel';
 import { getActiveThread, splitScopedUserText } from '../../features/chat/chatThreads';
 import { FolderFileTreePanel } from '../../features/file-tree/FolderFileTreePanel';
 import { useWorkspaceStore } from '../../features/workspace/hooks/useWorkspaceStore';
-import { useDeaiActions } from '../../features/workspace/hooks/useDeaiActions';
+import { useInkwashActions } from '../../features/workspace/hooks/useInkwashActions';
 import { useAgentLoop } from '../../features/workspace/hooks/useAgentLoop';
 import {
   MobileBottomNav,
@@ -54,10 +54,11 @@ export interface ShellSideNavWorkbenchProps {
   onChangeThemeMode: (mode: 'light' | 'dark' | 'system') => void;
   onRequireLogin: () => void;
   onCapabilitiesRefresh: () => Promise<void>;
+  onOpenAdmin?: () => void;
 }
 
 const inspectorWidthVar = (size: number): CSSProperties =>
-  ({ '--deai-inspector-width': `${size}px` }) as CSSProperties;
+  ({ '--inkwash-inspector-width': `${size}px` }) as CSSProperties;
 
 export default function ShellSideNavWorkbench({
   capabilities,
@@ -65,6 +66,7 @@ export default function ShellSideNavWorkbench({
   onChangeThemeMode,
   onRequireLogin,
   onCapabilitiesRefresh,
+  onOpenAdmin,
 }: ShellSideNavWorkbenchProps) {
   const showToast = useToast();
   const confirmDialog = useImperativeAlertDialog();
@@ -105,14 +107,14 @@ export default function ShellSideNavWorkbench({
     defaultSize: 440,
     minSize: 360,
     maxSize: 720,
-    autoSaveId: 'deai-studio-inspector-width-v2',
+    autoSaveId: 'inkwash-inspector-width-v2',
   });
 
   const treeResize = useResizable({
     defaultSize: 260,
     minSize: 200,
     maxSize: 560,
-    autoSaveId: 'deai-studio-filetree-width',
+    autoSaveId: 'inkwash-filetree-width',
   });
 
   // E05: callback ref so the observer binds when the workbench actually mounts.
@@ -142,20 +144,38 @@ export default function ShellSideNavWorkbench({
 
   const handleGatewayError = useCallback(
     (err: unknown): string => {
-      if (err instanceof GatewayApiError && err.status === 401) {
-        onRequireLogin();
-        return '请先登录后再使用该服务';
+      if (err instanceof GatewayApiError) {
+        if (err.status === 401) {
+          onRequireLogin();
+          return '请先登录后再使用该服务';
+        }
+        if (err.status === 402 || err.code === 'INSUFFICIENT_CREDITS') {
+          openSettings('account');
+          return err.message || '积分不足，请先前往账号设置签到或联系管理员充值';
+        }
+        if (err.status === 403 && err.code === 'ACCOUNT_DISABLED') {
+          return '当前账号已被禁用，请联系管理员';
+        }
       }
       return err instanceof Error ? err.message : String(err);
     },
-    [onRequireLogin],
+    [onRequireLogin, openSettings],
   );
 
-  const deai = useDeaiActions({
+  const effectiveSelectedModelId =
+    capabilities.models.find((m) => m.id === store.selectedInkwashModelId)?.id ??
+    capabilities.models.find((m) => m.isDefault)?.id ??
+    capabilities.models[0]?.id;
+
+  const engine = useInkwashActions({
     projectRef: store.projectRef,
     mutateDocument: store.mutateDocument,
     setCompareBaseId: store.setCompareBaseId,
     setCompareTargetId: store.setCompareTargetId,
+    selectedModelId: effectiveSelectedModelId,
+    onBillingChanged: () => {
+      void onCapabilitiesRefresh();
+    },
   });
 
   const agent = useAgentLoop({
@@ -172,9 +192,9 @@ export default function ShellSideNavWorkbench({
     setCompareBaseId: store.setCompareBaseId,
     setCompareTargetId: store.setCompareTargetId,
     changeExecutionMode: store.changeExecutionMode,
-    executeScan: deai.executeScan,
-    executeEngineRewrite: deai.executeEngineRewrite,
-    executeEnginePatch: deai.executeEnginePatch,
+    executeScan: engine.executeScan,
+    executeEngineRewrite: engine.executeEngineRewrite,
+    executeEnginePatch: engine.executeEnginePatch,
     handleGatewayError,
     onOpenProviderSettings: () => openSettings('providers'),
     onErrorToast: (msg) => showToast({ body: msg, uniqueID: 'agent-err' }),
@@ -185,7 +205,7 @@ export default function ShellSideNavWorkbench({
   const headRevision = activeDoc ? getHeadRevision(activeDoc) : null;
   const effectivePolicy = activeDoc?.policy ?? activeMeta?.defaultPolicy;
 
-  const isLocked = deai.isDeaiBusy || agent.isAgentRunning;
+  const isLocked = engine.isEngineBusy || agent.isAgentRunning;
 
   const ensureChatVisible = useCallback(() => {
     setIsInspectorOpen(true);
@@ -195,7 +215,7 @@ export default function ShellSideNavWorkbench({
   /** Re-runs detection on the new head after a hand edit / UI refine, when enabled in settings. */
   const rescanAfterChange = useCallback(
     (reason: string) => {
-      void deai
+      void engine
         .executeScan()
         .then((r) => {
           showToast({
@@ -210,7 +230,7 @@ export default function ShellSideNavWorkbench({
           });
         });
     },
-    [deai, handleGatewayError, showToast],
+    [engine, handleGatewayError, showToast],
   );
 
   const handleCommitEdit = useCallback(
@@ -234,8 +254,8 @@ export default function ShellSideNavWorkbench({
   );
 
   const handlePatchSelectedViaEngine = useCallback(
-    (ranges: Parameters<typeof deai.executeEnginePatch>[0]) => {
-      void deai
+    (ranges: Parameters<typeof engine.executeEnginePatch>[0]) => {
+      void engine
         .executeEnginePatch(ranges)
         .then((res) => {
           if (res.ok && res.revisionId && store.autoRescan.afterEnginePatch) {
@@ -248,7 +268,7 @@ export default function ShellSideNavWorkbench({
           showToast({ body: handleGatewayError(err), uniqueID: 'patch-ui-err' });
         });
     },
-    [deai, handleGatewayError, rescanAfterChange, showToast, store.autoRescan.afterEnginePatch],
+    [engine, handleGatewayError, rescanAfterChange, showToast, store.autoRescan.afterEnginePatch],
   );
 
   const review = useArticleReviewState({
@@ -329,11 +349,11 @@ export default function ShellSideNavWorkbench({
   const activeResize = singleResize;
 
   const guardSwitch = (): boolean => {
-    if (agent.isAgentRunning || deai.isDeaiBusy) {
+    if (agent.isAgentRunning || engine.isEngineBusy) {
       showToast({
         body: agent.isAgentRunning
           ? '助手正在处理当前文稿，请等待完成或中止后再切换'
-          : `${deai.busyLabel ?? '引擎任务'}进行中，请等待完成后再切换文件/项目`,
+          : `${engine.busyLabel ?? '引擎任务'}进行中，请等待完成后再切换文件/项目`,
         uniqueID: 'switch-guard',
       });
       return false;
@@ -348,7 +368,7 @@ export default function ShellSideNavWorkbench({
   };
 
   const handleScanNow = () => {
-    void deai
+    void engine
       .executeScan()
       .then((r) => {
         showToast({
@@ -466,7 +486,7 @@ export default function ShellSideNavWorkbench({
       onRenameThread={store.renameChatThread}
       onDeleteThread={store.deleteChatThread}
       isRunning={agent.isAgentRunning}
-      isBusy={deai.isDeaiBusy}
+      isBusy={engine.isEngineBusy}
       policy={effectivePolicy}
       executionMode={store.executionMode}
       activeProfile={activeProfile}
@@ -520,7 +540,7 @@ export default function ShellSideNavWorkbench({
   );
 
   return (
-    <div ref={rootRef} className="deai-shell-root">
+    <div ref={rootRef} className="inkwash-shell-root">
       <VisuallyHidden as="h1">Inkwash — 文稿审阅与版本对比工作台</VisuallyHidden>
 
       <AppShell
@@ -575,27 +595,28 @@ export default function ShellSideNavWorkbench({
             }}
             onOpenSettings={openSettings}
             onRequireLogin={onRequireLogin}
+            onOpenAdmin={onOpenAdmin}
           />
         }
       >
-        <div className="deai-shell-main">
-          <div className="deai-shell-body">
+        <div className="inkwash-shell-main">
+          <div className="inkwash-shell-body">
             {/* Folder Project File Tree on the LEFT of the content area */}
             {isFolderProject && (
               <>
                 <div
-                  className="deai-tree-desktop-slot"
-                  style={{ '--deai-tree-width': `${treeResize.size}px` } as CSSProperties}
+                  className="inkwash-tree-desktop-slot"
+                  style={{ '--inkwash-tree-width': `${treeResize.size}px` } as CSSProperties}
                 >
                   {renderFileTree()}
                 </div>
-                <span className="deai-tree-desktop-slot-handle">
+                <span className="inkwash-tree-desktop-slot-handle">
                   <ResizeHandle
                     direction="horizontal"
                     resizable={treeResize.props}
                     pillPlacement="end"
                     label="调整文件树宽度"
-                    className="deai-resize-handle"
+                    className="inkwash-resize-handle"
                   />
                 </span>
               </>
@@ -603,7 +624,7 @@ export default function ShellSideNavWorkbench({
 
             {/* Center Workspace Canvas */}
             <section
-              className={`deai-main-pane ${mobileTab !== 'chat' ? 'deai-mobile-visible' : 'deai-mobile-hidden'}`}
+              className={`inkwash-main-pane ${mobileTab !== 'chat' ? 'inkwash-mobile-visible' : 'inkwash-mobile-hidden'}`}
               aria-label="主工作区"
             >
               {isArticleView && activeDoc && headRevision ? (
@@ -616,7 +637,7 @@ export default function ShellSideNavWorkbench({
                   policy={effectivePolicy}
                   windowThreshold={effectivePolicy.skipThresholdWindowMax}
                   isBusy={isLocked}
-                  busyLabel={agent.isAgentRunning ? '助手正在处理' : deai.busyLabel}
+                  busyLabel={agent.isAgentRunning ? '助手正在处理' : engine.busyLabel}
                   docTitle={activeDoc.title}
                   isFolderProject={isFolderProject}
                   isInspectorOpen={isInspectorOpen}
@@ -639,11 +660,11 @@ export default function ShellSideNavWorkbench({
                 <>
                   <Toolbar
                     label="工作区标题栏"
-                    className="deai-pane-topbar"
+                    className="inkwash-pane-topbar"
                     startContent={
                       <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
                         {isFolderProject && (
-                          <span className="deai-tree-mobile-trigger">
+                          <span className="inkwash-tree-mobile-trigger">
                             <Button
                               label="目录"
                               variant="secondary"
@@ -656,7 +677,7 @@ export default function ShellSideNavWorkbench({
                           {activeDoc ? activeDoc.title : activeMeta.title}
                         </Text>
                         <span
-                          className="deai-toolbar-sep"
+                          className="inkwash-toolbar-sep"
                           role="separator"
                           aria-orientation="vertical"
                         />
@@ -669,7 +690,7 @@ export default function ShellSideNavWorkbench({
                     endContent={
                       <HStack gap={1} vAlign="center" style={{ flexShrink: 0 }}>
                         {diskSyncControl}
-                        <span className="deai-desktop-only">
+                        <span className="inkwash-desktop-only">
                           <Button
                             label={isInspectorOpen ? '收起侧栏' : '展开侧栏'}
                             size="sm"
@@ -685,7 +706,7 @@ export default function ShellSideNavWorkbench({
                   {diskSyncBanner}
 
                   {!activeDoc || !headRevision ? (
-                    <div className="deai-scroll-area">
+                    <div className="inkwash-scroll-area">
                       <EmptyState
                         icon={<Icon icon={FolderOpenIcon} size="lg" />}
                         title="请从左侧目录选择一个文件"
@@ -774,13 +795,13 @@ export default function ShellSideNavWorkbench({
                 isReversed
                 pillPlacement="start"
                 label="调整右侧栏宽度"
-                className="deai-resize-handle"
+                className="inkwash-resize-handle"
               />
             )}
 
             {(isInspectorOpen || isMobileViewport) && (
               <aside
-                className={`deai-inspector-pane ${mobileTab === 'chat' ? 'deai-mobile-visible' : 'deai-mobile-hidden'}`}
+                className={`inkwash-inspector-pane ${mobileTab === 'chat' ? 'inkwash-mobile-visible' : 'inkwash-mobile-hidden'}`}
                 style={inspectorWidthVar(activeResize.size)}
                 aria-label="助手"
               >
@@ -845,6 +866,9 @@ export default function ShellSideNavWorkbench({
           themeMode={themeMode}
           isChatOpen={isInspectorOpen}
           capabilities={capabilities}
+          selectedInkwashModelId={effectiveSelectedModelId}
+          onChangeSelectedInkwashModelId={store.changeSelectedInkwashModelId}
+          onCapabilitiesRefresh={onCapabilitiesRefresh}
           onSaveProfiles={store.saveProfiles}
           onChangePolicy={store.updatePolicy}
           onResetFilePolicyOverride={store.resetFilePolicyOverride}
@@ -864,7 +888,7 @@ export default function ShellSideNavWorkbench({
                 const backed = await store.backupActiveToHidden();
                 showToast({
                   body: backed
-                    ? '已启用 .deai-studio/ 隐藏工作区，并备份了当前文稿的历史与对话'
+                    ? '已启用 .inkwash/ 隐藏工作区，并备份了当前文稿的历史与对话'
                     : '已启用隐藏工作区，但当前文稿备份失败，请检查目录写入权限',
                   uniqueID: 'hidden-ok',
                 });

@@ -19,7 +19,7 @@ import { ChatBubbleLeftEllipsisIcon as ChatSolidIcon } from '@heroicons/react/16
 import { Icon } from '@astryxdesign/core/Icon';
 import { Theme } from '@astryxdesign/core/theme';
 import { stoneTheme } from '@astryxdesign/theme-stone/built';
-import type { ParagraphBlock, ScanReport } from '@deai-studio/core';
+import type { ParagraphBlock, ScanReport } from '@inkwash/core';
 import { readerCssVars, type ReaderSettings } from '../reader/readerSettings';
 import { paintParagraph } from './highlight';
 import { describeAiItem, formatShortRange, type ReviewItem } from './annotations';
@@ -85,7 +85,7 @@ function InlineRangeEditor({
   return (
     <textarea
       ref={ref}
-      className="deai-rp-textarea"
+      className="inkwash-rp-textarea"
       aria-label="编辑段落"
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -337,7 +337,7 @@ export function DocumentCanvas({
           <button
             type="button"
             id={`margin-marker-${it.id}`}
-            className="deai-margin-marker"
+            className="inkwash-margin-marker"
             data-severity={sev}
             data-active={isActive ? 'true' : 'false'}
             data-resolved={it.kind === 'note' && it.note.resolved ? 'true' : 'false'}
@@ -351,7 +351,7 @@ export function DocumentCanvas({
             {it.kind === 'note' ? (
               <Icon icon={ChatSolidIcon} size="sm" />
             ) : (
-              <span className="deai-margin-marker-ai">异</span>
+              <span className="inkwash-margin-marker-ai">异</span>
             )}
           </button>
         ),
@@ -363,26 +363,26 @@ export function DocumentCanvas({
         anchorPara: compose.from,
         anchorEnd: compose.to,
         node: (
-          <div className="deai-balloon" data-kind="compose" data-severity="note" data-active="true">
-            <header className="deai-balloon-head">
-              <span className="deai-balloon-range">
-                <span className="deai-balloon-mark" aria-hidden>
-                  <span className="deai-balloon-dot" />
+          <div className="inkwash-balloon" data-kind="compose" data-severity="note" data-active="true">
+            <header className="inkwash-balloon-head">
+              <span className="inkwash-balloon-range">
+                <span className="inkwash-balloon-mark" aria-hidden>
+                  <span className="inkwash-balloon-dot" />
                 </span>
                 {formatShortRange(compose.from, compose.to)}
               </span>
-              <span className="deai-balloon-tag" data-severity="note">
+              <span className="inkwash-balloon-tag" data-severity="note">
                 新批注
               </span>
             </header>
             {compose.quote && (
-              <blockquote className="deai-balloon-quote">「{compose.quote}」</blockquote>
+              <blockquote className="inkwash-balloon-quote">「{compose.quote}」</blockquote>
             )}
             <NoteEditorBox onCancel={review.cancelCompose} onSubmit={review.commitCompose} />
           </div>
         ),
         marker: (
-          <span className="deai-margin-marker" data-severity="note" data-active="true">
+          <span className="inkwash-margin-marker" data-severity="note" data-active="true">
             <Icon icon={ChatSolidIcon} size="sm" />
           </span>
         ),
@@ -489,7 +489,7 @@ export function DocumentCanvas({
   return (
     <div
       ref={scrollRef}
-      className="deai-reader-scroll"
+      className="inkwash-reader-scroll"
       data-theme={settings.theme}
       style={readerCssVars(settings)}
       tabIndex={-1}
@@ -497,17 +497,17 @@ export function DocumentCanvas({
       onMouseUp={handleMouseUp}
     >
       <div
-        className="deai-reader-stage"
+        className="inkwash-reader-stage"
         data-margin={marginMode}
         style={{ ['--margin-w' as string]: `${marginWidth}px` }}
         onClick={(e) => {
           const t = e.target as HTMLElement;
-          if (!t.closest('.deai-rp, .deai-margin-slot, .deai-margin-pop')) review.clearActive();
+          if (!t.closest('.inkwash-rp, .inkwash-margin-slot, .inkwash-margin-pop')) review.clearActive();
         }}
       >
         <div
           ref={pageRef}
-          className="deai-reader-page"
+          className="inkwash-reader-page"
           data-numbers={settings.showNumbers ? 'true' : 'false'}
         >
           {paragraphs.map(renderRow)}
@@ -524,7 +524,7 @@ export function DocumentCanvas({
 
       {tip && (
         <div
-          className="deai-sel-tip"
+          className="inkwash-sel-tip"
           style={{ top: tip.top, left: tip.left }}
           onMouseDown={(e) => e.preventDefault()}
           onMouseUp={(e) => e.stopPropagation()}
@@ -639,7 +639,7 @@ const ParagraphRow = memo(function ParagraphRow({
   return (
     <div
       id={`doc-para-${n}`}
-      className="deai-rp"
+      className="inkwash-rp"
       data-para={n}
       data-selected={isSelected ? 'true' : 'false'}
       data-active={isActive ? 'true' : 'false'}
@@ -650,15 +650,15 @@ const ParagraphRow = memo(function ParagraphRow({
       onMouseLeave={actions.mouseLeave}
     >
       <div
-        className="deai-rp-gutter"
+        className="inkwash-rp-gutter"
         onMouseDown={(e) => actions.gutterMouseDown(e, n)}
         title="单击选中 / 拖动连选 / Shift+单击扩展选区"
       >
-        {showNumbers && <span className="deai-rp-num">{n}</span>}
-        <span className="deai-rp-heat" data-issue={heatIssue} />
-        <span className="deai-rp-check" aria-hidden />
+        {showNumbers && <span className="inkwash-rp-num">{n}</span>}
+        <span className="inkwash-rp-heat" data-issue={heatIssue} />
+        <span className="inkwash-rp-check" aria-hidden />
       </div>
-      <div className="deai-rp-body">
+      <div className="inkwash-rp-body">
         {isEditing ? (
           <InlineRangeEditor
             value={editDraft}
@@ -668,7 +668,7 @@ const ParagraphRow = memo(function ParagraphRow({
           />
         ) : (
           <p
-            className="deai-rp-text"
+            className="inkwash-rp-text"
             onClick={(e) => actions.textClick(e, n)}
             onDoubleClick={(e) => actions.textDoubleClick(e, n)}
           >
@@ -678,7 +678,7 @@ const ParagraphRow = memo(function ParagraphRow({
               ) : (
                 <mark
                   key={idx}
-                  className="deai-rp-mark"
+                  className="inkwash-rp-mark"
                   data-heat={sl.heat}
                   data-note={sl.note ? 'true' : 'false'}
                   title={

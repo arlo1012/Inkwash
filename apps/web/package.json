@@ -1,5 +1,5 @@
 {
-  "name": "@deai-studio/web",
+  "name": "@inkwash/web",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -15,7 +15,7 @@
     "@assistant-ui/react-markdown": "^0.14.26",
     "@astryxdesign/core": "0.7.17",
     "@astryxdesign/theme-stone": "0.7.17",
-    "@deai-studio/core": "workspace:*",
+    "@inkwash/core": "workspace:*",
     "@heroicons/react": "^2.2.0",
     "@stylexjs/stylex": "0.19.2",
     "class-variance-authority": "^0.7.1",

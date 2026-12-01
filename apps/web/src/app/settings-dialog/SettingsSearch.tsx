@@ -105,7 +105,7 @@ export function SettingsSearchResults({
     return (
       <VStack id="settings-search-results" gap={1} padding={2}>
         <Text type="label">未找到匹配设置</Text>
-        <span className="deai-meta-text">试试搜索“供应商”、“策略”、“阈值”或“外观”。</span>
+        <span className="inkwash-meta-text">试试搜索“供应商”、“策略”、“阈值”或“外观”。</span>
       </VStack>
     );
   }

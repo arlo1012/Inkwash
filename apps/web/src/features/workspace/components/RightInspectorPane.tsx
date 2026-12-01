@@ -40,10 +40,10 @@ export function RightInspectorPane({
   children,
 }: RightInspectorPaneProps) {
   return (
-    <div className="deai-inspector-shell">
+    <div className="inkwash-inspector-shell">
       <Toolbar
         label="助手标题栏"
-        className="deai-pane-topbar"
+        className="inkwash-pane-topbar"
         startContent={
           <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
             <Icon icon={SparklesIcon} size="sm" />
@@ -52,7 +52,7 @@ export function RightInspectorPane({
             </Text>
             {isAgentRunning && <StatusDot variant="accent" label="执行中" isPulsing />}
             {!isHistoryOpen && (
-              <span className="deai-inspector-thread-title" title={threadTitle}>
+              <span className="inkwash-inspector-thread-title" title={threadTitle}>
                 {threadTitle}
               </span>
             )}
@@ -77,7 +77,7 @@ export function RightInspectorPane({
               icon={<Icon icon={ChatBubbleLeftRightIcon} size="sm" />}
               onClick={onToggleHistory}
             />
-            <span className="deai-desktop-only">
+            <span className="inkwash-desktop-only">
               <IconButton
                 label="收起助手"
                 tooltip="收起助手"
@@ -91,8 +91,8 @@ export function RightInspectorPane({
         }
       />
 
-      <div className="deai-inspector-single-body">
-        <div className="deai-inspector-tabpane">{children}</div>
+      <div className="inkwash-inspector-single-body">
+        <div className="inkwash-inspector-tabpane">{children}</div>
       </div>
     </div>
   );

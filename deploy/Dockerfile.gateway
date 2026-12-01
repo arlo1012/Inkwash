@@ -7,7 +7,7 @@ COPY apps/gateway/package.json apps/gateway/tsconfig.json apps/gateway/tsconfig.
 RUN pnpm install --frozen-lockfile
 COPY packages/core/src ./packages/core/src
 COPY apps/gateway/src ./apps/gateway/src
-RUN pnpm --filter @deai-studio/core build && pnpm --filter @deai-studio/gateway build
+RUN pnpm --filter @inkwash/core build && pnpm --filter @inkwash/gateway build
 
 FROM node:24-slim AS runtime
 WORKDIR /app
@@ -21,4 +21,4 @@ COPY --from=build /app/apps/gateway/dist ./apps/gateway/dist
 COPY --from=build /app/apps/gateway/node_modules ./apps/gateway/node_modules
 USER node
 EXPOSE 18381
-CMD ["node", "apps/gateway/dist/index.js"]
+CMD ["node", "--use-env-proxy", "apps/gateway/dist/index.js"]

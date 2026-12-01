@@ -1,6 +1,6 @@
 /* Styles used only by ApprovalCard.tsx. */
 
-.deai-approval {
+.inkwash-approval {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -11,7 +11,7 @@
   background: rgba(217, 119, 6, 0.05);
 }
 
-.deai-approval-preview {
+.inkwash-approval-preview {
   max-height: 260px;
   overflow-y: auto;
   display: flex;
@@ -19,13 +19,13 @@
   gap: 8px;
 }
 
-.deai-approval-block {
+.inkwash-approval-block {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.deai-approval-text {
+.inkwash-approval-text {
   white-space: pre-wrap;
   word-break: break-word;
   font-size: 13.5px;
@@ -34,18 +34,18 @@
   border-radius: 6px;
 }
 
-.deai-approval-text[data-kind='before'] {
+.inkwash-approval-text[data-kind='before'] {
   background: rgba(220, 38, 38, 0.07);
   text-decoration: line-through;
   text-decoration-color: rgba(220, 38, 38, 0.35);
   color: var(--color-text-secondary);
 }
 
-.deai-approval-text[data-kind='after'] {
+.inkwash-approval-text[data-kind='after'] {
   background: rgba(22, 163, 74, 0.08);
 }
 
-.deai-approval-note {
+.inkwash-approval-note {
   margin: 0;
   white-space: pre-wrap;
   font-size: 12.5px;

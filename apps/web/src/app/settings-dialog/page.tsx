@@ -13,12 +13,12 @@ import { Heading } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import type {
   AgentExecutionMode,
-  DeaiPolicyConfig,
+  InkwashPolicyConfig,
   GatewayCapabilities,
   ProjectMeta,
   ProviderProfile,
   WorkspaceProject,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import type { LocalFsPermissionStatus } from '../../features/workspace/hooks/useLocalFsBridge';
 import { ALL_PANELS, findPanelConfig, PANEL_GROUPS, type SettingsPanelId } from './registry';
 import {
@@ -30,7 +30,7 @@ import {
 import { SettingsSearchInput, SettingsSearchResults, useSettingsSearch } from './SettingsSearch';
 import type { AutoRescanPrefs } from '../../features/workspace/hooks/useWorkspaceStore';
 import { ProvidersPanel } from './panels/ProvidersPanel';
-import { DeaiPolicyPanel } from './panels/DeaiPolicyPanel';
+import { InkwashPolicyPanel } from './panels/InkwashPolicyPanel';
 import { ThresholdsPanel } from './panels/ThresholdsPanel';
 import { LocalSyncPanel } from './panels/LocalSyncPanel';
 import { EntitiesPanel } from './panels/EntitiesPanel';
@@ -53,8 +53,11 @@ export interface BusinessSettingsDialogProps {
   themeMode: 'light' | 'dark' | 'system';
   isChatOpen: boolean;
   capabilities: GatewayCapabilities;
+  selectedInkwashModelId?: string;
+  onChangeSelectedInkwashModelId?: (modelId: string) => void;
+  onCapabilitiesRefresh?: () => Promise<void>;
   onSaveProfiles: (profiles: ProviderProfile[], activeProfileId: string) => void;
-  onChangePolicy: (next: DeaiPolicyConfig, scope: 'project' | 'file') => void;
+  onChangePolicy: (next: InkwashPolicyConfig, scope: 'project' | 'file') => void;
   onResetFilePolicyOverride: () => void;
   onChangeExecutionMode: (mode: AgentExecutionMode) => void;
   onChangeMaxLoopSteps: (steps: number) => void;
@@ -99,7 +102,7 @@ export default function BusinessSettingsDialog(props: BusinessSettingsDialogProp
         );
       case 'policy':
         return (
-          <DeaiPolicyPanel
+          <InkwashPolicyPanel
             isFolderProject={isFolder}
             activeFileName={activeFileName}
             projectDefaultPolicy={projectMeta.defaultPolicy}
@@ -108,6 +111,9 @@ export default function BusinessSettingsDialog(props: BusinessSettingsDialogProp
             executionMode={props.executionMode}
             maxLoopSteps={props.maxLoopSteps}
             autoRescan={props.autoRescan}
+            models={props.capabilities.models}
+            selectedModelId={props.selectedInkwashModelId}
+            onChangeModelId={props.onChangeSelectedInkwashModelId}
             onChangePolicy={props.onChangePolicy}
             onResetFileOverride={props.onResetFilePolicyOverride}
             onChangeExecutionMode={props.onChangeExecutionMode}
@@ -167,6 +173,7 @@ export default function BusinessSettingsDialog(props: BusinessSettingsDialogProp
               props.onRequireLogin();
             }}
             onLogout={props.onLogout}
+            onCapabilitiesRefresh={props.onCapabilitiesRefresh}
           />
         );
     }

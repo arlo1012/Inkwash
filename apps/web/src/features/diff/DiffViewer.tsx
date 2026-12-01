@@ -25,7 +25,7 @@ import {
   type ParagraphDiffHunk,
   type RevisionNode,
   type WorkspaceProject,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import {
   buildVersionNumberMap,
   formatRevisionOptionLabel,
@@ -99,8 +99,8 @@ export function DiffViewer({
 
   if (!baseRev || !targetRev || !diff) {
     return (
-      <div className="deai-scroll-area">
-        <div className="deai-reading-shell">
+      <div className="inkwash-scroll-area">
+        <div className="inkwash-reading-shell">
           <Card padding={6}>
             <Text type="body" color="secondary">
               至少存在一个版本记录后可查看差异对比。
@@ -146,10 +146,10 @@ export function DiffViewer({
       {/* Comparison Toolbar */}
       <Toolbar
         label="版本对比工具栏"
-        className="deai-sub-toolbar"
+        className="inkwash-sub-toolbar"
         startContent={
-          <div className="deai-diff-pair">
-            <div className="deai-diff-selector">
+          <div className="inkwash-diff-pair">
+            <div className="inkwash-diff-selector">
               <Selector
                 label="基线版本（左侧）"
                 isLabelHidden
@@ -171,7 +171,7 @@ export function DiffViewer({
               onClick={() => onChangeCompare(targetRev.id, baseRev.id)}
             />
 
-            <div className="deai-diff-selector">
+            <div className="inkwash-diff-selector">
               <Selector
                 label="目标版本（右侧）"
                 isLabelHidden
@@ -207,7 +207,7 @@ export function DiffViewer({
                 icon={<Icon icon={ChevronUpIcon} size="sm" />}
                 onClick={() => jumpToChange(-1)}
               />
-              <span className="deai-mono" style={{ paddingInline: 4 }}>
+              <span className="inkwash-mono" style={{ paddingInline: 4 }}>
                 {changedHunks.length > 0 ? `${safeCursor + 1}/${changedHunks.length}` : '0/0'}
               </span>
               <IconButton
@@ -239,11 +239,11 @@ export function DiffViewer({
       />
 
       {/* Compact Stats Strip */}
-      <div className="deai-stats-bar">
+      <div className="inkwash-stats-bar">
         <span style={{ fontVariantNumeric: 'tabular-nums' }}>
           共 {diff.stats.changedHunks} 处变动 ·{' '}
-          <span className="deai-stat-pos">+{diff.stats.addedHunks}</span> 新增 /{' '}
-          <span className="deai-stat-neg">-{diff.stats.removedHunks}</span> 删除 / ~
+          <span className="inkwash-stat-pos">+{diff.stats.addedHunks}</span> 新增 /{' '}
+          <span className="inkwash-stat-neg">-{diff.stats.removedHunks}</span> 删除 / ~
           {diff.stats.modifiedHunks} 修改 · 字数{' '}
           {diff.stats.charDelta >= 0 ? `+${diff.stats.charDelta}` : diff.stats.charDelta} · 相似度{' '}
           {(diff.stats.overallSimilarity * 100).toFixed(1)}%
@@ -254,10 +254,10 @@ export function DiffViewer({
             </>
           )}
         </span>
-        <span className="deai-meta-text">点击中间 » 可单独恢复左侧该段</span>
+        <span className="inkwash-meta-text">点击中间 » 可单独恢复左侧该段</span>
       </div>
 
-      <div className="deai-scroll-area">
+      <div className="inkwash-scroll-area">
         <VStack gap={3} hAlign="stretch" style={{ width: '100%' }}>
           {diff.fidelityDiff.summaryLines.length > 0 && (
             <Banner

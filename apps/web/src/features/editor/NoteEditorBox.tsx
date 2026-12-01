@@ -37,10 +37,10 @@ export function NoteEditorBox({
   };
 
   return (
-    <div className="deai-note-editor" onClick={(e) => e.stopPropagation()}>
+    <div className="inkwash-note-editor" onClick={(e) => e.stopPropagation()}>
       <textarea
         ref={ref}
-        className="deai-note-textarea"
+        className="inkwash-note-textarea"
         aria-label="批注内容"
         placeholder={placeholder}
         value={value}

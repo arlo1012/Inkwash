@@ -7,6 +7,7 @@ import {
   CustomOAuthProviderConfigSchema,
   type CustomOAuthProviderConfig,
 } from './security/oauth/types.js';
+import type { AuthUser } from '@inkwash/core';
 
 const BoolEnv = z.union([z.boolean(), z.string()]).transform((value, ctx) => {
   if (typeof value === 'boolean') return value;
@@ -95,19 +96,25 @@ const RawEnvSchema = z.object({
   AUTH_PASSCODE_FILE: z.string().optional(),
   AUTH_PASSCODE_NAME: z.string().optional(),
   AUTH_ALLOWED_USERS: z.string().optional(),
+  ADMIN_USERS: z.string().optional(),
 
-  // Deployed De-AI backend service relay
-  DEAI_UPSTREAM_BASE_URL: z.union([z.literal(''), z.string().url()]).default(''),
-  DEAI_API_KEY: z.string().optional(),
-  DEAI_API_KEY_FILE: z.string().optional(),
-  DEAI_SCAN_TIMEOUT_MS: IntEnv(210000, 5000, 600000),
-  DEAI_REWRITE_TIMEOUT_MS: IntEnv(480000, 10000, 900000),
-  DEAI_MAX_QUEUE_DEPTH: IntEnv(8, 1, 64),
-  DEAI_MAX_CONCURRENCY: IntEnv(1, 1, 16),
-  DEAI_ACTOR_MAX_CONCURRENT: IntEnv(1, 1, 16),
-  DEAI_ACTOR_MAX_QUEUED: IntEnv(1, 0, 64),
-  DEAI_GLOBAL_REQUESTS_PER_MINUTE: IntEnv(30, 1, 6000),
-  DEAI_SURGICAL_TIMEOUT_MS: IntEnv(240000, 5000, 900000),
+  // Persistence & credits defaults
+  DATABASE_URL: z.string().optional(),
+  DEFAULT_SIGNUP_CREDITS: IntEnv(500, 0, 1000000),
+  DEFAULT_CHECKIN_CREDITS: IntEnv(50, 0, 100000),
+
+  // Deployed Inkwash backend service relay
+  INKWASH_UPSTREAM_BASE_URL: z.union([z.literal(''), z.string().url()]).default(''),
+  INKWASH_API_KEY: z.string().optional(),
+  INKWASH_API_KEY_FILE: z.string().optional(),
+  INKWASH_SCAN_TIMEOUT_MS: IntEnv(210000, 5000, 600000),
+  INKWASH_REWRITE_TIMEOUT_MS: IntEnv(480000, 10000, 900000),
+  INKWASH_MAX_QUEUE_DEPTH: IntEnv(8, 1, 64),
+  INKWASH_MAX_CONCURRENCY: IntEnv(1, 1, 16),
+  INKWASH_ACTOR_MAX_CONCURRENT: IntEnv(1, 1, 16),
+  INKWASH_ACTOR_MAX_QUEUED: IntEnv(1, 0, 64),
+  INKWASH_GLOBAL_REQUESTS_PER_MINUTE: IntEnv(30, 1, 6000),
+  INKWASH_SURGICAL_TIMEOUT_MS: IntEnv(240000, 5000, 900000),
 
   // Tiered rate limiting
   RATE_LIMIT_SCAN_PER_MIN: IntEnv(30, 1, 600),
@@ -133,6 +140,12 @@ export interface GatewayConfig {
     displayName: string;
   };
   allowedUsers: Set<string>;
+  adminUsers: Set<string>;
+  databaseUrl: string | null;
+  billingDefaults: {
+    signupBonusCredits: number;
+    dailyCheckinCredits: number;
+  };
   oauth: {
     google: {
       enabled: boolean;
@@ -155,7 +168,7 @@ export interface GatewayConfig {
     };
     customProviders: CustomOAuthProviderConfig[];
   };
-  deai: {
+  inkwash: {
     upstreamBaseUrl: string;
     apiKey: string | null;
     scanTimeoutMs: number;
@@ -174,7 +187,7 @@ export interface GatewayConfig {
   };
 }
 
-function readRegularKeyFile(filePath: string, fieldName = 'DEAI_API_KEY_FILE'): string | null {
+export function readRegularKeyFile(filePath: string, fieldName = 'INKWASH_API_KEY_FILE'): string | null {
   const trimmed = filePath.trim();
   if (!trimmed) return null;
   if (!path.isAbsolute(trimmed)) {
@@ -270,6 +283,16 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
     }
   }
 
+  const adminUsers = new Set<string>();
+  if (parsed.ADMIN_USERS?.trim()) {
+    for (const entry of parsed.ADMIN_USERS.split(',')) {
+      const normalized = entry.trim().toLowerCase();
+      if (normalized) adminUsers.add(normalized);
+    }
+  }
+
+  const databaseUrl = parsed.DATABASE_URL?.trim() || null;
+
   const anyOAuthEnabled =
     googleEnabled || linuxdoEnabled || githubEnabled || customProviders.length > 0;
 
@@ -286,8 +309,8 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
   }
 
   const apiKey =
-    parsed.DEAI_API_KEY?.trim() ||
-    (parsed.DEAI_API_KEY_FILE ? readRegularKeyFile(parsed.DEAI_API_KEY_FILE) : null) ||
+    parsed.INKWASH_API_KEY?.trim() ||
+    (parsed.INKWASH_API_KEY_FILE ? readRegularKeyFile(parsed.INKWASH_API_KEY_FILE) : null) ||
     null;
 
   return {
@@ -308,6 +331,12 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
       displayName: passcodeDisplayName,
     },
     allowedUsers,
+    adminUsers,
+    databaseUrl,
+    billingDefaults: {
+      signupBonusCredits: parsed.DEFAULT_SIGNUP_CREDITS,
+      dailyCheckinCredits: parsed.DEFAULT_CHECKIN_CREDITS,
+    },
     oauth: {
       google: {
         enabled: googleEnabled,
@@ -333,17 +362,17 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
       },
       customProviders,
     },
-    deai: {
-      upstreamBaseUrl: parsed.DEAI_UPSTREAM_BASE_URL.replace(/\/+$/, ''),
+    inkwash: {
+      upstreamBaseUrl: parsed.INKWASH_UPSTREAM_BASE_URL.replace(/\/+$/, ''),
       apiKey,
-      scanTimeoutMs: parsed.DEAI_SCAN_TIMEOUT_MS,
-      rewriteTimeoutMs: parsed.DEAI_REWRITE_TIMEOUT_MS,
-      maxQueueDepth: parsed.DEAI_MAX_QUEUE_DEPTH,
-      globalMaxConcurrent: parsed.DEAI_MAX_CONCURRENCY,
-      actorMaxConcurrent: parsed.DEAI_ACTOR_MAX_CONCURRENT,
-      actorMaxQueued: parsed.DEAI_ACTOR_MAX_QUEUED,
-      globalRequestsPerMinute: parsed.DEAI_GLOBAL_REQUESTS_PER_MINUTE,
-      surgicalTimeoutMs: parsed.DEAI_SURGICAL_TIMEOUT_MS,
+      scanTimeoutMs: parsed.INKWASH_SCAN_TIMEOUT_MS,
+      rewriteTimeoutMs: parsed.INKWASH_REWRITE_TIMEOUT_MS,
+      maxQueueDepth: parsed.INKWASH_MAX_QUEUE_DEPTH,
+      globalMaxConcurrent: parsed.INKWASH_MAX_CONCURRENCY,
+      actorMaxConcurrent: parsed.INKWASH_ACTOR_MAX_CONCURRENT,
+      actorMaxQueued: parsed.INKWASH_ACTOR_MAX_QUEUED,
+      globalRequestsPerMinute: parsed.INKWASH_GLOBAL_REQUESTS_PER_MINUTE,
+      surgicalTimeoutMs: parsed.INKWASH_SURGICAL_TIMEOUT_MS,
     },
     rateLimits: {
       scanPerMin: parsed.RATE_LIMIT_SCAN_PER_MIN,
@@ -351,4 +380,27 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
       authPerMin: parsed.RATE_LIMIT_AUTH_PER_MIN,
     },
   };
+}
+
+export function isEnvAdminUser(user: AuthUser | null, adminUsers: Set<string>): boolean {
+  if (!user) return false;
+  if (user.provider === 'passcode') return true;
+  if (adminUsers.size === 0) return false;
+  const candidates = [
+    user.id,
+    user.email,
+    user.username ? `${user.provider}:${user.username}` : undefined,
+    user.username,
+  ];
+  return candidates.some((value) => Boolean(value && adminUsers.has(value.trim().toLowerCase())));
+}
+
+export function isAdminUser(
+  user: AuthUser | null,
+  adminUsers: Set<string>,
+  dbRole?: 'user' | 'admin' | null,
+): boolean {
+  if (!user) return false;
+  if (dbRole === 'admin') return true;
+  return isEnvAdminUser(user, adminUsers);
 }

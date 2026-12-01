@@ -1,10 +1,10 @@
 /* Styles used only by MobileBottomNav.tsx. */
 
-.deai-mobile-nav {
+.inkwash-mobile-nav {
   display: none;
 }
 @container workspace (max-width: 767px) {
-  .deai-mobile-nav {
+  .inkwash-mobile-nav {
     display: block;
     border-top: 1px solid var(--color-border);
     background-color: var(--color-background-surface);

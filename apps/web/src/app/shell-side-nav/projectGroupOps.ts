@@ -1,4 +1,4 @@
-import type { ProjectMeta } from '@deai-studio/core';
+import type { ProjectMeta } from '@inkwash/core';
 import type { ProjectGroup } from '../../infra/storage/db';
 
 export type GroupDropPosition = 'before' | 'after';

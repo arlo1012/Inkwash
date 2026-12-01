@@ -2,14 +2,14 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import {
   createProjectMeta,
   createWorkspaceProject,
-  defaultDeaiPolicy,
+  defaultInkwashPolicy,
   ProjectMetaSchema,
   WorkspaceProjectSchema,
   type AgentExecutionMode,
   type ChatTurn,
   type ProjectMeta,
   type WorkspaceProject,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import type { StoredHandleBundle } from '../fs/types';
 import { getActiveThread, normalizeBook, type ChatBook } from '../../features/chat/chatThreads';
 
@@ -38,6 +38,8 @@ export interface AppPreferences {
   projectGroupMap?: Record<string, string>;
   /** Pinned project IDs displayed at the top of the sidebar, in pin order. */
   pinnedProjectIds?: string[];
+  /** Selected server Inkwash engine model ID. */
+  selectedInkwashModelId?: string;
   /** Bumped when stored defaults must be migrated. */
   prefsVersion?: number;
 }
@@ -74,7 +76,7 @@ function migratePreferences(prefs: AppPreferences): AppPreferences {
   };
 }
 
-interface DeaiStudioDbSchema extends DBSchema {
+interface InkwashDbSchema extends DBSchema {
   /** Per-document Git VCS records keyed by `docKey` (`projectId` or `${projectId}::${relativePath}`) */
   projects: {
     key: string;
@@ -103,14 +105,25 @@ interface DeaiStudioDbSchema extends DBSchema {
   };
 }
 
-const DB_NAME = 'deai-studio-v1';
+const DB_NAME = 'inkwash-v1';
+const LEGACY_DB_NAME = 'deai-studio-v1';
 const DB_VERSION = 2;
 
-let dbPromise: Promise<IDBPDatabase<DeaiStudioDbSchema>> | null = null;
+let dbPromise: Promise<IDBPDatabase<InkwashDbSchema>> | null = null;
 
-function getDb(): Promise<IDBPDatabase<DeaiStudioDbSchema>> {
-  if (!dbPromise) {
-    dbPromise = openDB<DeaiStudioDbSchema>(DB_NAME, DB_VERSION, {
+async function migrateLegacyIndexedDbIfNeeded(targetDb: IDBPDatabase<InkwashDbSchema>): Promise<void> {
+  try {
+    if (typeof indexedDB === 'undefined') return;
+    const existingProjects = await targetDb.count('projects');
+    const existingMetas = await targetDb.count('projectMetas');
+    if (existingProjects > 0 || existingMetas > 0) return;
+
+    if (typeof indexedDB.databases === 'function') {
+      const list = await indexedDB.databases();
+      if (!list.some((d) => d.name === LEGACY_DB_NAME)) return;
+    }
+
+    const legacyDb = await openDB<InkwashDbSchema>(LEGACY_DB_NAME, DB_VERSION, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('projects')) {
           const store = db.createObjectStore('projects', { keyPath: 'id' });
@@ -120,17 +133,59 @@ function getDb(): Promise<IDBPDatabase<DeaiStudioDbSchema>> {
           const metaStore = db.createObjectStore('projectMetas', { keyPath: 'id' });
           metaStore.createIndex('by-updated', 'updatedAt');
         }
-        if (!db.objectStoreNames.contains('sessions')) {
-          db.createObjectStore('sessions', { keyPath: 'projectId' });
-        }
-        if (!db.objectStoreNames.contains('fsHandles')) {
-          db.createObjectStore('fsHandles', { keyPath: 'projectId' });
-        }
-        if (!db.objectStoreNames.contains('preferences')) {
-          db.createObjectStore('preferences', { keyPath: 'id' });
-        }
+        if (!db.objectStoreNames.contains('sessions')) db.createObjectStore('sessions', { keyPath: 'projectId' });
+        if (!db.objectStoreNames.contains('fsHandles')) db.createObjectStore('fsHandles', { keyPath: 'projectId' });
+        if (!db.objectStoreNames.contains('preferences')) db.createObjectStore('preferences', { keyPath: 'id' });
       },
     });
+    const legacyCount = (await legacyDb.count('projects')) + (await legacyDb.count('projectMetas'));
+    if (legacyCount === 0) {
+      legacyDb.close();
+      return;
+    }
+    const stores = ['projects', 'projectMetas', 'sessions', 'fsHandles', 'preferences'] as const;
+    for (const storeName of stores) {
+      const rows = await legacyDb.getAll(storeName);
+      if (!rows.length) continue;
+      const tx = targetDb.transaction(storeName, 'readwrite');
+      for (const row of rows) {
+        await tx.store.put(row);
+      }
+      await tx.done;
+    }
+    legacyDb.close();
+  } catch {
+    // Non-fatal: keep new DB clean if legacy migration is unavailable
+  }
+}
+
+function getDb(): Promise<IDBPDatabase<InkwashDbSchema>> {
+  if (!dbPromise) {
+    dbPromise = (async () => {
+      const db = await openDB<InkwashDbSchema>(DB_NAME, DB_VERSION, {
+        upgrade(db) {
+          if (!db.objectStoreNames.contains('projects')) {
+            const store = db.createObjectStore('projects', { keyPath: 'id' });
+            store.createIndex('by-updated', 'updatedAt');
+          }
+          if (!db.objectStoreNames.contains('projectMetas')) {
+            const metaStore = db.createObjectStore('projectMetas', { keyPath: 'id' });
+            metaStore.createIndex('by-updated', 'updatedAt');
+          }
+          if (!db.objectStoreNames.contains('sessions')) {
+            db.createObjectStore('sessions', { keyPath: 'projectId' });
+          }
+          if (!db.objectStoreNames.contains('fsHandles')) {
+            db.createObjectStore('fsHandles', { keyPath: 'projectId' });
+          }
+          if (!db.objectStoreNames.contains('preferences')) {
+            db.createObjectStore('preferences', { keyPath: 'id' });
+          }
+        },
+      });
+      await migrateLegacyIndexedDbIfNeeded(db);
+      return db;
+    })();
   }
   return dbPromise;
 }
@@ -405,7 +460,7 @@ async function ensureInitialProjectsOnce(): Promise<{
   }
 
   if (metas.length === 0) {
-    const policy = defaultDeaiPolicy('all-green', 'llm-first');
+    const policy = defaultInkwashPolicy('all-green', 'llm-first');
     const meta = createProjectMeta({
       title: '未命名文稿',
       sourceType: 'manual',

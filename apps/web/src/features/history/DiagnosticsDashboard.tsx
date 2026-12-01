@@ -14,7 +14,7 @@ import {
   getHeadRevision,
   getRevisionLineage,
   type WorkspaceProject,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import { buildVersionNumberMap, formatVersionTag } from './versionLabels';
 import './DiagnosticsDashboard.css';
 
@@ -72,25 +72,25 @@ export function DiagnosticsDashboard({
   };
 
   return (
-    <div className="deai-scroll-area">
-      <div className="deai-reading-shell">
+    <div className="inkwash-scroll-area">
+      <div className="inkwash-reading-shell">
         <VStack gap={4} hAlign="stretch" style={{ width: '100%' }}>
           {/* Convergence trend chart */}
           <Card padding={4} width="100%">
             <VStack gap={3} hAlign="stretch">
               <HStack vAlign="center" hAlign="between" style={{ flexWrap: 'wrap' }} gap={2}>
                 <Heading level={4}>多轮精修收敛曲线</Heading>
-                <div className="deai-legend-row">
-                  <span className="deai-legend-item">
-                    <span className="deai-legend-dot" style={{ backgroundColor: '#225BFF' }} />
+                <div className="inkwash-legend-row">
+                  <span className="inkwash-legend-item">
+                    <span className="inkwash-legend-dot" style={{ backgroundColor: '#225BFF' }} />
                     整段异味指数
                   </span>
-                  <span className="deai-legend-item">
-                    <span className="deai-legend-dot" style={{ backgroundColor: '#D97706' }} />
+                  <span className="inkwash-legend-item">
+                    <span className="inkwash-legend-dot" style={{ backgroundColor: '#D97706' }} />
                     265字最高窗
                   </span>
-                  <span className="deai-legend-item">
-                    <span className="deai-legend-dot" style={{ backgroundColor: '#16A34A' }} />
+                  <span className="inkwash-legend-item">
+                    <span className="inkwash-legend-dot" style={{ backgroundColor: '#16A34A' }} />
                     目标线 &lt; {project.policy.skipThresholdWindowMax}
                   </span>
                 </div>
@@ -210,7 +210,7 @@ export function DiagnosticsDashboard({
                           max={maxDefect}
                         />
                       </StackItem>
-                      <span className="deai-mono" style={{ width: 32, textAlign: 'right' }}>
+                      <span className="inkwash-mono" style={{ width: 32, textAlign: 'right' }}>
                         {count}
                       </span>
                     </HStack>

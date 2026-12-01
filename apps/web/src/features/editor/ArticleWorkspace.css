@@ -1,7 +1,7 @@
 /* Styles used only by ArticleWorkspace.tsx. */
 
 @container topbar (max-width: 1080px) {
-  .deai-topbar-meta {
+  .inkwash-topbar-meta {
     display: none;
   }
 }
@@ -9,7 +9,7 @@
 /* ============================================================================
  * Scheme A: Pure Editorial Document Canvas + Unified Right Inspector Sidebar
  * ============================================================================ */
-.deai-review-strip {
+.inkwash-review-strip {
   min-block-size: 36px;
   box-sizing: border-box;
   display: flex;
@@ -24,7 +24,7 @@
   --_tab-indicator-bottom: -4px;
 }
 
-.deai-review-strip-left {
+.inkwash-review-strip-left {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -33,13 +33,13 @@
   white-space: nowrap;
 }
 
-.deai-review-label {
+.inkwash-review-label {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--color-text-primary);
 }
 
-.deai-review-strip-right {
+.inkwash-review-strip-right {
   align-self: stretch;
   display: flex;
   align-items: center;
@@ -51,42 +51,42 @@
 }
 
 @container workspace (max-width: 767px) {
-  .deai-review-strip {
+  .inkwash-review-strip {
     padding: 0 8px;
   }
-  .deai-review-strip-left {
+  .inkwash-review-strip-left {
     display: none;
   }
-  .deai-review-strip-right {
+  .inkwash-review-strip-right {
     flex: 1;
     flex-shrink: 1;
     min-width: 0;
   }
 }
 
-.deai-strip-ellipsis {
+.inkwash-strip-ellipsis {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.deai-strip-shrink-first {
+.inkwash-strip-shrink-first {
   flex-shrink: 20;
 }
 
-.deai-review-strip-left .deai-review-label {
+.inkwash-review-strip-left .inkwash-review-label {
   flex-shrink: 1;
   min-width: 48px;
 }
 
-.deai-review-jumper {
+.inkwash-review-jumper {
   display: inline-flex;
   align-items: center;
   gap: 2px;
 }
 
-.deai-strip-jump-count {
+.inkwash-strip-jump-count {
   min-width: 38px;
   text-align: center;
   border: none;
@@ -103,7 +103,7 @@
  * Reading-first document canvas, Word-style margin balloons & review UI
  * Typography comes from reader settings via --reader-* custom properties.
  * ========================================================================== */
-.deai-article-ws {
+.inkwash-article-ws {
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -111,7 +111,7 @@
   width: 100%;
 }
 
-.deai-canvas-host {
+.inkwash-canvas-host {
   position: relative;
   flex: 1;
   min-height: 0;
@@ -120,7 +120,7 @@
 }
 
 /* ---------- docked bottom action bar (selection / paragraph editing) ---------- */
-.deai-dock-bar {
+.inkwash-dock-bar {
   flex-shrink: 0;
   min-block-size: 46px;
   box-sizing: border-box;
@@ -135,21 +135,21 @@
   z-index: 4;
 }
 
-.deai-dock-bar > div {
+.inkwash-dock-bar > div {
   display: flex;
   flex-direction: column;
   justify-content: center;
   flex: 1;
 }
 
-.deai-dock-group {
+.inkwash-dock-group {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
 
-.deai-dock-actions {
+.inkwash-dock-actions {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
@@ -157,14 +157,14 @@
   min-width: 0;
 }
 
-.deai-dock-title {
+.inkwash-dock-title {
   font-weight: 600;
   font-size: 13.5px;
   color: var(--color-text-primary);
   white-space: nowrap;
 }
 
-.deai-dock-ranges {
+.inkwash-dock-ranges {
   max-inline-size: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -172,7 +172,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.deai-dock-meta {
+.inkwash-dock-meta {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -180,21 +180,21 @@
 }
 
 @container dockbar (max-width: 640px) {
-  .deai-dock-ranges,
-  .deai-dock-shortcut {
+  .inkwash-dock-ranges,
+  .inkwash-dock-shortcut {
     display: none;
   }
 }
 
 @container dockbar (max-width: 360px) {
-  .deai-dock-actions .deai-toolbar-sep {
+  .inkwash-dock-actions .inkwash-toolbar-sep {
     opacity: 0;
     margin-inline: 0;
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  @keyframes deai-dock-enter {
+  @keyframes inkwash-dock-enter {
     from {
       opacity: 0;
       transform: translateY(6px);
@@ -205,23 +205,23 @@
     }
   }
 
-  .deai-dock-bar {
-    animation: deai-dock-enter 140ms ease-out;
+  .inkwash-dock-bar {
+    animation: inkwash-dock-enter 140ms ease-out;
   }
 }
 
 @media (forced-colors: active) {
-  .deai-toolbar-sep {
+  .inkwash-toolbar-sep {
     border-inline-start-color: CanvasText;
   }
-  .deai-dock-bar {
+  .inkwash-dock-bar {
     border-top-color: CanvasText;
     box-shadow: none;
   }
 }
 
 /* ---------- full-document editor uses reader typography ---------- */
-.deai-full-editor-host {
+.inkwash-full-editor-host {
   flex: 1;
   min-height: 0;
   display: flex;

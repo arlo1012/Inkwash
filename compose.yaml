@@ -1,5 +1,8 @@
+name: inkwash
+
 services:
   gateway:
+    container_name: inkwash-gateway
     build:
       context: .
       dockerfile: deploy/Dockerfile.gateway
@@ -10,10 +13,23 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 18381
-      TRUST_PROXY: ${DEAI_PROXY_IP:-172.29.83.254}
-      DEAI_API_KEY_FILE: ${DEAI_API_KEY_FILE:+/run/secrets/deai_api_key}
+      TRUST_PROXY: ${TRUST_PROXY:-loopback,172.18.0.0/16,172.28.0.0/24}
+      INKWASH_API_KEY_FILE: ${INKWASH_API_KEY_FILE:+/run/secrets/inkwash_api_key}
+      HTTP_PROXY: ${GATEWAY_HTTP_PROXY:-}
+      HTTPS_PROXY: ${GATEWAY_HTTP_PROXY:-}
+      http_proxy: ${GATEWAY_HTTP_PROXY:-}
+      https_proxy: ${GATEWAY_HTTP_PROXY:-}
+      NO_PROXY: ${GATEWAY_NO_PROXY:-localhost,127.0.0.1,postgres,172.18.0.0/16,172.28.0.0/24}
+      no_proxy: ${GATEWAY_NO_PROXY:-localhost,127.0.0.1,postgres,172.18.0.0/16,172.28.0.0/24}
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    ports:
+      - '127.0.0.1:18381:18381'
+    networks:
+      - default
+      - app-network
     secrets:
-      - deai_api_key
+      - inkwash_api_key
     healthcheck:
       test:
         [
@@ -27,15 +43,16 @@ services:
       retries: 3
 
   web:
+    container_name: inkwash-web
     build:
       context: .
       dockerfile: deploy/Dockerfile.web
     restart: unless-stopped
     environment:
-      DEAI_CSP_CONNECT_SRC: ${DEAI_CSP_CONNECT_SRC:-}
+      INKWASH_CSP_CONNECT_SRC: ${INKWASH_CSP_CONNECT_SRC:-}
     networks:
       default:
-        ipv4_address: ${DEAI_PROXY_IP:-172.29.83.254}
+        ipv4_address: ${INKWASH_PROXY_IP:-172.28.0.254}
     ports:
       - '${WEB_PORT:-18380}:80'
     depends_on:
@@ -46,9 +63,11 @@ networks:
   default:
     ipam:
       config:
-        - subnet: ${DEAI_PROXY_SUBNET:-172.29.83.0/24}
+        - subnet: ${INKWASH_PROXY_SUBNET:-172.28.0.0/24}
+  app-network:
+    external: true
 
 secrets:
-  deai_api_key:
+  inkwash_api_key:
     # With an inline key the gateway receives no file path; Compose still requires a mount source.
-    file: ${DEAI_API_KEY_FILE:-./deploy/empty-secret}
+    file: ${INKWASH_API_KEY_FILE:-./deploy/empty-secret}

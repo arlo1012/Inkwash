@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import { AuthProviderIdSchema, AuthUserSchema, type AuthUser } from '@deai-studio/core';
+import { AuthProviderIdSchema, AuthUserSchema, type AuthUser } from '@inkwash/core';
 
 const SessionPayloadSchema = z.object({
   user: AuthUserSchema,

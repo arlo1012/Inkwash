@@ -41,7 +41,7 @@ export interface StoredHandleBundle {
   projectId: string;
   fileHandle?: FsFileHandle;
   dirHandle?: FsDirectoryHandle;
-  /** Optional companion directory handle for Type 2 single-file projects to store `.deai-studio/` */
+  /** Optional companion directory handle for Type 2 single-file projects to store `.inkwash/` */
   workspaceDirHandle?: FsDirectoryHandle;
   /** Read-only fallback map when opened on non-HTTPS or browsers without File System Access API */
   fallbackFiles?: Record<string, string>;

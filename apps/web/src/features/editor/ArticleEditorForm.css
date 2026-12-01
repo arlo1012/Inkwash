@@ -1,7 +1,7 @@
 /* Styles used only by ArticleEditorForm.tsx. */
 
 /* Full-Viewport-Height Elevated Stone Writing-Paper Editor */
-.deai-full-editor-shell {
+.inkwash-full-editor-shell {
   flex: 1;
   min-height: 0;
   width: 100%;
@@ -10,7 +10,7 @@
   background-color: var(--color-background-body);
 }
 
-.deai-full-editor-stage {
+.inkwash-full-editor-stage {
   flex: 1;
   min-height: 0;
   width: 100%;
@@ -21,7 +21,7 @@
   overflow: hidden;
 }
 
-.deai-full-editor-paper {
+.inkwash-full-editor-paper {
   width: 100%;
   max-width: 820px;
   height: 100%;
@@ -34,7 +34,7 @@
   overflow: hidden;
 }
 
-.deai-full-editor-textarea {
+.inkwash-full-editor-textarea {
   width: 100%;
   flex: 1;
   height: 100%;
@@ -51,7 +51,7 @@
   overflow-y: auto;
 }
 
-.deai-full-editor-footer {
+.inkwash-full-editor-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;

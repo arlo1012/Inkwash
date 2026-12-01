@@ -11,7 +11,7 @@ import {
   type ParagraphRange,
   type RevisionNode,
   type WorkspaceProject,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import { buildReview, type BuiltReview, type ReviewItem } from './annotations';
 
 export interface AskAgentRequest {

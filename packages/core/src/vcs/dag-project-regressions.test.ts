@@ -12,8 +12,8 @@ import {
 } from './dag.js';
 import { createProjectMeta } from './project.js';
 import { ProjectMetaSchema, WorkspaceProjectSchema } from '../schemas/vcs.js';
-import { alignScanResponse } from '../deai/alignment.js';
-import { computeRoutingRecommendation } from '../deai/routing.js';
+import { alignScanResponse } from '../inkwash/alignment.js';
+import { computeRoutingRecommendation } from '../inkwash/routing.js';
 
 describe('persisted document titles and imported DAG operations', () => {
   it.each([

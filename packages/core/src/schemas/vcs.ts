@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { DocumentNoteSchema } from './annotations.js';
 import {
-  DeaiModeSchema,
-  DeaiPolicyConfigSchema,
+  InkwashModeSchema,
+  InkwashPolicyConfigSchema,
   FidelityDiffSchema,
   ScanReportSchema,
   TargetLevelSchema,
-} from './deai.js';
+} from './inkwash.js';
 
 export const RevisionActorSchema = z.enum([
   'user',
@@ -38,11 +38,22 @@ export const RevisionNodeSchema = z.object({
   charCount: z.number().int().min(0),
   paragraphCount: z.number().int().min(0),
   modeSnapshot: z
-    .object({
-      deaiMode: DeaiModeSchema,
-      targetLevel: TargetLevelSchema,
-      attempt: z.number().int().min(0).default(0),
-    })
+    .preprocess(
+      (raw) => {
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+          const obj = raw as Record<string, unknown>;
+          if (obj.inkwashMode === undefined && obj.deaiMode !== undefined) {
+            return { ...obj, inkwashMode: obj.deaiMode };
+          }
+        }
+        return raw;
+      },
+      z.object({
+        inkwashMode: InkwashModeSchema,
+        targetLevel: TargetLevelSchema,
+        attempt: z.number().int().min(0).default(0),
+      }),
+    )
     .optional(),
   linkedTurnId: z.string().nullable().default(null),
   scanReport: ScanReportSchema.nullable().default(null),
@@ -70,7 +81,7 @@ export const WorkspaceProjectSchema = z.object({
   headRevisionId: z.string().min(1),
   branches: z.array(BranchRefSchema),
   revisions: z.record(z.string(), RevisionNodeSchema),
-  policy: DeaiPolicyConfigSchema,
+  policy: InkwashPolicyConfigSchema,
   hasPolicyOverride: z.boolean().default(false),
   knownEntities: z.array(z.string()).default([]),
   fileEntities: z.array(z.string()).default([]),
@@ -89,9 +100,9 @@ export const ProjectMetaSchema = z.object({
   sourceLabel: z.string().optional(),
   allowedExtensions: z.array(z.string()).default(['.md', '.txt']),
   useHiddenWorkspace: z.boolean().default(false),
-  hiddenWorkspaceDirName: z.string().min(1).max(64).default('.deai-studio'),
+  hiddenWorkspaceDirName: z.string().min(1).max(64).default('.inkwash'),
   syncWriteMode: DiskSyncWriteModeSchema.default('manual'),
-  defaultPolicy: DeaiPolicyConfigSchema,
+  defaultPolicy: InkwashPolicyConfigSchema,
   sharedEntities: z.array(z.string()).default([]),
   activeFilePath: z.string().nullable().default(null),
   createdAt: z.string(),
@@ -104,7 +115,7 @@ export const HiddenWorkspaceConfigSchema = z.object({
   updatedAt: z.string(),
   allowedExtensions: z.array(z.string()).default(['.md', '.txt']),
   syncWriteMode: DiskSyncWriteModeSchema.default('manual'),
-  defaultPolicy: DeaiPolicyConfigSchema,
+  defaultPolicy: InkwashPolicyConfigSchema,
   sharedEntities: z.array(z.string()).default([]),
 });
 export type HiddenWorkspaceConfig = z.infer<typeof HiddenWorkspaceConfigSchema>;

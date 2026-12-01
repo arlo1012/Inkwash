@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createProjectMeta } from '@deai-studio/core';
+import { createProjectMeta } from '@inkwash/core';
 import type { ProjectGroup } from '../../infra/storage/db';
 import {
   filterProjectsByQuery,

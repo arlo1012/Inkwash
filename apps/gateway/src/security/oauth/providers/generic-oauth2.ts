@@ -1,4 +1,4 @@
-import type { AuthUser } from '@deai-studio/core';
+import type { AuthUser } from '@inkwash/core';
 import { BaseOAuth2Provider } from '../base-oauth2.js';
 import {
   OAuthFlowError,

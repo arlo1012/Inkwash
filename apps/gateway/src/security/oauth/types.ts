@@ -4,7 +4,7 @@ import {
   type AuthErrorCode,
   type AuthUser,
   type OAuthProviderDescriptor,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 
 export class OAuthFlowError extends Error {
   readonly code: Uppercase<AuthErrorCode>;

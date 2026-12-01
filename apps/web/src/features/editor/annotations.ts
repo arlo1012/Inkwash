@@ -4,7 +4,7 @@ import type {
   ParagraphRange,
   ResolvedNoteAnchor,
   ScanReport,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import { computeParagraphMeta, type ParagraphHeatMeta } from './highlight';
 
 export type ReviewSeverity = 'warn' | 'hot';

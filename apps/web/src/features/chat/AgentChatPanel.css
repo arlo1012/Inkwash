@@ -1,7 +1,7 @@
 /* Styles used only by AgentChatPanel.tsx. */
 
 /* ---------- chat ---------- */
-.deai-chat-root {
+.inkwash-chat-root {
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -12,7 +12,7 @@
  * (src/components/assistant-ui, styled by the isolated Tailwind in tailwind.css);
  * only the glue to the Astryx side pane lives here.
  * ============================================================================ */ /* The official Thread / ThreadList use h-full; give them a definite flex height. */
-.deai-chat-root > * {
+.inkwash-chat-root > * {
   flex: 1;
   min-height: 0;
 }

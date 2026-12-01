@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  DeaiModeSchema,
+  InkwashModeSchema,
   ParagraphRangeSchema,
   RoutingRouteSchema,
   TargetLevelSchema,
@@ -164,19 +164,35 @@ export type ProblemSpot = z.infer<typeof ProblemSpotSchema>;
 export const RoutingRecommendationSchema = z.object({
   route: RoutingRouteSchema,
   targetMet: z.boolean(),
-  policy: z.object({
-    targetLevel: TargetLevelSchema,
-    targetLevelLabel: z.string(),
-    deaiMode: DeaiModeSchema,
-    deaiModeLabel: z.string(),
-    maxLlmAttempts: z.number().int(),
-    attempt: z.number().int(),
-    thresholds: z.object({
-      skipThresholdSegment: z.number(),
-      skipThresholdWindowMax: z.number(),
-      targetWindowPassRate: z.number(),
+  policy: z.preprocess(
+    (raw) => {
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        const obj = raw as Record<string, unknown>;
+        const patched: Record<string, unknown> = { ...obj };
+        if (patched.inkwashMode === undefined && obj.deaiMode !== undefined) {
+          patched.inkwashMode = obj.deaiMode;
+        }
+        if (patched.inkwashModeLabel === undefined && obj.deaiModeLabel !== undefined) {
+          patched.inkwashModeLabel = obj.deaiModeLabel;
+        }
+        return patched;
+      }
+      return raw;
+    },
+    z.object({
+      targetLevel: TargetLevelSchema,
+      targetLevelLabel: z.string(),
+      inkwashMode: InkwashModeSchema,
+      inkwashModeLabel: z.string(),
+      maxLlmAttempts: z.number().int(),
+      attempt: z.number().int(),
+      thresholds: z.object({
+        skipThresholdSegment: z.number(),
+        skipThresholdWindowMax: z.number(),
+        targetWindowPassRate: z.number(),
+      }),
     }),
-  }),
+  ),
   problemSpots: z.array(ProblemSpotSchema),
   suggestedParagraphs: z.array(ParagraphRangeSchema).optional(),
   macroBloatParagraphs: z.array(ParagraphRangeSchema).optional(),

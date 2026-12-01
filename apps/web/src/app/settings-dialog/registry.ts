@@ -50,7 +50,7 @@ export const PANEL_GROUPS: { label: string; panels: SettingsPanelConfig[] }[] = 
       {
         id: 'workspace',
         label: '本地同步与工作区',
-        description: '管理本地文件/文件夹关联、隐藏工作区 (.deai-studio/)、写回策略与后缀过滤。',
+        description: '管理本地文件/文件夹关联、隐藏工作区 (.inkwash/)、写回策略与后缀过滤。',
         icon: FolderOpenIcon,
       },
       {
@@ -143,7 +143,7 @@ export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
     icon: AdjustmentsHorizontalIcon,
   },
   {
-    title: '本地文件同步与 .deai-studio 隐藏工作区',
+    title: '本地文件同步与 .inkwash 隐藏工作区',
     description: '设置手动/自动写回磁盘、隐藏工作区落盘与目录后缀过滤',
     panel: 'workspace',
     icon: FolderOpenIcon,

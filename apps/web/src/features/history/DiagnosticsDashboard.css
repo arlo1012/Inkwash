@@ -1,7 +1,7 @@
 /* Styles used only by DiagnosticsDashboard.tsx. */
 
 /* Diagnostics Legend */
-.deai-legend-row {
+.inkwash-legend-row {
   display: inline-flex;
   align-items: center;
   gap: 14px;
@@ -10,13 +10,13 @@
   color: var(--color-text-secondary);
 }
 
-.deai-legend-item {
+.inkwash-legend-item {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
-.deai-legend-dot {
+.inkwash-legend-dot {
   width: 9px;
   height: 9px;
   border-radius: 999px;

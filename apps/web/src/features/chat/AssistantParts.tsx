@@ -2,12 +2,12 @@ import { createContext, useContext, type FC } from 'react';
 import { useAuiState, type ToolCallMessagePartComponent } from '@assistant-ui/react';
 import { GitCompareArrowsIcon } from 'lucide-react';
 import {
-  DEAI_MODES,
-  DEAI_TARGET_LEVELS,
+  INKWASH_MODES,
+  INKWASH_TARGET_LEVELS,
   type ChatTurn,
-  type DeaiPolicyConfig,
+  type InkwashPolicyConfig,
   type ToolCallRecord,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import { ToolFallback } from '@/components/assistant-ui/elements/tool-fallback.aui';
 import { Button } from '@/components/ui/button';
 import { TOOL_LABELS } from './toolLabels';
@@ -16,7 +16,7 @@ import { TOOL_LABELS } from './toolLabels';
 export interface ChatTurnLookup {
   turnsById: ReadonlyMap<string, ChatTurn>;
   toolsById: ReadonlyMap<string, ToolCallRecord>;
-  policy: DeaiPolicyConfig;
+  policy: InkwashPolicyConfig;
   onInspectRevisionDiff: (revisionId: string) => void;
   onOpenPolicySettings: () => void;
 }
@@ -30,7 +30,7 @@ function useLookup(): ChatTurnLookup {
 }
 
 /** Official ToolFallback with our tool names, plus a jump to the version the call created. */
-export const DeaiToolFallback: ToolCallMessagePartComponent = (props) => {
+export const InkwashToolFallback: ToolCallMessagePartComponent = (props) => {
   const { toolsById, onInspectRevisionDiff } = useLookup();
   const record = toolsById.get(props.toolCallId);
   const label = TOOL_LABELS[props.toolName as ToolCallRecord['name']] ?? props.toolName;
@@ -71,7 +71,7 @@ export const AssistantMessageFooter: FC = () => {
   );
 };
 
-export const DeaiWelcome: FC = () => {
+export const InkwashWelcome: FC = () => {
   const { policy, onOpenPolicySettings } = useLookup();
   return (
     <div className="tw:mb-6 tw:flex tw:flex-col tw:gap-2 tw:px-2">
@@ -85,8 +85,8 @@ export const DeaiWelcome: FC = () => {
         className="tw:text-muted-foreground tw:h-auto tw:self-start tw:px-0"
         onClick={onOpenPolicySettings}
       >
-        当前策略：{DEAI_MODES[policy.deaiMode].shortLabel} ·{' '}
-        {DEAI_TARGET_LEVELS[policy.targetLevel].shortLabel}（点击调整）
+        当前策略：{INKWASH_MODES[policy.inkwashMode].shortLabel} ·{' '}
+        {INKWASH_TARGET_LEVELS[policy.targetLevel].shortLabel}（点击调整）
       </Button>
     </div>
   );

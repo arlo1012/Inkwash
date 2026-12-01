@@ -1,4 +1,4 @@
-import { ChatTurnSchema, type ChatTurn } from '@deai-studio/core';
+import { ChatTurnSchema, type ChatTurn } from '@inkwash/core';
 import { z } from 'zod';
 
 /** One conversation with the assistant about a document. */

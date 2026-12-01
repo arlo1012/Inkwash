@@ -1,4 +1,4 @@
-import type { AlignedParagraph, AlignedWindow, ScanReport } from '@deai-studio/core';
+import type { AlignedParagraph, AlignedWindow, ScanReport } from '@inkwash/core';
 
 export interface ParagraphHeatMeta {
   maxAi: number | null;

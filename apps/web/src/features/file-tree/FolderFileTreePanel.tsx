@@ -24,7 +24,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { Toolbar } from '@astryxdesign/core/Toolbar';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { TreeList, type TreeListItemData } from '@astryxdesign/core/TreeList';
-import { normalizeExtensions } from '@deai-studio/core';
+import { normalizeExtensions } from '@inkwash/core';
 import type { FsNode } from '../../infra/fs/types';
 import type { FileScanBadge } from '../workspace/hooks/useWorkspaceStore';
 import type { LocalFsPermissionStatus } from '../workspace/hooks/useLocalFsBridge';
@@ -233,12 +233,12 @@ export function FolderFileTreePanel({
           return {
             id: `d:${node.path}`,
             label: (
-              <span className="deai-tree-label" title={node.path}>
+              <span className="inkwash-tree-label" title={node.path}>
                 {node.name}
               </span>
             ),
             startContent: <Icon icon={FolderIcon} size="sm" color="secondary" />,
-            endContent: <span className="deai-tree-count">{countFiles(node)}</span>,
+            endContent: <span className="inkwash-tree-count">{countFiles(node)}</span>,
             isExpanded: defaultExpanded,
             children: buildTreeItems(node.children ?? [], defaultExpanded),
           };
@@ -255,7 +255,7 @@ export function FolderFileTreePanel({
           id: `f:${node.path}`,
           label: (
             <span
-              className="deai-tree-label"
+              className="inkwash-tree-label"
               title={
                 isLocked ? '当前文件有对话助手正在执行，请等待完成或停止后再切换文件' : node.path
               }
@@ -265,11 +265,11 @@ export function FolderFileTreePanel({
           ),
           startContent: <Icon icon={DocumentTextIcon} size="sm" color="secondary" />,
           endContent: hasIndicators ? (
-            <span className="deai-tree-indicators">
+            <span className="inkwash-tree-indicators">
               {isDirty && (
                 <Tooltip content="工作台修改尚未写回本地磁盘">
                   <span
-                    className="deai-tree-dirty-dot"
+                    className="inkwash-tree-dirty-dot"
                     role="img"
                     aria-label="工作台修改尚未写回本地磁盘"
                   />
@@ -320,10 +320,10 @@ export function FolderFileTreePanel({
   }, [trimmedSearch, statusFilter]);
 
   const filterSettings = (
-    <VStack gap={2} className="deai-tree-filter-popover">
+    <VStack gap={2} className="inkwash-tree-filter-popover">
       <VStack gap={1.5}>
         <HStack vAlign="center" hAlign="between">
-          <span className="deai-section-kicker">文件后缀</span>
+          <span className="inkwash-section-kicker">文件后缀</span>
           {!isDefaultView && (
             <Button
               label="恢复默认"
@@ -344,7 +344,7 @@ export function FolderFileTreePanel({
         />
         {showCustomInput && (
           <HStack gap={1} vAlign="center">
-            <div className="deai-tree-custom-ext-field">
+            <div className="inkwash-tree-custom-ext-field">
               <TextInput
                 label="自定义后缀"
                 isLabelHidden
@@ -375,7 +375,7 @@ export function FolderFileTreePanel({
       <Divider variant="subtle" />
 
       <VStack gap={1.5}>
-        <span className="deai-section-kicker">检测状态</span>
+        <span className="inkwash-section-kicker">检测状态</span>
         <SegmentedControl
           label="按检测状态筛选"
           size="sm"
@@ -393,7 +393,7 @@ export function FolderFileTreePanel({
       <Divider variant="subtle" />
 
       <VStack gap={1.5}>
-        <span className="deai-section-kicker">排序方式</span>
+        <span className="inkwash-section-kicker">排序方式</span>
         <SegmentedControl
           label="文件排序方式"
           size="sm"
@@ -409,21 +409,21 @@ export function FolderFileTreePanel({
   );
 
   return (
-    <aside className="deai-file-tree-pane" aria-label="项目文件目录">
+    <aside className="inkwash-file-tree-pane" aria-label="项目文件目录">
       <Toolbar
         label="文件树工具栏"
-        className="deai-pane-topbar"
+        className="inkwash-pane-topbar"
         startContent={
-          <HStack gap={1.5} vAlign="center" className="deai-tree-header-title">
+          <HStack gap={1.5} vAlign="center" className="inkwash-tree-header-title">
             <Icon icon={FolderOpenIcon} size="sm" />
-            <span className="deai-tree-title" title={folderName}>
+            <span className="inkwash-tree-title" title={folderName}>
               {folderName}
             </span>
           </HStack>
         }
         endContent={
-          <HStack gap={0.5} vAlign="center" className="deai-tree-header-actions">
-            {permission === 'fallback' && <span className="deai-meta-text">只读</span>}
+          <HStack gap={0.5} vAlign="center" className="inkwash-tree-header-actions">
+            {permission === 'fallback' && <span className="inkwash-meta-text">只读</span>}
             {allDirPaths.length > 0 && (
               <IconButton
                 label={effectiveExpandAll ? '全部折叠' : '全部展开'}
@@ -447,7 +447,7 @@ export function FolderFileTreePanel({
               content={filterSettings}
             >
               <span
-                className="deai-tree-filter-trigger"
+                className="inkwash-tree-filter-trigger"
                 data-custom={isDefaultView ? 'false' : 'true'}
               >
                 <IconButton
@@ -471,7 +471,7 @@ export function FolderFileTreePanel({
         }
       />
 
-      <div className="deai-tree-search">
+      <div className="inkwash-tree-search">
         <TextInput
           label="筛选文件名"
           isLabelHidden
@@ -486,7 +486,7 @@ export function FolderFileTreePanel({
         />
       </div>
 
-      <div className="deai-tree-scroll">
+      <div className="inkwash-tree-scroll">
         {isPermissionBlocked ? (
           <VStack gap={2} padding={3} hAlign="center">
             <Text type="body" color="secondary" justify="center">
@@ -501,7 +501,7 @@ export function FolderFileTreePanel({
             />
           </VStack>
         ) : totalFiles === 0 ? (
-          <VStack gap={2} padding={3} className="deai-tree-empty">
+          <VStack gap={2} padding={3} className="inkwash-tree-empty">
             <Text type="body" color="secondary">
               {`当前后缀过滤（${allowedExtensions.join(', ')}）下暂无匹配文件，可点右上角筛选图标调整。`}
             </Text>
@@ -534,7 +534,7 @@ export function FolderFileTreePanel({
 
             {isFiltering &&
               (filteredItems.length === 0 ? (
-                <VStack gap={2} padding={3} className="deai-tree-empty">
+                <VStack gap={2} padding={3} className="inkwash-tree-empty">
                   <Text type="body" color="secondary">
                     {filterEmptyMessage}
                   </Text>
@@ -560,27 +560,27 @@ export function FolderFileTreePanel({
       </div>
 
       {showFooter && (
-        <div className="deai-tree-footer">
+        <div className="inkwash-tree-footer">
           {statusCounts.scanned === 0 ? (
-            <span className="deai-tree-footer-summary">
+            <span className="inkwash-tree-footer-summary">
               共 {statusCounts.total} 个文件 · 尚未检测
             </span>
           ) : (
-            <div className="deai-tree-footer-chips" role="group" aria-label="按检测状态筛选">
+            <div className="inkwash-tree-footer-chips" role="group" aria-label="按检测状态筛选">
               {visibleFooterBuckets.map((bucket) => {
                 const isPressed = statusFilter === bucket.key;
                 return (
                   <button
                     key={bucket.key}
                     type="button"
-                    className="deai-tree-status-chip"
+                    className="inkwash-tree-status-chip"
                     data-status={bucket.key}
                     aria-pressed={isPressed}
                     onClick={() => toggleStatusFilter(bucket.key)}
                   >
-                    <span className="deai-tree-status-chip-dot" aria-hidden="true" />
+                    <span className="inkwash-tree-status-chip-dot" aria-hidden="true" />
                     <span>{bucket.label}</span>
-                    <span className="deai-tree-status-chip-count">{bucket.count}</span>
+                    <span className="inkwash-tree-status-chip-count">{bucket.count}</span>
                   </button>
                 );
               })}

@@ -2,7 +2,7 @@ import {
   DISK_VIRTUAL_REVISION_ID,
   type RevisionNode,
   type WorkspaceProject,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 
 /**
  * Assigns human-readable sequential version numbers (v1, v2, v3...) sorted oldest-first.

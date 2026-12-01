@@ -3,7 +3,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import type { ApprovalDecision, ToolCallRecord } from '@deai-studio/core';
+import type { ApprovalDecision, ToolCallRecord } from '@inkwash/core';
 import { TOOL_LABELS } from './toolLabels';
 import './ApprovalCard.css';
 
@@ -51,7 +51,7 @@ function buildPreview(
       },
     ];
   }
-  if (call.name === 'run_deai_patch' && Array.isArray(args.segments)) {
+  if (call.name === 'run_inkwash_patch' && Array.isArray(args.segments)) {
     return (args.segments as Array<{ from?: number; to?: number }>).map((s) => {
       const from = Number(s.from ?? 0);
       const to = Number(s.to ?? s.from ?? 0);
@@ -61,7 +61,7 @@ function buildPreview(
       };
     });
   }
-  if (call.name === 'run_deai_rewrite') {
+  if (call.name === 'run_inkwash_rewrite') {
     return [
       {
         label: '整章精修',
@@ -87,28 +87,28 @@ export function ApprovalCard({
   );
 
   return (
-    <div className="deai-approval">
+    <div className="inkwash-approval">
       <HStack gap={1.5} vAlign="center" hAlign="between">
         <Text type="body" weight="semibold">
           待审批：{TOOL_LABELS[pendingApproval.name] ?? pendingApproval.name}
         </Text>
-        <span className="deai-meta-text">步进模式</span>
+        <span className="inkwash-meta-text">步进模式</span>
       </HStack>
-      <div className="deai-approval-preview">
+      <div className="inkwash-approval-preview">
         {blocks.map((b, i) => (
-          <div key={i} className="deai-approval-block">
-            <div className="deai-section-kicker">{b.label}</div>
+          <div key={i} className="inkwash-approval-block">
+            <div className="inkwash-section-kicker">{b.label}</div>
             {b.before !== undefined && b.before !== '' && (
-              <div className="deai-approval-text" data-kind="before">
+              <div className="inkwash-approval-text" data-kind="before">
                 {b.before}
               </div>
             )}
             {b.after !== undefined && (
-              <div className="deai-approval-text" data-kind="after">
+              <div className="inkwash-approval-text" data-kind="after">
                 {b.after}
               </div>
             )}
-            {b.note && <pre className="deai-approval-note">{b.note}</pre>}
+            {b.note && <pre className="inkwash-approval-note">{b.note}</pre>}
           </div>
         ))}
       </div>

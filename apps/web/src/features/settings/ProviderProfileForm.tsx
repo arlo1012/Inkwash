@@ -13,7 +13,7 @@ import {
   WIRE_FORMAT_META,
   type ProviderProfile,
   type WireFormat,
-} from '@deai-studio/core';
+} from '@inkwash/core';
 import { ProviderParametersSection } from './ProviderParametersSection';
 
 const ALL_WIRE_FORMATS: WireFormat[] = [
@@ -98,7 +98,7 @@ export function ProviderProfileForm({
         </HStack>
 
         {presetInfo?.corsHint && (
-          <span className="deai-meta-text">提示：{presetInfo.corsHint}</span>
+          <span className="inkwash-meta-text">提示：{presetInfo.corsHint}</span>
         )}
 
         <HStack gap={2} style={{ flexWrap: 'wrap' }}>
@@ -135,9 +135,9 @@ export function ProviderProfileForm({
             value={profile.baseUrl}
             onChange={(v) => onUpdate({ baseUrl: v })}
           />
-          <span className="deai-meta-text">
+          <span className="inkwash-meta-text">
             请求端点：
-            <span className="deai-mono">{WIRE_FORMAT_META[profile.wireFormat].endpointHint}</span>
+            <span className="inkwash-mono">{WIRE_FORMAT_META[profile.wireFormat].endpointHint}</span>
           </span>
         </VStack>
 

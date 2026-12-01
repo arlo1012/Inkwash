@@ -1,7 +1,7 @@
 /*
  * Isolated Tailwind v4 for the assistant-ui / shadcn components only.
  *  - prefix(tw): utilities are `tw:flex`, theme variables are `--tw-*`, so nothing collides
- *    with Astryx (`--color-*`) or app classes (`deai-*`).
+ *    with Astryx (`--color-*`) or app classes (`inkwash-*`).
  *  - No preflight: the global reset stays Astryx's own.
  *  - shadcn's semantic colors are mapped onto Astryx tokens, which already switch with the
  *    light/dark theme (light-dark()), so dark mode follows the app automatically.

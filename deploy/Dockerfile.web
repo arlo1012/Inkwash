@@ -7,10 +7,11 @@ COPY apps/web/package.json apps/web/tsconfig.json apps/web/vite.config.ts apps/w
 RUN pnpm install --frozen-lockfile
 COPY packages/core/src ./packages/core/src
 COPY apps/web/src ./apps/web/src
-RUN pnpm --filter @deai-studio/core build && pnpm --filter @deai-studio/web build
+COPY apps/web/public ./apps/web/public
+RUN pnpm --filter @inkwash/core build && pnpm --filter @inkwash/web build
 
 FROM nginx:1.27-alpine AS runtime
-ENV DEAI_CSP_CONNECT_SRC="" NGINX_ENVSUBST_FILTER="^DEAI_CSP_CONNECT_SRC$"
+ENV INKWASH_CSP_CONNECT_SRC="" NGINX_ENVSUBST_FILTER="^INKWASH_CSP_CONNECT_SRC$"
 COPY deploy/nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
 EXPOSE 80
