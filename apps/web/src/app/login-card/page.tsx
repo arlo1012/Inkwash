@@ -91,7 +91,7 @@ export default function LoginCardPage({
         <VStack gap={2} hAlign="center">
           <Icon icon={SparklesIcon} size="lg" />
           <Text type="large" weight="bold">
-            洗墨 · Inkwash
+            Inkwash
           </Text>
         </VStack>
 

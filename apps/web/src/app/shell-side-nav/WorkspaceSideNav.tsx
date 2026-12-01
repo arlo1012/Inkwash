@@ -106,7 +106,7 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
       }}
       header={
         <SideNavHeading
-          heading="洗墨 · Inkwash"
+          heading="Inkwash"
           icon={<NavIcon icon={<Icon icon={SparklesIcon} size="sm" />} />}
         />
       }

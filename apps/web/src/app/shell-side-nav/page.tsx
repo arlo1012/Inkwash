@@ -521,7 +521,7 @@ export default function ShellSideNavWorkbench({
 
   return (
     <div ref={rootRef} className="deai-shell-root">
-      <VisuallyHidden as="h1">洗墨 · Inkwash — 中文文稿去异精修与版本对照工作台</VisuallyHidden>
+      <VisuallyHidden as="h1">Inkwash — 中文文稿去异精修与版本对照工作台</VisuallyHidden>
 
       <AppShell
         contentPadding={0}

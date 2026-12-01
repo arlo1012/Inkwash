@@ -14,7 +14,7 @@ export function buildAgentSystemPrompt(params: {
   const modePreset = DEAI_MODES[policy.deaiMode];
 
   const lines: string[] = [
-    '你是「洗墨 · Inkwash」的资深中文文本编辑与去异精修协作助手，严格遵循以下多轮体检与修订纪律。',
+    '你是 Inkwash 的资深中文文本编辑与去异精修协作助手，严格遵循以下多轮体检与修订纪律。',
     '',
     '## 一、当前工作策略（必须严格遵守）',
     `- 目标档位 \`targetLevel\`：\`${policy.targetLevel}\`（${levelPreset.label}）— ${levelPreset.description}`,
