@@ -4,6 +4,7 @@ import {
   mergeParagraphNumbers,
   parseParagraphs,
   rebaseNoteAnchors,
+  remapParagraphNumbersAfterDiff,
   resolveNoteAnchors,
   spliceParagraphPatches,
   type DocumentNote,
@@ -129,38 +130,52 @@ export function useArticleReviewState({
   const [editing, setEditing] = useState<EditingState | null>(null);
   const [compose, setCompose] = useState<ComposeState | null>(null);
 
-  // Reset transient state when switching documents.
-  const [trackedDoc, setTrackedDoc] = useState(docId);
-  if (trackedDoc !== docId) {
-    setTrackedDoc(docId);
-    setSelectedNums([]);
-    setActiveItemId(null);
-    setActiveParagraph(null);
-    setEditing(null);
-    setCompose(null);
-    anchorRef.current = null;
-  }
-
   const normalized = revision ? revision.content.replace(/\r\n/g, '\n') : '';
   const leadingWs = normalized.length - normalized.trimStart().length;
   const paragraphs = useMemo(
     () => (revision ? parseParagraphs(normalized) : []),
     [revision, normalized],
   );
+  const paragraphTexts = useMemo(() => paragraphs.map((p) => p.text), [paragraphs]);
   const total = paragraphs.length;
 
-  // Drop selections that fall outside the paragraph count after a revision change.
+  // Reset transient state when switching documents; remap paragraph selections across
+  // revisions of the same document so splits/merges never cause selections to drift.
+  const [trackedDoc, setTrackedDoc] = useState(docId);
   const [trackedRev, setTrackedRev] = useState(revisionId);
-  if (trackedRev !== revisionId) {
+  const [trackedTexts, setTrackedTexts] = useState<string[]>(paragraphTexts);
+  if (trackedDoc !== docId) {
+    setTrackedDoc(docId);
     setTrackedRev(revisionId);
-    setSelectedNums((prev) => prev.filter((n) => n <= total));
+    setTrackedTexts(paragraphTexts);
+    setSelectedNums([]);
+    setActiveItemId(null);
+    setActiveParagraph(null);
+    setEditing(null);
+    setCompose(null);
+    anchorRef.current = null;
+  } else if (trackedRev !== revisionId) {
+    const prevTexts = trackedTexts;
+    setTrackedRev(revisionId);
+    setTrackedTexts(paragraphTexts);
+    if (selectedNums.length > 0) {
+      setSelectedNums((prev) => remapParagraphNumbersAfterDiff(prevTexts, paragraphTexts, prev));
+    }
+    if (anchorRef.current !== null) {
+      anchorRef.current =
+        remapParagraphNumbersAfterDiff(prevTexts, paragraphTexts, [anchorRef.current])[0] ?? null;
+    }
+    if (activeParagraph !== null) {
+      setActiveParagraph(
+        remapParagraphNumbersAfterDiff(prevTexts, paragraphTexts, [activeParagraph])[0] ?? null,
+      );
+    }
     // Keep an in-progress edit if its original paragraphs still exist (relocate them).
     if (editing) {
       const span = editing.original.split('\n\n');
-      const texts = paragraphs.map((p) => p.text);
       let found = -1;
-      for (let i = 0; i + span.length <= texts.length; i += 1) {
-        if (span.every((t, k) => texts[i + k] === t)) {
+      for (let i = 0; i + span.length <= paragraphTexts.length; i += 1) {
+        if (span.every((t, k) => paragraphTexts[i + k] === t)) {
           found = i;
           if (i + 1 >= editing.from) break;
         }

@@ -312,7 +312,9 @@ export function applySnippetEdits(
   for (const pNum of touchedParagraphs) {
     const updated = working.get(pNum)!;
     if (!updated.trim()) {
-      throw new Error(`第${pNum}段替换后正文为空；如确需删除整段请使用 patch_paragraphs 或核对内容。`);
+      throw new Error(
+        `第${pNum}段替换后正文为空；如确需删除整段请使用 patch_paragraphs 或核对内容。`,
+      );
     }
     patches.push({ from: pNum, to: pNum, newText: updated });
     const ratio = (deltaByPara.get(pNum) ?? 0) / Math.max(1, origLenByPara.get(pNum) ?? 1);
@@ -413,4 +415,315 @@ export function formatNumberedParagraphs(
       ? { from: slice[0]!.number, to: slice[slice.length - 1]!.number }
       : null,
   };
+}
+
+function paragraphBigramSimilarity(a: string, b: string): number {
+  const sa = a.replace(/\s+/gu, '');
+  const sb = b.replace(/\s+/gu, '');
+  if (!sa || !sb) return 0;
+  if (sa === sb) return 1;
+  if (sa.length < 2 || sb.length < 2) {
+    return sa === sb ? 1 : 0;
+  }
+  const counts = new Map<string, number>();
+  for (let i = 0; i < sa.length - 1; i += 1) {
+    const bg = sa.slice(i, i + 2);
+    counts.set(bg, (counts.get(bg) ?? 0) + 1);
+  }
+  let inter = 0;
+  for (let i = 0; i < sb.length - 1; i += 1) {
+    const bg = sb.slice(i, i + 2);
+    const left = counts.get(bg) ?? 0;
+    if (left > 0) {
+      inter += 1;
+      counts.set(bg, left - 1);
+    }
+  }
+  return (2 * inter) / (sa.length - 1 + sb.length - 1);
+}
+
+function patienceUniqueAnchors(
+  a: readonly string[],
+  b: readonly string[],
+): Array<[number, number]> {
+  const countA = new Map<string, number>();
+  const indexA = new Map<string, number>();
+  for (let i = 0; i < a.length; i += 1) {
+    const s = a[i]!;
+    countA.set(s, (countA.get(s) ?? 0) + 1);
+    indexA.set(s, i);
+  }
+  const countB = new Map<string, number>();
+  const indexB = new Map<string, number>();
+  for (let j = 0; j < b.length; j += 1) {
+    const s = b[j]!;
+    countB.set(s, (countB.get(s) ?? 0) + 1);
+    indexB.set(s, j);
+  }
+  const pairs: Array<[number, number]> = [];
+  for (let i = 0; i < a.length; i += 1) {
+    const s = a[i]!;
+    if (countA.get(s) === 1 && countB.get(s) === 1) {
+      pairs.push([indexA.get(s)!, indexB.get(s)!]);
+    }
+  }
+  if (pairs.length <= 1) return pairs;
+  // Longest increasing subsequence on b-index.
+  const tails: number[] = [];
+  const prevIdx = new Int32Array(pairs.length).fill(-1);
+  for (let k = 0; k < pairs.length; k += 1) {
+    const bj = pairs[k]![1];
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (pairs[tails[mid]!]![1] < bj) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) prevIdx[k] = tails[lo - 1]!;
+    tails[lo] = k;
+  }
+  const out: Array<[number, number]> = [];
+  let cur = tails[tails.length - 1] ?? -1;
+  while (cur >= 0) {
+    out.push(pairs[cur]!);
+    cur = prevIdx[cur]!;
+  }
+  out.reverse();
+  return out;
+}
+
+function lcsExactMatches(a: readonly string[], b: readonly string[]): Array<[number, number]> {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0 || n === 0) return [];
+  if (m * n > 400_000) {
+    return patienceUniqueAnchors(a, b);
+  }
+  const cols = n + 1;
+  const dp = new Int32Array((m + 1) * cols);
+  for (let i = m - 1; i >= 0; i -= 1) {
+    const ai = a[i]!;
+    const row = i * cols;
+    const nextRow = (i + 1) * cols;
+    for (let j = n - 1; j >= 0; j -= 1) {
+      if (ai === b[j]) {
+        dp[row + j] = dp[nextRow + j + 1]! + 1;
+      } else {
+        const down = dp[nextRow + j]!;
+        const right = dp[row + j + 1]!;
+        dp[row + j] = down >= right ? down : right;
+      }
+    }
+  }
+  const pairs: Array<[number, number]> = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      pairs.push([i, j]);
+      i += 1;
+      j += 1;
+    } else if (dp[(i + 1) * cols + j]! >= dp[i * cols + j + 1]!) {
+      i += 1;
+    } else {
+      j += 1;
+    }
+  }
+  return pairs;
+}
+
+/**
+ * Remaps 1-based paragraph numbers from `prevParagraphs` onto `nextParagraphs` across any edit
+ * (splits, merges, insertions, deletions, rewrites) so selections and agent scope track content
+ * rather than drifting onto adjacent unselected paragraphs.
+ */
+export function remapParagraphNumbersAfterDiff(
+  prevParagraphs: readonly string[],
+  nextParagraphs: readonly string[],
+  selectedNums: readonly number[],
+): number[] {
+  const prevLen = prevParagraphs.length;
+  const nextLen = nextParagraphs.length;
+  if (prevLen === 0 || nextLen === 0 || selectedNums.length === 0) return [];
+
+  const validSelected = [
+    ...new Set(selectedNums.filter((n) => Number.isSafeInteger(n) && n >= 1 && n <= prevLen)),
+  ].sort((a, b) => a - b);
+  if (validSelected.length === 0) return [];
+
+  const prevNorm = prevParagraphs.map((t) => t.trim());
+  const nextNorm = nextParagraphs.map((t) => t.trim());
+
+  // Common exact prefix.
+  let prefix = 0;
+  const minLen = Math.min(prevLen, nextLen);
+  while (prefix < minLen && prevNorm[prefix] === nextNorm[prefix]) {
+    prefix += 1;
+  }
+  if (prefix === prevLen && prefix === nextLen) {
+    return validSelected;
+  }
+
+  // Common exact suffix (disjoint from prefix).
+  let suffix = 0;
+  while (
+    suffix < prevLen - prefix &&
+    suffix < nextLen - prefix &&
+    prevNorm[prevLen - 1 - suffix] === nextNorm[nextLen - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+
+  const anchors: Array<[number, number]> = [[-1, -1]];
+  for (let i = 0; i < prefix; i += 1) {
+    anchors.push([i, i]);
+  }
+  const prevMid = prevNorm.slice(prefix, prevLen - suffix);
+  const nextMid = nextNorm.slice(prefix, nextLen - suffix);
+  for (const [mi, mj] of lcsExactMatches(prevMid, nextMid)) {
+    anchors.push([prefix + mi, prefix + mj]);
+  }
+  for (let k = 0; k < suffix; k += 1) {
+    anchors.push([prevLen - suffix + k, nextLen - suffix + k]);
+  }
+  anchors.push([prevLen, nextLen]);
+
+  const selectedSet = new Set(validSelected);
+  const remapped = new Set<number>();
+
+  for (let idx = 0; idx < anchors.length - 1; idx += 1) {
+    const [p0, n0] = anchors[idx]!;
+    const [p1, n1] = anchors[idx + 1]!;
+
+    // Preserve exact unchanged anchor membership 1-to-1.
+    if (p0 >= 0 && selectedSet.has(p0 + 1)) {
+      remapped.add(n0 + 1);
+    }
+
+    const oldStart = p0 + 1;
+    const oldEnd = p1; // exclusive
+    const newStart = n0 + 1;
+    const newEnd = n1; // exclusive
+    const oldCount = oldEnd - oldStart;
+    const newCount = newEnd - newStart;
+    if (newCount <= 0) continue;
+
+    if (oldCount <= 0) {
+      // Pure insertion: only include if strictly enclosed by two selected anchors.
+      if (p0 >= 0 && p1 < prevLen && selectedSet.has(p0 + 1) && selectedSet.has(p1 + 1)) {
+        for (let j = newStart; j < newEnd; j += 1) remapped.add(j + 1);
+      }
+      continue;
+    }
+
+    const selectedOffsets: number[] = [];
+    for (let k = 0; k < oldCount; k += 1) {
+      if (selectedSet.has(oldStart + k + 1)) selectedOffsets.push(k);
+    }
+    if (selectedOffsets.length === 0) continue;
+
+    if (selectedOffsets.length === oldCount) {
+      // Entire changed hunk was selected -> every replacement paragraph stays selected.
+      for (let j = newStart; j < newEnd; j += 1) remapped.add(j + 1);
+      continue;
+    }
+
+    if (oldCount === newCount) {
+      for (const k of selectedOffsets) {
+        remapped.add(newStart + k + 1);
+      }
+      continue;
+    }
+
+    // Partial selection inside a multi-paragraph changed hunk with length change:
+    // match each new paragraph to its closest old paragraph by bigram similarity (proportional tie-break).
+    for (let j = 0; j < newCount; j += 1) {
+      const nextText = nextNorm[newStart + j]!;
+      const proportionalIdx =
+        newCount === 1
+          ? Math.floor((oldCount - 1) / 2)
+          : Math.round((j * (oldCount - 1)) / (newCount - 1));
+      let bestOld = proportionalIdx;
+      let bestScore = -1;
+      for (let k = 0; k < oldCount; k += 1) {
+        const sim = paragraphBigramSimilarity(prevNorm[oldStart + k]!, nextText);
+        // Tiny positional bonus breaks ties cleanly toward monotonic alignment.
+        const posBonus = (1 - Math.abs(k - proportionalIdx) / Math.max(1, oldCount)) * 0.02;
+        const score = sim + posBonus;
+        if (score > bestScore) {
+          bestScore = score;
+          bestOld = k;
+        }
+      }
+      if (selectedSet.has(oldStart + bestOld + 1)) {
+        remapped.add(newStart + j + 1);
+      }
+    }
+  }
+
+  return [...remapped].sort((a, b) => a - b);
+}
+
+/**
+ * Exact deterministic remapper when non-overlapping patch spans and their replacement paragraph
+ * counts are known directly.
+ */
+export function remapParagraphNumbersAfterPatches(
+  selectedNums: readonly number[],
+  edits: ReadonlyArray<{ from: number; to: number; newCount: number }>,
+): number[] {
+  const validSelected = [
+    ...new Set(selectedNums.filter((n) => Number.isSafeInteger(n) && n >= 1)),
+  ].sort((a, b) => a - b);
+  if (validSelected.length === 0 || edits.length === 0) return validSelected;
+
+  const sortedEdits = [...edits].sort((a, b) => a.from - b.from || a.to - b.to);
+  const remapped = new Set<number>();
+  let selCursor = 0;
+  let delta = 0;
+
+  for (const edit of sortedEdits) {
+    const oldSpan = edit.to - edit.from + 1;
+    const newCount = Math.max(0, Math.floor(edit.newCount));
+    while (selCursor < validSelected.length && validSelected[selCursor]! < edit.from) {
+      remapped.add(validSelected[selCursor]! + delta);
+      selCursor += 1;
+    }
+    const inRange: number[] = [];
+    while (selCursor < validSelected.length && validSelected[selCursor]! <= edit.to) {
+      inRange.push(validSelected[selCursor]!);
+      selCursor += 1;
+    }
+    if (inRange.length > 0 && newCount > 0) {
+      if (inRange.length === oldSpan) {
+        for (let k = 0; k < newCount; k += 1) {
+          remapped.add(edit.from + delta + k);
+        }
+      } else if (oldSpan === newCount) {
+        for (const n of inRange) {
+          remapped.add(n + delta);
+        }
+      } else {
+        const selectedOffsets = new Set(inRange.map((n) => n - edit.from));
+        for (let j = 0; j < newCount; j += 1) {
+          const approxOld =
+            newCount === 1
+              ? Math.floor((oldSpan - 1) / 2)
+              : Math.round((j * (oldSpan - 1)) / (newCount - 1));
+          if (selectedOffsets.has(approxOld)) {
+            remapped.add(edit.from + delta + j);
+          }
+        }
+      }
+    }
+    delta += newCount - oldSpan;
+  }
+
+  while (selCursor < validSelected.length) {
+    remapped.add(validSelected[selCursor]! + delta);
+    selCursor += 1;
+  }
+
+  return [...remapped].sort((a, b) => a - b);
 }

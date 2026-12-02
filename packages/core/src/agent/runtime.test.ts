@@ -5,6 +5,7 @@ import {
   createWorkspaceProject,
   defaultInkwashPolicy,
   getAgentToolSpecs,
+  resolveScopeToHead,
   runAgentTurn,
   type AgentToolExecutor,
 } from '../index.js';
@@ -584,5 +585,119 @@ describe('Agent baseline refresh and approval defaults', () => {
       }),
       expect.anything(),
     );
+  });
+
+  it('remaps active turn scope onto new HEAD across multi-step paragraph splits and still blocks shifted unselected paragraphs', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          toolResponse([
+            {
+              name: 'patch_paragraphs',
+              args: {
+                patches: [
+                  { from: 2, newText: '改后第二段甲。\n\n改后第二段乙。\n\n改后第二段丙。' },
+                ],
+                summary: '拆分第二段',
+              },
+            },
+          ]),
+        )
+        .mockResolvedValueOnce(
+          toolResponse([
+            {
+              // Old unselected P3 shifted to P5 -> MUST be rejected!
+              name: 'patch_paragraphs',
+              args: {
+                patches: [{ from: 5, newText: '越界篡改原第三段。' }],
+                summary: '尝试越界',
+              },
+            },
+            {
+              // Old selected P4 shifted to P6 -> MUST be allowed!
+              name: 'patch_paragraphs',
+              args: {
+                patches: [{ from: 6, newText: '安全改写移位后的原第四段。' }],
+                summary: '修改移位后选区',
+              },
+            },
+          ]),
+        )
+        .mockResolvedValueOnce(
+          makeChatSse([
+            'data: {"choices":[{"delta":{"content":"已完成选区内修改，未触碰选区外段落。"}}]}\n\n',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+            'data: [DONE]\n\n',
+          ]),
+        ),
+    );
+
+    let project = createWorkspaceProject({
+      title: '多步选区同步',
+      initialContent: '第一段未选。\n\n第二段已选。\n\n第三段未选关键句。\n\n第四段已选。',
+    });
+    const initialBaseId = project.headRevisionId;
+    const executor = successfulExecutor();
+    executor.patch_paragraphs = vi
+      .fn<AgentToolExecutor['patch_paragraphs']>()
+      .mockImplementation((args) => {
+        const target = args.patches[0];
+        if (target?.from === 2) {
+          const committed = commitRevision(project, {
+            content:
+              '第一段未选。\n\n改后第二段甲。\n\n改后第二段乙。\n\n改后第二段丙。\n\n第三段未选关键句。\n\n第四段已选。',
+            actor: 'agent-self-fix',
+            message: '拆分第二段',
+          });
+          project = committed.project;
+          return Promise.resolve({
+            ok: true,
+            summary: '拆分第二段',
+            contentForModel: '已拆分第二段',
+            createdRevisionId: committed.revision.id,
+          });
+        }
+        const committed = commitRevision(project, {
+          content:
+            '第一段未选。\n\n改后第二段甲。\n\n改后第二段乙。\n\n改后第二段丙。\n\n第三段未选关键句。\n\n安全改写移位后的原第四段。',
+          actor: 'agent-self-fix',
+          message: '改第六段',
+        });
+        project = committed.project;
+        return Promise.resolve({
+          ok: true,
+          summary: '改第六段',
+          contentForModel: '已改第六段',
+          createdRevisionId: committed.revision.id,
+        });
+      });
+
+    const turn = await runAgentTurn({
+      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      getProject: () => project,
+      history: [],
+      userMessage: '只改第2、4段',
+      executionMode: 'auto',
+      scope: { allowedParagraphs: [2, 4], baseRevisionId: initialBaseId },
+      maxLoopSteps: 4,
+      executor,
+      onTurnUpdate: () => undefined,
+    });
+
+    expect(turn.toolCalls).toHaveLength(3);
+    expect(turn.toolCalls[0]?.status).toBe('succeeded');
+    expect(turn.toolCalls[1]?.status).toBe('rejected');
+    expect(turn.toolCalls[1]?.error).toContain('第 5 段不在本轮允许修改的选区内');
+    expect(turn.toolCalls[1]?.error).toContain('第2-4段、第6段');
+    expect(turn.toolCalls[2]?.status).toBe('succeeded');
+    expect(executor.patch_paragraphs).toHaveBeenCalledTimes(2);
+    expect(
+      resolveScopeToHead(project, { allowedParagraphs: [2, 4], baseRevisionId: initialBaseId }),
+    ).toEqual({
+      allowedParagraphs: [2, 3, 4, 6],
+      baseRevisionId: project.headRevisionId,
+    });
   });
 });

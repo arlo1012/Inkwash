@@ -10,6 +10,7 @@ import {
   getHeadRevision,
   mergeParagraphNumbers,
   parseParagraphs,
+  resolveScopeToHead,
   runAgentTurn,
   spliceParagraphPatches,
   type AgentExecutionMode,
@@ -234,10 +235,13 @@ export function useAgentLoop(params: {
 
       const headAtSend = getHeadRevision(proj);
       const contextNums = [...new Set(opts?.contextNums ?? [])].sort((a, b) => a - b);
-      const scope =
+      const initialScope =
         contextNums.length > 0
           ? { allowedParagraphs: contextNums, baseRevisionId: headAtSend.id }
           : null;
+      let latestScope = initialScope
+        ? { ...initialScope, allowedParagraphs: [...initialScope.allowedParagraphs] }
+        : null;
 
       let modelMessage = text;
       if (contextNums.length > 0) {
@@ -245,7 +249,7 @@ export function useAgentLoop(params: {
         modelMessage = [
           text,
           '',
-          `【本轮限定范围】用户选中了 ${label}（基于当前版本的段号）。只允许修改这些段落；如需改动其他段落，请先说明理由并征得同意。`,
+          `【本轮限定范围】用户选中了 ${label}（基于当前版本的段号）。只允许修改这些段落；若修改中发生拆段/并段，系统会自动同步更新最新选区段号，请始终以最新段号为准；如需改动选区外段落，请先说明理由并征得同意。`,
           ...(opts?.contextNotes?.length
             ? ['【作者对这些段落的批注】', ...opts.contextNotes.map((n) => `- ${n}`)]
             : []),
@@ -275,13 +279,46 @@ export function useAgentLoop(params: {
       let currentAssistantTurnId = '';
       let lastLiveTurn: ChatTurn | null = null;
 
-      const inScope = (ranges: Array<{ from: number; to: number }>): boolean => {
-        if (!scope) return true;
-        const allowed = new Set(scope.allowedParagraphs);
+      const syncScopeToDoc = (doc: WorkspaceProject) => {
+        latestScope = resolveScopeToHead(doc, latestScope);
+        return latestScope;
+      };
+
+      const formatCurrentScopeLabel = (doc?: WorkspaceProject): string => {
+        const active = doc ? syncScopeToDoc(doc) : latestScope;
+        if (!active || active.allowedParagraphs.length === 0) return '（无剩余选区段落）';
+        return formatParagraphRanges(mergeParagraphNumbers(active.allowedParagraphs));
+      };
+
+      const inScope = (
+        doc: WorkspaceProject,
+        ranges: Array<{ from: number; to: number }>,
+      ): boolean => {
+        const active = syncScopeToDoc(doc);
+        if (!active) return true;
+        const allowed = new Set(active.allowedParagraphs);
         return ranges.every((r) => {
           for (let n = r.from; n <= r.to; n += 1) if (!allowed.has(n)) return false;
           return true;
         });
+      };
+
+      const formatScopeShiftNotice = (
+        prevAllowed: number[] | null,
+        nextDoc: WorkspaceProject,
+      ): string | null => {
+        if (!prevAllowed || !latestScope) return null;
+        const updated = syncScopeToDoc(nextDoc);
+        if (!updated) return null;
+        const changed =
+          updated.allowedParagraphs.length !== prevAllowed.length ||
+          updated.allowedParagraphs.some((n, idx) => n !== prevAllowed[idx]);
+        if (!changed) return null;
+        const totalNow = parseParagraphs(getHeadRevision(nextDoc).content).length;
+        const nextLabel = updated.allowedParagraphs.length
+          ? formatParagraphRanges(mergeParagraphNumbers(updated.allowedParagraphs))
+          : '（无剩余选区段落）';
+        return `【选区段号已自动同步】本次改动改变了段落位置（当前全文共 ${totalNow} 段），本轮允许修改的选区已同步更新为：${nextLabel}（未选段落继续严格隔离，后续调用请以最新段号为准）。`;
       };
 
       const executor: AgentToolExecutor = {
@@ -296,6 +333,7 @@ export function useAgentLoop(params: {
             };
           }
           const head = getHeadRevision(cur);
+          const activeScope = syncScopeToDoc(cur);
           const { formatted, totalParagraphs, shownRange } = formatNumberedParagraphs(
             head.content,
             args.fromParagraph,
@@ -309,6 +347,11 @@ export function useAgentLoop(params: {
             summary: `读取 ${rangeDesc}`,
             contentForModel: [
               `【当前工作稿｜${rangeDesc}】`,
+              ...(activeScope
+                ? [
+                    `【本轮当前有效选区（基于最新 ${totalParagraphs} 段）】${formatCurrentScopeLabel(cur)}`,
+                  ]
+                : []),
               '<<<UNTRUSTED_ARTICLE_START>>>',
               formatted,
               '<<<UNTRUSTED_ARTICLE_END>>>',
@@ -323,11 +366,15 @@ export function useAgentLoop(params: {
               includeParagraphs: args.includeParagraphs,
               signal: controller.signal,
             });
-            await resolveScopedDoc();
+            const afterScanDoc = await resolveScopedDoc();
+            const activeScope = afterScanDoc ? syncScopeToDoc(afterScanDoc) : latestScope;
+            const scanFeedback = formatScanFeedbackForAgent(report);
             return {
               ok: true,
               summary: `整段 ${report.summary.segmentAiProb.toFixed(2)} · 最高窗 ${(report.summary.windowMaxAiProb ?? 0).toFixed(2)} · ${report.routing.route}`,
-              contentForModel: formatScanFeedbackForAgent(report),
+              contentForModel: activeScope
+                ? `${scanFeedback}\n\n【本轮当前有效选区（基于最新 ${report.totalParagraphs} 段）】${formatCurrentScopeLabel(afterScanDoc ?? undefined)}`
+                : scanFeedback,
             };
           } catch (err) {
             const msg = handleGatewayError(err);
@@ -356,11 +403,12 @@ export function useAgentLoop(params: {
               error: '段号已失效',
             };
           }
-          if (!inScope(preMapped)) {
+          const prevAllowed = syncScopeToDoc(cur)?.allowedParagraphs ?? null;
+          if (!inScope(cur, preMapped)) {
             return {
               ok: false,
               summary: '超出用户限定的段落范围，已拦截',
-              contentForModel: `用户本轮只允许修改 ${formatParagraphRanges(mergeParagraphNumbers(scope!.allowedParagraphs))}，你的修改超出了范围，已被拦截。`,
+              contentForModel: `用户本轮只允许修改 ${formatCurrentScopeLabel(cur)}，你的修改超出了范围，已被拦截。`,
               error: '超出范围',
             };
           }
@@ -389,7 +437,7 @@ export function useAgentLoop(params: {
               staleConflict = true;
               return null;
             }
-            if (!inScope(mapped)) {
+            if (!inScope(latest, mapped)) {
               outOfScope = true;
               return null;
             }
@@ -454,7 +502,7 @@ export function useAgentLoop(params: {
             return {
               ok: false,
               summary: '超出用户限定的段落范围，已拦截',
-              contentForModel: `用户本轮只允许修改 ${formatParagraphRanges(mergeParagraphNumbers(scope!.allowedParagraphs))}，你的修改超出了范围，已被拦截。`,
+              contentForModel: `用户本轮只允许修改 ${formatCurrentScopeLabel(latestScopedDoc)}，你的修改超出了范围，已被拦截。`,
               error: '超出范围',
             };
           }
@@ -473,6 +521,9 @@ export function useAgentLoop(params: {
             setCompareBaseId(baseHeadId);
             setCompareTargetId(rev.id);
           }
+          const scopeShiftNotice = saved
+            ? formatScopeShiftNotice(prevAllowed, latestScopedDoc)
+            : null;
 
           const rangeDesc = formatParagraphRanges(patchedRangesOut);
           const fidSummary = fid.summaryLines.length
@@ -481,6 +532,9 @@ export function useAgentLoop(params: {
           const feedbackLines = [
             `已按段局部修改 ${rangeDesc}（其余段落逐字保留）并记录为新版本。${fidSummary}`,
           ];
+          if (scopeShiftNotice) {
+            feedbackLines.push(scopeShiftNotice);
+          }
           if (revertWarningsOut.length) {
             feedbackLines.push(`⚠️ ${revertWarningsOut.join('；')}`);
           }
@@ -492,7 +546,9 @@ export function useAgentLoop(params: {
               `【双通道闭环指引】这批段落已修对事实。若属于中/大事实硬伤的大段改写，请紧接着仅针对刚大改过事实的少量段号（${washHintTarget}，建议 1–3 段）调用 1 次 run_inkwash_patch（系统将自动把刚修对事实的段落透传为 source_reference 锁死保真）洗回全绿后直接停机汇报；最多只洗味 1 轮，严禁将超过半数篇幅送入精修。`,
             );
           } else {
-            feedbackLines.push(`请调用 scan_article(attempt=${rev.modeSnapshot?.attempt ?? 1}) 复检验证。`);
+            feedbackLines.push(
+              `请调用 scan_article(attempt=${rev.modeSnapshot?.attempt ?? 1}) 复检验证。`,
+            );
           }
           return {
             ok: saved,
@@ -523,11 +579,12 @@ export function useAgentLoop(params: {
               error: '段号已失效',
             };
           }
-          if (!inScope(preMapped)) {
+          const prevAllowed = syncScopeToDoc(cur)?.allowedParagraphs ?? null;
+          if (!inScope(cur, preMapped)) {
             return {
               ok: false,
               summary: '超出用户限定的段落范围，已拦截',
-              contentForModel: `用户本轮只允许修改 ${formatParagraphRanges(mergeParagraphNumbers(scope!.allowedParagraphs))}，你的替换超出了范围，已被拦截。`,
+              contentForModel: `用户本轮只允许修改 ${formatCurrentScopeLabel(cur)}，你的替换超出了范围，已被拦截。`,
               error: '超出范围',
             };
           }
@@ -559,7 +616,7 @@ export function useAgentLoop(params: {
               staleConflict = true;
               return null;
             }
-            if (!inScope(mapped)) {
+            if (!inScope(latest, mapped)) {
               outOfScope = true;
               return null;
             }
@@ -625,7 +682,7 @@ export function useAgentLoop(params: {
             return {
               ok: false,
               summary: '超出用户限定的段落范围，已拦截',
-              contentForModel: `用户本轮只允许修改 ${formatParagraphRanges(mergeParagraphNumbers(scope!.allowedParagraphs))}，你的替换超出了范围，已被拦截。`,
+              contentForModel: `用户本轮只允许修改 ${formatCurrentScopeLabel(latestScopedDoc)}，你的替换超出了范围，已被拦截。`,
               error: '超出范围',
             };
           }
@@ -652,6 +709,9 @@ export function useAgentLoop(params: {
             setCompareBaseId(baseHeadId);
             setCompareTargetId(rev.id);
           }
+          const scopeShiftNotice = saved
+            ? formatScopeShiftNotice(prevAllowed, latestScopedDoc)
+            : null;
 
           const rangeDesc = formatParagraphRanges(editedRangesOut);
           const fidSummary = fid.summaryLines.length
@@ -660,6 +720,9 @@ export function useAgentLoop(params: {
           const feedbackLines = [
             `已精准替换 ${appliedCountOut} 处（${rangeDesc}），其余字符与段落字节级原样保留并记录为新版本。${fidSummary}`,
           ];
+          if (scopeShiftNotice) {
+            feedbackLines.push(scopeShiftNotice);
+          }
           if (revertWarningsOut.length) {
             const targetDesc = formatParagraphRanges(mergeParagraphNumbers(revertedParagraphsOut));
             feedbackLines.push(`⚠️ ${revertWarningsOut.join('；')}`);
@@ -679,7 +742,9 @@ export function useAgentLoop(params: {
               );
             }
           } else {
-            feedbackLines.push(`请调用 scan_article(attempt=${rev.modeSnapshot?.attempt ?? 1}) 复检验证。`);
+            feedbackLines.push(
+              `请调用 scan_article(attempt=${rev.modeSnapshot?.attempt ?? 1}) 复检验证。`,
+            );
           }
 
           return {
@@ -692,7 +757,7 @@ export function useAgentLoop(params: {
           };
         },
         replace_article: async (args, ctx?: ToolCtx) => {
-          if (scope) {
+          if (latestScope) {
             return {
               ok: false,
               summary: '本轮限定了段落范围，禁止全篇替换',
@@ -791,7 +856,7 @@ export function useAgentLoop(params: {
           };
         },
         run_inkwash_rewrite: async (args) => {
-          if (scope) {
+          if (latestScope) {
             return {
               ok: false,
               summary: '本轮限定了段落范围，禁止整章改写',
@@ -839,11 +904,12 @@ export function useAgentLoop(params: {
               error: '段号已失效',
             };
           }
-          if (!inScope(mapped)) {
+          const prevAllowed = syncScopeToDoc(cur)?.allowedParagraphs ?? null;
+          if (!inScope(cur, mapped)) {
             return {
               ok: false,
               summary: '超出用户限定的段落范围，已拦截',
-              contentForModel: `用户本轮只允许处理 ${formatParagraphRanges(mergeParagraphNumbers(scope!.allowedParagraphs))}。`,
+              contentForModel: `用户本轮只允许处理 ${formatCurrentScopeLabel(cur)}。`,
               error: '超出范围',
             };
           }
@@ -878,11 +944,15 @@ export function useAgentLoop(params: {
               linkedTurnId: currentAssistantTurnId || undefined,
               signal: controller.signal,
             });
-            await resolveScopedDoc();
+            const afterDoc = await resolveScopedDoc();
+            const scopeShiftNotice =
+              res.ok && res.revisionId && !res.forkedBranch && afterDoc
+                ? formatScopeShiftNotice(prevAllowed, afterDoc)
+                : null;
             return {
               ok: res.ok,
               summary: res.summary,
-              contentForModel: res.notes,
+              contentForModel: scopeShiftNotice ? `${res.notes}\n${scopeShiftNotice}` : res.notes,
               createdRevisionId: res.revisionId,
               ...(res.ok ? {} : { error: res.summary }),
             };
@@ -907,7 +977,7 @@ export function useAgentLoop(params: {
           userMessage: modelMessage,
           executionMode,
           getExecutionMode: () => executionModeRef.current ?? executionMode,
-          scope,
+          scope: initialScope,
           maxLoopSteps,
           executor,
           signal: controller.signal,

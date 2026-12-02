@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { FolderOpenIcon, ViewColumnsIcon } from '@heroicons/react/24/outline';
 import { Toolbar } from '@astryxdesign/core/Toolbar';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
@@ -16,6 +16,7 @@ import {
   DISK_VIRTUAL_REVISION_ID,
   getHeadRevision,
   getRootRevision,
+  remapParagraphNumbersAfterDiff,
   type GatewayCapabilities,
 } from '@inkwash/core';
 import { GatewayApiError, logoutSession } from '../../infra/api/gateway';
@@ -319,6 +320,33 @@ export default function ShellSideNavWorkbench({
     onAskAgent: (req) => askAgentRef.current(req),
     onPatchViaEngine: handlePatchSelectedViaEngine,
   });
+
+  // Keep queued chat context paragraph numbers aligned across revisions of the same doc,
+  // and clear them when switching to another document.
+  const activeDocIdForChat = activeDoc?.id ?? null;
+  const headRevIdForChat = headRevision?.id ?? null;
+  const currentParaTextsForChat = useMemo(
+    () => review.paragraphs.map((p) => p.text),
+    [review.paragraphs],
+  );
+  const [trackedChatDocId, setTrackedChatDocId] = useState(activeDocIdForChat);
+  const [trackedChatRevId, setTrackedChatRevId] = useState(headRevIdForChat);
+  const [trackedChatTexts, setTrackedChatTexts] = useState<string[]>(currentParaTextsForChat);
+  if (trackedChatDocId !== activeDocIdForChat) {
+    setTrackedChatDocId(activeDocIdForChat);
+    setTrackedChatRevId(headRevIdForChat);
+    setTrackedChatTexts(currentParaTextsForChat);
+    if (chatContextNums.length > 0) setChatContextNums([]);
+  } else if (trackedChatRevId !== headRevIdForChat) {
+    const prevTexts = trackedChatTexts;
+    setTrackedChatRevId(headRevIdForChat);
+    setTrackedChatTexts(currentParaTextsForChat);
+    if (chatContextNums.length > 0) {
+      setChatContextNums((prev) =>
+        remapParagraphNumbersAfterDiff(prevTexts, currentParaTextsForChat, prev),
+      );
+    }
+  }
 
   const activeFullDocDraft = activeDoc ? (fullDocDraftByDoc[activeDoc.id] ?? null) : null;
   const hasUnsavedFullDocDraft = Boolean(

@@ -22,6 +22,8 @@ import {
 } from '../schemas/agent.js';
 import type { ProviderProfile } from '../schemas/provider.js';
 import type { WorkspaceProject } from '../schemas/vcs.js';
+import { parseParagraphs, remapParagraphNumbersAfterDiff } from '../inkwash/paragraphs.js';
+import { formatParagraphRanges, mergeParagraphNumbers } from '../inkwash/routing.js';
 import { getHeadRevision } from '../vcs/dag.js';
 import { buildAgentSystemPrompt } from './system-prompt.js';
 import { getAgentToolSpecs } from './tools.js';
@@ -127,6 +129,58 @@ function parseAndValidateArgs(name: AgentToolName, rawJson: string): unknown {
   }
 }
 
+/**
+ * Remaps a turn's allowed paragraph scope from `scope.baseRevisionId` onto the project's current
+ * HEAD revision (walking intermediate revisions along the parent chain when available) so paragraph
+ * splits/merges never cause selected ranges to drift onto adjacent unselected paragraphs.
+ */
+export function resolveScopeToHead(
+  project: WorkspaceProject,
+  scope: AgentToolContext['scope'],
+): AgentToolContext['scope'] {
+  if (!scope) return null;
+  const head = getHeadRevision(project);
+  if (scope.baseRevisionId === head.id) return scope;
+  const baseRev = project.revisions[scope.baseRevisionId];
+  if (!baseRev) return scope;
+
+  // Walk parent chain from head back to baseRevisionId so multi-step edits remap hop-by-hop.
+  const chain: Array<{ id: string; content: string }> = [];
+  const visited = new Set<string>();
+  let cur: typeof head | undefined = head;
+  let reachedBase = false;
+  for (let depth = 0; depth < 32 && cur; depth += 1) {
+    if (visited.has(cur.id)) break;
+    visited.add(cur.id);
+    chain.push({ id: cur.id, content: cur.content });
+    if (cur.id === scope.baseRevisionId) {
+      reachedBase = true;
+      break;
+    }
+    cur = cur.parentId ? project.revisions[cur.parentId] : undefined;
+  }
+
+  let allowed = [...scope.allowedParagraphs];
+  if (reachedBase && chain.length >= 2) {
+    chain.reverse();
+    let prevTexts = parseParagraphs(chain[0]!.content).map((p) => p.text);
+    for (let i = 1; i < chain.length; i += 1) {
+      const nextTexts = parseParagraphs(chain[i]!.content).map((p) => p.text);
+      allowed = remapParagraphNumbersAfterDiff(prevTexts, nextTexts, allowed);
+      prevTexts = nextTexts;
+    }
+  } else {
+    const baseTexts = parseParagraphs(baseRev.content).map((p) => p.text);
+    const headTexts = parseParagraphs(head.content).map((p) => p.text);
+    allowed = remapParagraphNumbersAfterDiff(baseTexts, headTexts, allowed);
+  }
+
+  return {
+    allowedParagraphs: allowed,
+    baseRevisionId: head.id,
+  };
+}
+
 function scopeRejection(
   name: AgentToolName,
   args: unknown,
@@ -148,15 +202,18 @@ function scopeRejection(
           ? (args as ReturnType<typeof RunInkwashPatchArgsSchema.parse>).segments
           : [];
   const allowed = new Set(scope.allowedParagraphs);
+  const allowedLabel = scope.allowedParagraphs.length
+    ? formatParagraphRanges(mergeParagraphNumbers(scope.allowedParagraphs))
+    : '（无可用选区段落）';
   for (const range of ranges) {
     const to = range.to ?? range.from;
     // Bound the membership walk even if the model supplies very large paragraph numbers.
     if (to - range.from + 1 > allowed.size) {
-      return '工具请求超出本轮允许修改的所选段落，已拒绝执行。请重新读取并只修改选区。';
+      return `工具请求超出本轮允许修改的所选段落（当前有效选区：${allowedLabel}），已拒绝执行。请重新读取并只修改选区。`;
     }
     for (let paragraph = range.from; paragraph <= to; paragraph += 1) {
       if (!allowed.has(paragraph)) {
-        return `第 ${paragraph} 段不在本轮允许修改的选区内，已拒绝执行。请只修改所选段落。`;
+        return `第 ${paragraph} 段不在本轮允许修改的选区内（当前有效选区：${allowedLabel}），已拒绝执行。请只修改所选段落。`;
       }
     }
   }
@@ -207,7 +264,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
       ? Math.floor(requestedSteps)
       : Number.POSITIVE_INFINITY;
   let currentExecutionMode: AgentExecutionMode = options.executionMode;
-  const scope = options.scope
+  let scope = options.scope
     ? { ...options.scope, allowedParagraphs: [...options.scope.allowedParagraphs] }
     : null;
 
@@ -247,6 +304,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
 
     const project = getProject();
     const head = getHeadRevision(project);
+    scope = resolveScopeToHead(project, scope);
     const toolContext: AgentToolContext = { stepBaseRevisionId: head.id, scope };
     const systemPrompt = buildAgentSystemPrompt({
       policy: project.policy,
@@ -357,7 +415,9 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
           role: 'tool',
           toolCallId: rawCall.id,
           toolName,
-          content: record.error + '。请仅使用 replace_snippets 或 patch_paragraphs 自行修改问题段落并复扫。',
+          content:
+            record.error +
+            '。请仅使用 replace_snippets 或 patch_paragraphs 自行修改问题段落并复扫。',
         });
         continue;
       }

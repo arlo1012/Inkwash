@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { alignScanResponse, alignSpanToParagraphs } from './alignment.js';
 import { evaluateRewriteEffectiveness } from './effectiveness.js';
 import { formatScanFeedbackForAgent } from './notes.js';
+import { remapParagraphNumbersAfterDiff, remapParagraphNumbersAfterPatches } from './paragraphs.js';
 import { computeRoutingRecommendation } from './routing.js';
 import { categoryLabel, defaultInkwashPolicy } from './presets.js';
 import { buildAgentSystemPrompt } from '../agent/system-prompt.js';
@@ -345,5 +346,76 @@ describe('routing ranges and shared scan alignment index', () => {
       similarity: 0.91,
     });
     expect(meaningfulDrop.effective).toBe(true);
+  });
+});
+
+describe('paragraph selection and scope remapping across edits', () => {
+  it('tracks real-world discontiguous selection across splits without pulling adjacent unselected P71 into scope', () => {
+    const prev = Array.from({ length: 80 }, (_, idx) => `原始第${idx + 1}段正文内容锚点。`);
+    const range = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => from + i);
+    const selected = [18, 24, ...range(26, 33), 37, ...range(39, 51), ...range(72, 79)];
+
+    // Simulate editing P24 in place and rewriting P39-51 (13 paras -> 15 paras, +2 shift).
+    const next = [
+      ...prev.slice(0, 23),
+      '收敛后的第24段内容。',
+      ...prev.slice(24, 38),
+      ...Array.from({ length: 15 }, (_, k) => `改写并拆段后的区间段落#${k + 1}。`),
+      ...prev.slice(51),
+    ];
+
+    const remapped = remapParagraphNumbersAfterDiff(prev, next, selected);
+    const expected = [18, 24, ...range(26, 33), 37, ...range(39, 53), ...range(74, 81)];
+    expect(remapped).toEqual(expected);
+    // Old unselected P71 shifted to P73 and MUST remain excluded.
+    expect(next[72]).toBe(prev[70]);
+    expect(remapped).not.toContain(73);
+  });
+
+  it('handles paragraph merges, deletions, enclosed insertions, and partial-hunk splits cleanly', () => {
+    // Merge 2 selected paragraphs into 1
+    expect(
+      remapParagraphNumbersAfterDiff(['甲', '乙', '丙', '丁'], ['甲', '乙丙合并', '丁'], [2, 3, 4]),
+    ).toEqual([2, 3]);
+
+    // Delete selected paragraph, keep trailing selection shifted
+    expect(remapParagraphNumbersAfterDiff(['甲', '乙', '丙'], ['甲', '丙'], [2, 3])).toEqual([2]);
+
+    // Pure insertion outside selected range stays unselected; strictly inside stays selected
+    expect(
+      remapParagraphNumbersAfterDiff(['甲', '乙', '丙'], ['甲', '新插段', '乙', '丙'], [2, 3]),
+    ).toEqual([3, 4]);
+    expect(
+      remapParagraphNumbersAfterDiff(['甲', '乙', '丙'], ['甲', '新插段', '乙', '丙'], [1, 2]),
+    ).toEqual([1, 2, 3]);
+
+    // Partial selection inside multi-paragraph hunk where selected paragraph splits into 2
+    const prevPartial = [
+      '固定首段。',
+      '苏账房低头拨着算盘珠子。',
+      '温启年盯着信封上的三个字，问陆潮生从哪听来的风声。',
+      '固定尾段。',
+    ];
+    const nextPartial = [
+      '固定首段。',
+      '苏账房慢慢拨着旧算盘珠子。',
+      '温启年盯着信封上的三个字不放。',
+      '他追问陆潮生到底从哪听来的风声。',
+      '固定尾段。',
+    ];
+    expect(remapParagraphNumbersAfterDiff(prevPartial, nextPartial, [3])).toEqual([3, 4]);
+  });
+
+  it('remaps selections deterministically from explicit patch spans', () => {
+    expect(
+      remapParagraphNumbersAfterPatches(
+        [1, 3, 4, 6, 7],
+        [
+          { from: 3, to: 4, newCount: 4 }, // +2
+          { from: 6, to: 7, newCount: 1 }, // -1
+        ],
+      ),
+    ).toEqual([1, 3, 4, 5, 6, 8]);
   });
 });
