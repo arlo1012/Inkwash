@@ -1,6 +1,8 @@
 import {
+  AccountOverviewSchema,
   AdminModelConfigSchema,
   AdminOverviewSchema,
+  AdminSystemConfigSchema,
   AdminUserItemSchema,
   AuthUserSchema,
   CallLogItemSchema,
@@ -13,10 +15,18 @@ import {
   RawScanResponseSchema,
   RawSurgicalBatchResponseSchema,
   RewriteJobStateSchema,
+  SensitiveWordCacheStatusSchema,
+  SensitiveWordCheckResultSchema,
+  SensitiveWordItemSchema,
+  SensitiveWordPolicySchema,
+  SensitiveWordStatsSchema,
   UsageBillingSummarySchema,
+  type AccountOverview,
   type AdminModelConfig,
   type AdminModelUpsert,
   type AdminOverview,
+  type AdminSystemConfig,
+  type AdminSystemConfigUpdate,
   type AdminUserItem,
   type AuthUser,
   type CallLogItem,
@@ -32,6 +42,14 @@ import {
   type RawScanResponse,
   type RawSurgicalBatchResponse,
   type RewriteJobState,
+  type SensitiveWordCacheStatus,
+  type SensitiveWordCheckResult,
+  type SensitiveWordCreate,
+  type SensitiveWordImport,
+  type SensitiveWordItem,
+  type SensitiveWordPolicy,
+  type SensitiveWordStats,
+  type SensitiveWordUpdate,
   type UsageBillingSummary,
   type UserRole,
   type UserStatus,
@@ -124,17 +142,21 @@ export function logoutSession(): Promise<{ ok: boolean }> {
   return requestGateway('/api/auth/logout', z.object({ ok: z.boolean() }), { method: 'POST' });
 }
 
+export function verifyLoginTurnstile(token: string): Promise<{ ok: boolean }> {
+  return requestGateway('/api/auth/turnstile/verify', z.object({ ok: z.boolean() }), {
+    method: 'POST',
+    body: { token },
+  });
+}
+
 export function submitPasscodeLogin(
   passcode: string,
+  turnstileToken?: string,
 ): Promise<{ ok: boolean; user: AuthUser }> {
-  return requestGateway(
-    '/api/auth/passcode',
-    z.object({ ok: z.boolean(), user: AuthUserSchema }),
-    {
-      method: 'POST',
-      body: { passcode },
-    },
-  );
+  return requestGateway('/api/auth/passcode', z.object({ ok: z.boolean(), user: AuthUserSchema }), {
+    method: 'POST',
+    body: turnstileToken ? { passcode, turnstileToken } : { passcode },
+  });
 }
 
 export function fetchInkwashHealth(
@@ -187,7 +209,10 @@ export function startInkwashRewriteJob(
   });
 }
 
-export function getInkwashRewriteJob(jobId: string, signal?: AbortSignal): Promise<RewriteJobState> {
+export function getInkwashRewriteJob(
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<RewriteJobState> {
   return requestGateway(`/api/inkwash/jobs/${encodeURIComponent(jobId)}`, RewriteJobStateSchema, {
     signal,
   });
@@ -319,28 +344,67 @@ export function fetchAccountSummary(signal?: AbortSignal): Promise<CreditsSummar
   return requestGateway('/api/account/summary', CreditsSummarySchema, { signal });
 }
 
-export function performDailyCheckin(): Promise<CheckinResponse> {
-  return requestGateway('/api/account/checkin', CheckinResponseSchema, { method: 'POST' });
+export function fetchAccountOverview(signal?: AbortSignal): Promise<AccountOverview> {
+  return requestGateway('/api/account/overview', AccountOverviewSchema, { signal });
+}
+
+export function performDailyCheckin(turnstileToken?: string): Promise<CheckinResponse> {
+  return requestGateway('/api/account/checkin', CheckinResponseSchema, {
+    method: 'POST',
+    body: turnstileToken ? { turnstileToken } : {},
+  });
 }
 
 export function fetchAccountLedger(
   limit = 30,
   offset = 0,
+  signal?: AbortSignal,
 ): Promise<{ items: CreditLedgerItem[]; total: number }> {
   return requestGateway(
     `/api/account/ledger?limit=${limit}&offset=${offset}`,
     z.object({ items: z.array(CreditLedgerItemSchema), total: z.number().int() }),
+    { signal },
   );
 }
 
 export function fetchAccountLogs(
-  limit = 30,
-  offset = 0,
+  limitOrParams?:
+    | number
+    | {
+        modelId?: string;
+        operation?: string;
+        status?: string;
+        limit?: number;
+        offset?: number;
+        signal?: AbortSignal;
+      },
+  offsetArg?: number,
 ): Promise<{ items: CallLogItem[]; total: number }> {
+  const qs = new URLSearchParams();
+  let signal: AbortSignal | undefined;
+  if (typeof limitOrParams === 'number' || limitOrParams === undefined) {
+    qs.set('limit', String(limitOrParams ?? 30));
+    qs.set('offset', String(offsetArg ?? 0));
+  } else {
+    if (limitOrParams.modelId) qs.set('modelId', limitOrParams.modelId);
+    if (limitOrParams.operation) qs.set('operation', limitOrParams.operation);
+    if (limitOrParams.status) qs.set('status', limitOrParams.status);
+    qs.set('limit', String(limitOrParams.limit ?? 30));
+    qs.set('offset', String(limitOrParams.offset ?? 0));
+    signal = limitOrParams.signal;
+  }
   return requestGateway(
-    `/api/account/logs?limit=${limit}&offset=${offset}`,
+    `/api/account/logs?${qs.toString()}`,
     z.object({ items: z.array(CallLogItemSchema), total: z.number().int() }),
+    { signal },
   );
+}
+
+export function checkSensitiveWords(text: string): Promise<SensitiveWordCheckResult> {
+  return requestGateway('/api/inkwash/sensitive-check', SensitiveWordCheckResultSchema, {
+    method: 'POST',
+    body: { text },
+  });
 }
 
 export function fetchAdminOverview(): Promise<AdminOverview> {
@@ -348,10 +412,7 @@ export function fetchAdminOverview(): Promise<AdminOverview> {
 }
 
 export function fetchAdminModels(): Promise<{ items: AdminModelConfig[] }> {
-  return requestGateway(
-    '/api/admin/models',
-    z.object({ items: z.array(AdminModelConfigSchema) }),
-  );
+  return requestGateway('/api/admin/models', z.object({ items: z.array(AdminModelConfigSchema) }));
 }
 
 export function createAdminModel(payload: AdminModelUpsert): Promise<AdminModelConfig> {
@@ -361,10 +422,7 @@ export function createAdminModel(payload: AdminModelUpsert): Promise<AdminModelC
   });
 }
 
-export function updateAdminModel(
-  id: string,
-  payload: AdminModelUpsert,
-): Promise<AdminModelConfig> {
+export function updateAdminModel(id: string, payload: AdminModelUpsert): Promise<AdminModelConfig> {
   return requestGateway(`/api/admin/models/${encodeURIComponent(id)}`, AdminModelConfigSchema, {
     method: 'PUT',
     body: payload,
@@ -391,6 +449,7 @@ export function fetchAdminUsers(params?: {
   query?: string;
   limit?: number;
   offset?: number;
+  signal?: AbortSignal;
 }): Promise<{ items: AdminUserItem[]; total: number }> {
   const qs = new URLSearchParams();
   if (params?.query) qs.set('query', params.query);
@@ -400,6 +459,7 @@ export function fetchAdminUsers(params?: {
   return requestGateway(
     `/api/admin/users${suffix}`,
     z.object({ items: z.array(AdminUserItemSchema), total: z.number().int() }),
+    { signal: params?.signal },
   );
 }
 
@@ -433,6 +493,7 @@ export function fetchAdminLogs(params?: {
   status?: string;
   limit?: number;
   offset?: number;
+  signal?: AbortSignal;
 }): Promise<{ items: CallLogItem[]; total: number }> {
   const qs = new URLSearchParams();
   if (params?.userId) qs.set('userId', params.userId);
@@ -445,6 +506,7 @@ export function fetchAdminLogs(params?: {
   return requestGateway(
     `/api/admin/logs${suffix}`,
     z.object({ items: z.array(CallLogItemSchema), total: z.number().int() }),
+    { signal: params?.signal },
   );
 }
 
@@ -458,5 +520,117 @@ export function updateAdminSettings(
   return requestGateway('/api/admin/settings', CreditsPolicySettingsSchema, {
     method: 'PUT',
     body: patch,
+  });
+}
+
+export function fetchAdminSystemConfig(): Promise<AdminSystemConfig> {
+  return requestGateway('/api/admin/system-config', AdminSystemConfigSchema);
+}
+
+export function updateAdminSystemConfig(
+  payload: AdminSystemConfigUpdate,
+): Promise<AdminSystemConfig> {
+  return requestGateway('/api/admin/system-config', AdminSystemConfigSchema, {
+    method: 'PUT',
+    body: payload,
+  });
+}
+
+export function fetchAdminSensitiveWords(params?: {
+  query?: string;
+  category?: string;
+  severity?: string;
+  enabled?: 'all' | 'true' | 'false';
+  limit?: number;
+  offset?: number;
+  signal?: AbortSignal;
+}): Promise<{
+  items: SensitiveWordItem[];
+  total: number;
+  stats: SensitiveWordStats;
+  policy: SensitiveWordPolicy;
+}> {
+  const qs = new URLSearchParams();
+  if (params?.query) qs.set('query', params.query);
+  if (params?.category && params.category !== 'all') qs.set('category', params.category);
+  if (params?.severity && params.severity !== 'all') qs.set('severity', params.severity);
+  if (params?.enabled && params.enabled !== 'all') qs.set('enabled', params.enabled);
+  if (params?.limit !== undefined) qs.set('limit', String(params.limit));
+  if (params?.offset !== undefined) qs.set('offset', String(params.offset));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return requestGateway(
+    `/api/admin/sensitive-words${suffix}`,
+    z.object({
+      items: z.array(SensitiveWordItemSchema),
+      total: z.number().int(),
+      stats: SensitiveWordStatsSchema,
+      policy: SensitiveWordPolicySchema,
+    }),
+    { signal: params?.signal },
+  );
+}
+
+export function createAdminSensitiveWord(payload: SensitiveWordCreate): Promise<SensitiveWordItem> {
+  return requestGateway('/api/admin/sensitive-words', SensitiveWordItemSchema, {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function importAdminSensitiveWords(payload: SensitiveWordImport): Promise<{
+  inserted: number;
+  skipped: number;
+  total: number;
+  cache: SensitiveWordCacheStatus;
+}> {
+  return requestGateway(
+    '/api/admin/sensitive-words/import',
+    z.object({
+      inserted: z.number().int(),
+      skipped: z.number().int(),
+      total: z.number().int(),
+      cache: SensitiveWordCacheStatusSchema,
+    }),
+    { method: 'POST', body: payload },
+  );
+}
+
+export function updateAdminSensitiveWord(
+  id: number,
+  patch: SensitiveWordUpdate,
+): Promise<SensitiveWordItem> {
+  return requestGateway(`/api/admin/sensitive-words/${id}`, SensitiveWordItemSchema, {
+    method: 'PATCH',
+    body: patch,
+  });
+}
+
+export function deleteAdminSensitiveWord(id: number): Promise<{ ok: boolean }> {
+  return requestGateway(`/api/admin/sensitive-words/${id}`, z.object({ ok: z.boolean() }), {
+    method: 'DELETE',
+  });
+}
+
+export function updateAdminSensitiveWordPolicy(
+  patch: Partial<SensitiveWordPolicy>,
+): Promise<SensitiveWordPolicy> {
+  return requestGateway('/api/admin/sensitive-words/policy', SensitiveWordPolicySchema, {
+    method: 'PUT',
+    body: patch,
+  });
+}
+
+export function reloadAdminSensitiveWords(): Promise<{ cache: SensitiveWordCacheStatus }> {
+  return requestGateway(
+    '/api/admin/sensitive-words/reload',
+    z.object({ cache: SensitiveWordCacheStatusSchema }),
+    { method: 'POST' },
+  );
+}
+
+export function testAdminSensitiveWords(text: string): Promise<SensitiveWordCheckResult> {
+  return requestGateway('/api/admin/sensitive-words/test', SensitiveWordCheckResultSchema, {
+    method: 'POST',
+    body: { text },
   });
 }

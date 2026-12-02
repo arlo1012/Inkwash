@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { PlusIcon } from '@heroicons/react/24/outline';
-import { StackItem } from '@astryxdesign/core/Layout';
+import { HStack, StackItem, VStack } from '@astryxdesign/core/Layout';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
-import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { Card } from '@astryxdesign/core/Card';
 import { Button } from '@astryxdesign/core/Button';
@@ -18,20 +18,58 @@ import {
 import { buildVersionNumberMap, formatVersionTag } from './versionLabels';
 import './DiagnosticsDashboard.css';
 
+export function parseEntityInputList(raw: string): string[] {
+  return raw
+    .split(/[,，、\s]+/u)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2 && s.length <= 16);
+}
+
+export function mergeScopedEntities(
+  existing: readonly string[],
+  added: readonly string[],
+): string[] {
+  return [...new Set([...existing, ...added])].slice(0, 200);
+}
+
 export interface DiagnosticsDashboardProps {
   project: WorkspaceProject;
-  onUpdateKnownEntities: (entities: string[]) => void;
+  isFolderProject?: boolean;
+  sharedEntities?: string[];
+  fileEntities?: string[];
+  onUpdateEntities?: (entities: string[], scope: 'project' | 'file') => void;
+  /** Fallback single-scope callback when `onUpdateEntities` is not supplied. */
+  onUpdateKnownEntities?: (entities: string[]) => void;
 }
 
 export function DiagnosticsDashboard({
   project,
+  isFolderProject = false,
+  sharedEntities,
+  fileEntities,
+  onUpdateEntities,
   onUpdateKnownEntities,
 }: DiagnosticsDashboardProps) {
   const [entityInput, setEntityInput] = useState('');
+  const [addScope, setAddScope] = useState<'project' | 'file'>(
+    isFolderProject ? 'file' : 'project',
+  );
   const head = getHeadRevision(project);
   const versionMap = buildVersionNumberMap(project);
   const lineage = getRevisionLineage(project, head.id);
   const scannedPoints = lineage.filter((r) => r.scanReport !== null);
+
+  const effectiveShared = sharedEntities ?? (isFolderProject ? [] : project.knownEntities);
+  const effectiveFile = fileEntities ?? project.fileEntities ?? [];
+  const effectiveAddScope: 'project' | 'file' = isFolderProject ? addScope : 'project';
+
+  const commitScopeUpdate = (next: string[], scope: 'project' | 'file') => {
+    if (onUpdateEntities) {
+      onUpdateEntities(next, scope);
+      return;
+    }
+    onUpdateKnownEntities?.(next);
+  };
 
   const chartW = 560;
   const chartH = 188;
@@ -61,13 +99,17 @@ export function DiagnosticsDashboard({
   const maxDefect = defectEntries.reduce((m, [, c]) => Math.max(m, c), 1);
 
   const addEntities = () => {
-    const items = entityInput
-      .split(/[,，、\s]+/u)
-      .map((s) => s.trim())
-      .filter((s) => s.length >= 2 && s.length <= 16);
+    const items = parseEntityInputList(entityInput);
     if (!items.length) return;
-    const merged = [...new Set([...project.knownEntities, ...items])].slice(0, 200);
-    onUpdateKnownEntities(merged);
+    if (effectiveAddScope === 'file') {
+      const sharedSet = new Set(effectiveShared);
+      const onlyNewForFile = items.filter((item) => !sharedSet.has(item));
+      if (onlyNewForFile.length > 0) {
+        commitScopeUpdate(mergeScopedEntities(effectiveFile, onlyNewForFile), 'file');
+      }
+    } else {
+      commitScopeUpdate(mergeScopedEntities(effectiveShared, items), 'project');
+    }
     setEntityInput('');
   };
 
@@ -222,13 +264,29 @@ export function DiagnosticsDashboard({
 
           {/* Known entities fidelity guard list */}
           <Card padding={4} width="100%">
-            <VStack gap={2} hAlign="stretch">
-              <VStack gap={0.5}>
-                <Heading level={4}>本地保真雷达 · 作品专名/人物词表</Heading>
-                <Text type="body" color="secondary">
-                  仅在浏览器本地执行专名缺失核对，绝不发送给云端模型。
-                </Text>
-              </VStack>
+            <VStack gap={3} hAlign="stretch">
+              <HStack vAlign="center" hAlign="between" gap={2} style={{ flexWrap: 'wrap' }}>
+                <VStack gap={0.5}>
+                  <Heading level={4}>本地保真雷达 · 作品专名/人物词表</Heading>
+                  <Text type="body" color="secondary">
+                    仅在浏览器本地执行专名缺失核对，绝不发送给云端模型。
+                  </Text>
+                </VStack>
+                {isFolderProject && (
+                  <SegmentedControl
+                    label="新增专名归属范围"
+                    size="sm"
+                    value={effectiveAddScope}
+                    onChange={(v) => {
+                      if (v === 'project' || v === 'file') setAddScope(v);
+                    }}
+                  >
+                    <SegmentedControlItem value="file" label="仅当前文件" />
+                    <SegmentedControlItem value="project" label="全项目共享" />
+                  </SegmentedControl>
+                )}
+              </HStack>
+
               <HStack gap={2} vAlign="end">
                 <div style={{ flex: 1 }}>
                   <TextInput
@@ -236,6 +294,7 @@ export function DiagnosticsDashboard({
                     placeholder="例如：林晚舟, 周老先生, 城南码头"
                     value={entityInput}
                     onChange={(v) => setEntityInput(v)}
+                    onEnter={addEntities}
                   />
                 </div>
                 <Button
@@ -246,23 +305,78 @@ export function DiagnosticsDashboard({
                 />
               </HStack>
 
-              <HStack gap={1.5} style={{ flexWrap: 'wrap' }}>
-                {project.knownEntities.length === 0 ? (
-                  <Text type="body" color="secondary">
-                    暂未配置专名护栏词。
-                  </Text>
-                ) : (
-                  project.knownEntities.map((name) => (
-                    <Token
-                      key={name}
-                      label={name}
-                      onRemove={() =>
-                        onUpdateKnownEntities(project.knownEntities.filter((e) => e !== name))
-                      }
-                    />
-                  ))
-                )}
-              </HStack>
+              {isFolderProject ? (
+                <VStack gap={2} hAlign="stretch">
+                  <VStack gap={1} hAlign="stretch">
+                    <span className="inkwash-meta-text">全项目共享专名（对所有章节生效）</span>
+                    <HStack gap={1.5} style={{ flexWrap: 'wrap' }}>
+                      {effectiveShared.length === 0 ? (
+                        <Text type="body" color="secondary">
+                          暂无项目共享专名词。
+                        </Text>
+                      ) : (
+                        effectiveShared.map((name) => (
+                          <Token
+                            key={`shared:${name}`}
+                            label={name}
+                            onRemove={() =>
+                              commitScopeUpdate(
+                                effectiveShared.filter((e) => e !== name),
+                                'project',
+                              )
+                            }
+                          />
+                        ))
+                      )}
+                    </HStack>
+                  </VStack>
+
+                  <VStack gap={1} hAlign="stretch">
+                    <span className="inkwash-meta-text">当前文件补充专名（仅本章生效）</span>
+                    <HStack gap={1.5} style={{ flexWrap: 'wrap' }}>
+                      {effectiveFile.length === 0 ? (
+                        <Text type="body" color="secondary">
+                          暂无本章独立补充专名词。
+                        </Text>
+                      ) : (
+                        effectiveFile.map((name) => (
+                          <Token
+                            key={`file:${name}`}
+                            label={name}
+                            onRemove={() =>
+                              commitScopeUpdate(
+                                effectiveFile.filter((e) => e !== name),
+                                'file',
+                              )
+                            }
+                          />
+                        ))
+                      )}
+                    </HStack>
+                  </VStack>
+                </VStack>
+              ) : (
+                <HStack gap={1.5} style={{ flexWrap: 'wrap' }}>
+                  {effectiveShared.length === 0 ? (
+                    <Text type="body" color="secondary">
+                      暂未配置专名护栏词。
+                    </Text>
+                  ) : (
+                    effectiveShared.map((name) => (
+                      <Token
+                        key={name}
+                        label={name}
+                        onRemove={() =>
+                          commitScopeUpdate(
+                            effectiveShared.filter((e) => e !== name),
+                            'project',
+                          )
+                        }
+                      />
+                    ))
+                  )}
+                </HStack>
+              )}
             </VStack>
           </Card>
         </VStack>

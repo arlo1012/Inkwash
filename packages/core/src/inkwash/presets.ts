@@ -1,4 +1,9 @@
-import type { InkwashMode, InkwashPolicyConfig, DefectCategory, TargetLevel } from '../schemas/inkwash.js';
+import type {
+  InkwashMode,
+  InkwashPolicyConfig,
+  DefectCategory,
+  TargetLevel,
+} from '../schemas/inkwash.js';
 
 export interface TargetLevelPreset {
   id: TargetLevel;
@@ -17,69 +22,70 @@ export interface TargetLevelPreset {
   };
 }
 
-export const INKWASH_TARGET_LEVELS: Readonly<Record<TargetLevel, TargetLevelPreset>> = Object.freeze({
-  'all-green': {
-    id: 'all-green',
-    label: '全绿（严苛）',
-    shortLabel: '严苛',
-    description:
-      '追求全篇全绿通透：整段异味指数 < 0.08 且全部 265 字短窗 < 0.18（零高危/警戒窗口，多轮候选精修）',
-    thresholds: {
-      skipThresholdSegment: 0.08,
-      skipThresholdWindowMax: 0.18,
-      targetWindowPassRate: 1.0,
-      temperature: 0.65,
-      surgicalThreshold: 0.22,
-      surgicalTemperature: 0.76,
-      surgicalMaxRounds: 2,
-      surgicalBestOf: 3,
+export const INKWASH_TARGET_LEVELS: Readonly<Record<TargetLevel, TargetLevelPreset>> =
+  Object.freeze({
+    'all-green': {
+      id: 'all-green',
+      label: '全绿（严苛）',
+      shortLabel: '严苛',
+      description:
+        '追求全篇全绿通透：整段异味指数 < 0.08 且全部 265 字短窗 < 0.18（零高危/警戒窗口，多轮候选精修）',
+      thresholds: {
+        skipThresholdSegment: 0.08,
+        skipThresholdWindowMax: 0.18,
+        targetWindowPassRate: 1.0,
+        temperature: 0.65,
+        surgicalThreshold: 0.22,
+        surgicalTemperature: 0.76,
+        surgicalMaxRounds: 2,
+        surgicalBestOf: 3,
+      },
     },
-  },
-  balanced: {
-    id: 'balanced',
-    label: '均衡（推荐）',
-    shortLabel: '均衡',
-    description: '整段异味指数 < 0.15、短窗过检率 >= 92% 且最高窗 < 0.28（兼顾效率与原味质感）',
-    thresholds: {
-      skipThresholdSegment: 0.15,
-      skipThresholdWindowMax: 0.28,
-      targetWindowPassRate: 0.92,
-      temperature: 0.62,
-      surgicalThreshold: 0.28,
-      surgicalTemperature: 0.75,
-      surgicalMaxRounds: 2,
-      surgicalBestOf: 3,
+    balanced: {
+      id: 'balanced',
+      label: '均衡（推荐）',
+      shortLabel: '均衡',
+      description: '整段异味指数 < 0.15、短窗过检率 >= 92% 且最高窗 < 0.28（兼顾效率与原味质感）',
+      thresholds: {
+        skipThresholdSegment: 0.15,
+        skipThresholdWindowMax: 0.28,
+        targetWindowPassRate: 0.92,
+        temperature: 0.62,
+        surgicalThreshold: 0.28,
+        surgicalTemperature: 0.75,
+        surgicalMaxRounds: 2,
+        surgicalBestOf: 3,
+      },
     },
-  },
-  relaxed: {
-    id: 'relaxed',
-    label: '宽松（轻修）',
-    shortLabel: '宽松',
-    description:
-      '整段异味指数 < 0.28、短窗过检率 >= 80% 且最高窗 < 0.42（仅针对明显异味介入，最大程度保留原句）',
-    thresholds: {
-      skipThresholdSegment: 0.28,
-      skipThresholdWindowMax: 0.42,
-      targetWindowPassRate: 0.8,
-      temperature: 0.58,
-      surgicalThreshold: 0.42,
-      surgicalTemperature: 0.72,
-      surgicalMaxRounds: 1,
-      surgicalBestOf: 2,
+    relaxed: {
+      id: 'relaxed',
+      label: '宽松（轻修）',
+      shortLabel: '宽松',
+      description:
+        '整段异味指数 < 0.28、短窗过检率 >= 80% 且最高窗 < 0.42（仅针对明显异味介入，最大程度保留原句）',
+      thresholds: {
+        skipThresholdSegment: 0.28,
+        skipThresholdWindowMax: 0.42,
+        targetWindowPassRate: 0.8,
+        temperature: 0.58,
+        surgicalThreshold: 0.42,
+        surgicalTemperature: 0.72,
+        surgicalMaxRounds: 1,
+        surgicalBestOf: 2,
+      },
     },
-  },
-  off: {
-    id: 'off',
-    label: '关闭自动精修（仅体检）',
-    shortLabel: '仅体检',
-    description: '仅按需执行文稿体检与异味定位，不自动推荐或执行改写',
-    thresholds: {
-      skipThresholdSegment: 1.0,
-      skipThresholdWindowMax: 1.0,
-      targetWindowPassRate: 0.0,
+    off: {
+      id: 'off',
+      label: '关闭自动精修（仅体检）',
+      shortLabel: '仅体检',
+      description: '仅按需执行文稿体检与异味定位，不自动推荐或执行改写',
+      thresholds: {
+        skipThresholdSegment: 1.0,
+        skipThresholdWindowMax: 1.0,
+        targetWindowPassRate: 0.0,
+      },
     },
-  },
-});
+  });
 
 export interface InkwashModePreset {
   id: InkwashMode;

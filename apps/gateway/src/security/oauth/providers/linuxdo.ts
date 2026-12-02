@@ -8,6 +8,7 @@ const LinuxdoUserCoreSchema = z.object({
   username: z.string().min(1),
   name: z.string().nullable().optional(),
   email: z.string().nullable().optional(),
+  email_verified: z.boolean().optional(),
   avatar_template: z.string().nullable().optional(),
   avatar_url: z.string().nullable().optional(),
   active: z.boolean().optional(),
@@ -33,6 +34,7 @@ function resolveLinuxdoAvatar(raw: z.infer<typeof LinuxdoUserCoreSchema>): strin
 }
 
 export interface LinuxdoOAuthOptions {
+  enabled?: boolean;
   clientId: string;
   clientSecret: string;
   redirectUri: string;
@@ -45,6 +47,7 @@ export class LinuxdoOAuthProvider extends BaseOAuth2Provider {
 
   constructor(options: LinuxdoOAuthOptions) {
     super({
+      enabled: options.enabled,
       clientId: options.clientId,
       clientSecret: options.clientSecret,
       redirectUri: options.redirectUri,
@@ -91,12 +94,14 @@ export class LinuxdoOAuthProvider extends BaseOAuth2Provider {
     }
 
     const avatarUrl = resolveLinuxdoAvatar(profile);
+    const verifiedEmail =
+      profile.email && profile.email_verified === true ? profile.email : undefined;
     return {
       id: `linuxdo:${String(profile.id)}`,
       provider: 'linuxdo',
       name: profile.name?.trim() || profile.username,
       username: profile.username,
-      ...(profile.email ? { email: profile.email } : {}),
+      ...(verifiedEmail ? { email: verifiedEmail } : {}),
       ...(avatarUrl ? { avatarUrl } : {}),
       trustLevel,
     };

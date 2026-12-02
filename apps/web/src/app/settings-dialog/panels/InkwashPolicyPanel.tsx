@@ -14,7 +14,6 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
-import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
 import {
   applyTargetLevelPreset,
@@ -26,6 +25,7 @@ import {
   type PublicModelInfo,
   type TargetLevel,
 } from '@inkwash/core';
+import { DraftNumberInput } from '../../../components/DraftNumberInput';
 import type { AutoRescanPrefs } from '../../../features/workspace/hooks/useWorkspaceStore';
 import { CONTROL_WIDTH, SettingsCard, SettingsRow } from '../SettingsPrimitives';
 
@@ -216,17 +216,17 @@ export function InkwashPolicyPanel({
           title="助手优先最大自改轮次"
           description="处于「助手优先」模式时，超过该轮次仍未达标则自动转引擎兜底（1～5）。"
           control={
-            <TextInput
+            <DraftNumberInput
               label="助手优先最大自改轮次"
               isLabelHidden
               width={110}
-              value={String(policy.maxLlmAttempts)}
-              onChange={(v) => {
-                const n = Number.parseInt(v, 10);
-                if (Number.isSafeInteger(n) && n >= 1 && n <= 5) {
-                  onChangePolicy({ ...policy, maxLlmAttempts: n }, effectiveScope);
-                }
-              }}
+              value={policy.maxLlmAttempts}
+              min={1}
+              max={5}
+              integer
+              onCommit={(maxLlmAttempts) =>
+                onChangePolicy({ ...policy, maxLlmAttempts }, effectiveScope)
+              }
             />
           }
         />
@@ -247,15 +247,15 @@ export function InkwashPolicyPanel({
                 onChange={(on) => onChangeMaxLoopSteps(on ? 30 : 0)}
               />
               {isStepCapped && (
-                <TextInput
+                <DraftNumberInput
                   label="单轮最大步数"
                   isLabelHidden
                   width={90}
-                  value={String(maxLoopSteps)}
-                  onChange={(v) => {
-                    const n = Number.parseInt(v, 10);
-                    if (Number.isSafeInteger(n) && n >= 1 && n <= 999) onChangeMaxLoopSteps(n);
-                  }}
+                  value={maxLoopSteps}
+                  min={1}
+                  max={999}
+                  integer
+                  onCommit={onChangeMaxLoopSteps}
                 />
               )}
             </HStack>

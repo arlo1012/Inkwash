@@ -27,6 +27,26 @@ describe('treeUtils', () => {
       expect(sorted).toEqual(['第1章.md', '第2章.md', '第3章.md', '第10章.md', '第20章.md']);
     });
 
+    it('sorts Chinese character numerals naturally (第二章 before 第十章 before 第一百零五章)', () => {
+      const names = [
+        '第一百零五章.md',
+        '第十章.md',
+        '第二章.md',
+        '第一章.md',
+        '第二十章.md',
+        '第十二章.md',
+      ];
+      const sorted = [...names].sort(compareNaturalNames);
+      expect(sorted).toEqual([
+        '第一章.md',
+        '第二章.md',
+        '第十章.md',
+        '第十二章.md',
+        '第二十章.md',
+        '第一百零五章.md',
+      ]);
+    });
+
     it('sorts ASCII numbers naturally and breaks case-only ties deterministically', () => {
       const names = ['ch10.md', 'ch2.md', 'Ch1.md', 'ch1.md'];
       const sorted = [...names].sort(compareNaturalNames);

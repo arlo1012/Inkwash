@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   alignScanResponse,
   attachScanToRevision,
@@ -26,6 +26,7 @@ import {
   requestInkwashSurgicalBatch,
   runAndPollInkwashRewriteJob,
 } from '../../../infra/api/gateway';
+import { loadDocumentVcsDetailed } from '../../../infra/storage/db';
 
 export interface InkwashActionResult {
   ok: boolean;
@@ -50,7 +51,7 @@ const BUSY_LABELS: Record<BusyKind, string> = {
  * - base is no longer HEAD → commit on a new side branch, HEAD and the author's newer
  *   work stay untouched.
  */
-function commitOnBase(
+export function commitOnBase(
   latest: WorkspaceProject,
   baseRevisionId: string,
   params: Parameters<typeof commitRevision>[1],
@@ -109,6 +110,50 @@ export function useInkwashActions(params: {
   } = params;
   const [busy, setBusy] = useState<BusyKind[]>([]);
   const busyRef = useRef<BusyKind[]>([]);
+  const activeControllersRef = useRef(new Set<AbortController>());
+
+  useEffect(() => {
+    const controllers = activeControllersRef.current;
+    return () => {
+      for (const ctrl of controllers) {
+        ctrl.abort();
+      }
+      controllers.clear();
+    };
+  }, []);
+
+  const createManagedController = useCallback((externalSignal?: AbortSignal) => {
+    const controller = new AbortController();
+    activeControllersRef.current.add(controller);
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+    const release = () => {
+      activeControllersRef.current.delete(controller);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    };
+    return { controller, release };
+  }, []);
+
+  const resolveProject = useCallback(
+    async (targetDocId?: string): Promise<WorkspaceProject> => {
+      const current = projectRef.current;
+      if (!targetDocId) {
+        if (!current) throw new Error('未加载当前项目');
+        return current;
+      }
+      if (current && current.id === targetDocId) return current;
+      const loaded = await loadDocumentVcsDetailed(targetDocId);
+      if (loaded.status !== 'ok') throw new Error('目标文稿已不存在或无法读取');
+      return loaded.doc;
+    },
+    [projectRef],
+  );
 
   // A12: a counter of running operations instead of one shared boolean.
   const track = useCallback(async <T>(kind: BusyKind, fn: () => Promise<T>): Promise<T> => {
@@ -124,20 +169,21 @@ export function useInkwashActions(params: {
   }, []);
 
   const executeScan = useCallback(
-    (options?: {
+    async (options?: {
+      docId?: string;
       attempt?: number;
       includeParagraphs?: boolean;
       signal?: AbortSignal;
     }): Promise<ScanReport> => {
-      const proj = projectRef.current;
-      if (!proj) return Promise.reject(new Error('未加载当前项目'));
+      const proj = await resolveProject(options?.docId);
       const head = getHeadRevision(proj);
       const trimmed = head.content.trim();
-      if (trimmed.length < 10) return Promise.reject(new Error('当前正文不足 10 字，无法进行检测'));
+      if (trimmed.length < 10) throw new Error('当前正文不足 10 字，无法进行检测');
       const docId = proj.id;
       const policy = proj.policy;
 
       return track('scan', async () => {
+        const { controller, release } = createManagedController(options?.signal);
         try {
           const res = await requestInkwashScan(
             {
@@ -149,7 +195,7 @@ export function useInkwashActions(params: {
               temp: 0.9,
               ...(selectedModelId ? { modelId: selectedModelId } : {}),
             },
-            options?.signal,
+            controller.signal,
           );
 
           const aligned = alignScanResponse(head.content, res.data);
@@ -181,17 +227,26 @@ export function useInkwashActions(params: {
           );
           return report;
         } finally {
+          release();
           onBillingChanged?.();
         }
       });
     },
-    [mutateDocument, onBillingChanged, projectRef, selectedModelId, track],
+    [
+      createManagedController,
+      mutateDocument,
+      onBillingChanged,
+      resolveProject,
+      selectedModelId,
+      track,
+    ],
   );
 
   const executeEnginePatch = useCallback(
-    (
+    async (
       ranges: ParagraphRange[],
       options?: {
+        docId?: string;
         aggressive?: boolean;
         bestOf?: number;
         linkedTurnId?: string;
@@ -199,16 +254,10 @@ export function useInkwashActions(params: {
         actor?: RevisionActor;
       },
     ): Promise<InkwashActionResult> => {
-      const proj = projectRef.current;
-      if (!proj) return Promise.reject(new Error('未加载当前项目'));
+      const proj = await resolveProject(options?.docId);
       const head = getHeadRevision(proj);
       const blocks = parseParagraphs(head.content);
-      let normalizedRanges: Array<{ from: number; to: number }>;
-      try {
-        normalizedRanges = normalizeNonOverlappingRanges(ranges, blocks.length);
-      } catch (err) {
-        return Promise.reject(err instanceof Error ? err : new Error(String(err)));
-      }
+      const normalizedRanges = normalizeNonOverlappingRanges(ranges, blocks.length);
       const docId = proj.id;
       const policy = proj.policy;
       const knownEntities = proj.knownEntities;
@@ -220,10 +269,8 @@ export function useInkwashActions(params: {
           .map((b) => b.text)
           .join('\n\n');
         if (segText.length < 10 || segText.length > 4000) {
-          return Promise.reject(
-            new Error(
-              `第${range.from}-${range.to}段长度须在 10 到 4000 字之间（当前 ${segText.length} 字）`,
-            ),
+          throw new Error(
+            `第${range.from}-${range.to}段长度须在 10 到 4000 字之间（当前 ${segText.length} 字）`,
           );
         }
         const prevSlice =
@@ -238,6 +285,7 @@ export function useInkwashActions(params: {
       }
 
       return track('patch', async () => {
+        const { controller, release } = createManagedController(options?.signal);
         try {
           const res = await requestInkwashSurgicalBatch(
             {
@@ -250,161 +298,169 @@ export function useInkwashActions(params: {
               return_jev_scores: true,
               ...(selectedModelId ? { modelId: selectedModelId } : {}),
             },
-            options?.signal,
+            controller.signal,
           );
 
-        // A14: pair results by their declared index, never by array position.
-        const byIndex = new Map<
-          number,
-          { text: string; sim?: number | null; beforeAi?: number | null; afterAi?: number | null }
-        >();
-        for (const r of res.data.results) {
-          if (
-            Number.isInteger(r.index) &&
-            r.index >= 0 &&
-            r.index < items.length &&
-            !byIndex.has(r.index)
-          ) {
-            byIndex.set(r.index, {
-              text: r.rewritten_text,
-              sim: r.char_similarity,
-              beforeAi: r.jev_before_ai,
-              afterAi: r.jev_after_ai,
-            });
+          // A14: pair results by their declared index, never by array position.
+          const byIndex = new Map<
+            number,
+            { text: string; sim?: number | null; beforeAi?: number | null; afterAi?: number | null }
+          >();
+          for (const r of res.data.results) {
+            if (
+              Number.isInteger(r.index) &&
+              r.index >= 0 &&
+              r.index < items.length &&
+              !byIndex.has(r.index)
+            ) {
+              byIndex.set(r.index, {
+                text: r.rewritten_text,
+                sim: r.char_similarity,
+                beforeAi: r.jev_before_ai,
+                afterAi: r.jev_after_ai,
+              });
+            }
           }
-        }
 
-        const patches: Array<{ from: number; to: number; newText: string }> = [];
-        const skippedReasons: string[] = [];
-        const stalledRanges: string[] = [];
-        normalizedRanges.forEach((range, i) => {
-          const origSeg = items[i]!.text.trim();
-          const entry = byIndex.get(i);
-          const candText = entry?.text?.trim() ?? '';
-          const label = range.to !== range.from ? `第${range.from}-${range.to}段` : `第${range.from}段`;
-          const degen = detectDegeneration(origSeg, candText);
-          if (!candText || degen.severe) {
-            skippedReasons.push(
-              `${label}(${degen.issues.map((x) => x.message).join('；') || '无结果'})`,
-            );
-            return;
-          }
-          const sim = entry?.sim ?? computeTextSimilarity(origSeg, candText);
-          const unchanged =
-            candText.replace(/\s+/gu, '') === origSeg.replace(/\s+/gu, '') ||
-            (sim >= 0.97 &&
-              typeof entry?.beforeAi === 'number' &&
-              typeof entry?.afterAi === 'number' &&
-              entry.afterAi >= entry.beforeAi - 0.02);
-          if (unchanged) {
-            stalledRanges.push(label);
-            return;
-          }
-          patches.push({ from: range.from, to: range.to, newText: candText });
-        });
-
-        const rangeText = formatParagraphRanges(normalizedRanges);
-        if (patches.length === 0) {
-          const stallMsg = stalledRanges.length
-            ? `选区 ${stalledRanges.join('、')} 在严格保真与对白约束下未能生成更优句式（可能为高密度短对话或需先精简结构）`
-            : '';
-          const skipMsg = skippedReasons.length ? `守卫拦截：${skippedReasons.join('；')}` : '';
-          const combined = [stallMsg, skipMsg].filter(Boolean).join('；');
-          return {
-            ok: false,
-            summary: `局部精修未产生有效改动：${combined}`,
-            notes: [
-              `局部精修未覆盖工作稿（${combined}）。`,
-              '【防死循环熔断提示】请勿对上述未变化段落再次重复调用 run_inkwash_patch；若确需压分，请改用 patch_paragraphs 手动合并过碎单句/删减冗余动作解释，或直接保留当前自然对白交由作者定稿。',
-            ].join('\n'),
-            revisionId: null,
-          };
-        }
-
-        // Splice on the original text so untouched paragraphs keep their exact formatting.
-        const { content: stitched } = spliceParagraphPatches(head.content, patches);
-        const fidelityDiff = computeFidelityDiff(head.content, stitched, knownEntities);
-        const out: { id: string | null; fork?: string } = { id: null };
-        const ok = await mutateDocument(docId, (latest) => {
-          const c = commitOnBase(latest, head.id, {
-            content: stitched,
-            actor: options?.actor ?? 'engine-patch',
-            message: `局部精修 ${rangeText}`,
-            linkedTurnId: options?.linkedTurnId ?? null,
-            fidelityDiff,
-            warnings: [
-              ...(skippedReasons.length ? [`跳过退化段：${skippedReasons.join('；')}`] : []),
-          ...(stalledRanges.length
-            ? [
-                `保真无变动选区（勿重复调用 run_inkwash_patch）：${stalledRanges.join('、')}`,
-              ]
-            : []),
-              ...fidelityDiff.summaryLines,
-            ],
+          const patches: Array<{ from: number; to: number; newText: string }> = [];
+          const skippedReasons: string[] = [];
+          const stalledRanges: string[] = [];
+          normalizedRanges.forEach((range, i) => {
+            const origSeg = items[i]!.text.trim();
+            const entry = byIndex.get(i);
+            const candText = entry?.text?.trim() ?? '';
+            const label =
+              range.to !== range.from ? `第${range.from}-${range.to}段` : `第${range.from}段`;
+            const degen = detectDegeneration(origSeg, candText);
+            if (!candText || degen.severe) {
+              skippedReasons.push(
+                `${label}(${degen.issues.map((x) => x.message).join('；') || '无结果'})`,
+              );
+              return;
+            }
+            const sim = entry?.sim ?? computeTextSimilarity(origSeg, candText);
+            const unchanged =
+              candText.replace(/\s+/gu, '') === origSeg.replace(/\s+/gu, '') ||
+              (sim >= 0.97 &&
+                typeof entry?.beforeAi === 'number' &&
+                typeof entry?.afterAi === 'number' &&
+                entry.afterAi >= entry.beforeAi - 0.02);
+            if (unchanged) {
+              stalledRanges.push(label);
+              return;
+            }
+            patches.push({ from: range.from, to: range.to, newText: candText });
           });
-          out.id = c.revisionId;
-          out.fork = c.forkedBranch;
-          return c.project;
-        });
-        const committedId = out.id;
-        const forkedBranch = out.fork;
-        if (!ok || !committedId) {
+
+          const rangeText = formatParagraphRanges(normalizedRanges);
+          if (patches.length === 0) {
+            const stallMsg = stalledRanges.length
+              ? `选区 ${stalledRanges.join('、')} 在严格保真与对白约束下未能生成更优句式（可能为高密度短对话或需先精简结构）`
+              : '';
+            const skipMsg = skippedReasons.length ? `守卫拦截：${skippedReasons.join('；')}` : '';
+            const combined = [stallMsg, skipMsg].filter(Boolean).join('；');
+            return {
+              ok: false,
+              summary: `局部精修未产生有效改动：${combined}`,
+              notes: [
+                `局部精修未覆盖工作稿（${combined}）。`,
+                '【防死循环熔断提示】请勿对上述未变化段落再次重复调用 run_inkwash_patch；若确需压分，请改用 patch_paragraphs 手动合并过碎单句/删减冗余动作解释，或直接保留当前自然对白交由作者定稿。',
+              ].join('\n'),
+              revisionId: null,
+            };
+          }
+
+          // Splice on the original text so untouched paragraphs keep their exact formatting.
+          const { content: stitched } = spliceParagraphPatches(head.content, patches);
+          const fidelityDiff = computeFidelityDiff(head.content, stitched, knownEntities);
+          const out: { id: string | null; fork?: string } = { id: null };
+          const ok = await mutateDocument(docId, (latest) => {
+            const c = commitOnBase(latest, head.id, {
+              content: stitched,
+              actor: options?.actor ?? 'engine-patch',
+              message: `局部精修 ${rangeText}`,
+              linkedTurnId: options?.linkedTurnId ?? null,
+              fidelityDiff,
+              warnings: [
+                ...(skippedReasons.length ? [`跳过退化段：${skippedReasons.join('；')}`] : []),
+                ...(stalledRanges.length
+                  ? [`保真无变动选区（勿重复调用 run_inkwash_patch）：${stalledRanges.join('、')}`]
+                  : []),
+                ...fidelityDiff.summaryLines,
+              ],
+            });
+            out.id = c.revisionId;
+            out.fork = c.forkedBranch;
+            return c.project;
+          });
+          const committedId = out.id;
+          const forkedBranch = out.fork;
+          if (!ok || !committedId) {
+            return {
+              ok: false,
+              summary: '精修结果保存失败',
+              notes: '精修结果未能写入本地版本库。',
+              revisionId: null,
+            };
+          }
+          if (projectRef.current?.id === docId && !forkedBranch) {
+            setCompareBaseId(head.id);
+            setCompareTargetId(committedId);
+          }
+
+          const notes = [
+            `局部精修完成（${patches.length}/${normalizedRanges.length} 个选区：${rangeText}；其余段落逐字未动）。`,
+            ...(forkedBranch
+              ? [
+                  `注意：精修期间正文已有新版本，结果已保存到分支「${forkedBranch}」，当前正文未改变。`,
+                ]
+              : []),
+            ...(skippedReasons.length ? [`跳过退化段：${skippedReasons.join('；')}`] : []),
+            ...(stalledRanges.length
+              ? [`保真无变动选区（勿重复调用 run_inkwash_patch）：${stalledRanges.join('、')}`]
+              : []),
+            ...(fidelityDiff.summaryLines.length
+              ? [`保真差分雷达：${fidelityDiff.summaryLines.join('；')}`]
+              : ['保真差分雷达：未发现硬伤告警。']),
+            '请仅核查修改段事实与对白归属，随后补一次 scan_article 确认全窗达标。',
+          ].join('\n');
+
           return {
-            ok: false,
-            summary: '精修结果保存失败',
-            notes: '精修结果未能写入本地版本库。',
-            revisionId: null,
+            ok: true,
+            summary: forkedBranch
+              ? `精修 ${rangeText} → 已存入分支「${forkedBranch}」`
+              : `精修 ${rangeText} 完成`,
+            notes,
+            revisionId: committedId,
+            ...(forkedBranch ? { forkedBranch } : {}),
           };
-        }
-        if (projectRef.current?.id === docId && !forkedBranch) {
-          setCompareBaseId(head.id);
-          setCompareTargetId(committedId);
-        }
-
-        const notes = [
-          `局部精修完成（${patches.length}/${normalizedRanges.length} 个选区：${rangeText}；其余段落逐字未动）。`,
-          ...(forkedBranch
-            ? [
-                `注意：精修期间正文已有新版本，结果已保存到分支「${forkedBranch}」，当前正文未改变。`,
-              ]
-            : []),
-          ...(skippedReasons.length ? [`跳过退化段：${skippedReasons.join('；')}`] : []),
-          ...(stalledRanges.length
-            ? [
-                `保真无变动选区（勿重复调用 run_inkwash_patch）：${stalledRanges.join('、')}`,
-              ]
-            : []),
-          ...(fidelityDiff.summaryLines.length
-            ? [`保真差分雷达：${fidelityDiff.summaryLines.join('；')}`]
-            : ['保真差分雷达：未发现硬伤告警。']),
-          '请仅核查修改段事实与对白归属，随后补一次 scan_article 确认全窗达标。',
-        ].join('\n');
-
-        return {
-          ok: true,
-          summary: forkedBranch
-            ? `精修 ${rangeText} → 已存入分支「${forkedBranch}」`
-            : `精修 ${rangeText} 完成`,
-          notes,
-          revisionId: committedId,
-          ...(forkedBranch ? { forkedBranch } : {}),
-        };
         } finally {
+          release();
           onBillingChanged?.();
         }
       });
     },
-    [mutateDocument, onBillingChanged, projectRef, selectedModelId, setCompareBaseId, setCompareTargetId, track],
+    [
+      createManagedController,
+      mutateDocument,
+      onBillingChanged,
+      projectRef,
+      resolveProject,
+      selectedModelId,
+      setCompareBaseId,
+      setCompareTargetId,
+      track,
+    ],
   );
 
   const executeEngineRewrite = useCallback(
-    (options?: {
+    async (options?: {
+      docId?: string;
       force?: boolean;
       linkedTurnId?: string;
       signal?: AbortSignal;
     }): Promise<InkwashActionResult> => {
-      const proj = projectRef.current;
-      if (!proj) return Promise.reject(new Error('未加载当前项目'));
+      const proj = await resolveProject(options?.docId);
       const head = getHeadRevision(proj);
       const body = head.content.trim();
       const policy = proj.policy;
@@ -416,17 +472,18 @@ export function useInkwashActions(params: {
         head.scanReport?.routing.targetMet &&
         (head.scanReport.routing.problemSpots?.length ?? 0) === 0
       ) {
-        return Promise.resolve({
+        return {
           ok: true,
           summary:
             '当前整篇已达标且无残余问题点（如需强行整章改写可传 force=true，或直接调用局部精修）',
           notes:
             '整体指标已达标且无单段病灶；如用户仍要求整章重写，请传 force=true 再次调用，或使用 patch_paragraphs / run_inkwash_patch 定点精修用户指定的段落。',
           revisionId: null,
-        });
+        };
       }
 
       return track('rewrite', async () => {
+        const { controller, release } = createManagedController(options?.signal);
         try {
           const jobState = await runAndPollInkwashRewriteJob(
             {
@@ -448,68 +505,140 @@ export function useInkwashActions(params: {
               preserve_frontmatter: false,
               ...(selectedModelId ? { modelId: selectedModelId } : {}),
             },
-            { signal: options?.signal },
+            { signal: controller.signal },
           );
 
-        if (jobState.status !== 'completed' || !jobState.result) {
-          throw new Error(jobState.error ?? '整章精修处理失败，请稍后重试');
-        }
+          if (jobState.status !== 'completed' || !jobState.result) {
+            throw new Error(jobState.error ?? '整章精修处理失败，请稍后重试');
+          }
 
-        const rw = jobState.result;
-        const rewritten = rw.rewritten_text.trim();
-        const degen = detectDegeneration(body, rewritten);
-        if (degen.severe) {
-          const msg = `检测到输出退化，已拦截落盘：${degen.issues.map((i) => i.message).join('；')}`;
-          return { ok: false, summary: msg, notes: msg, revisionId: null };
-        }
+          const rw = jobState.result;
+          const rewritten = rw.rewritten_text.trim();
+          const degen = detectDegeneration(body, rewritten);
+          if (degen.severe) {
+            const msg = `检测到输出退化，已拦截落盘：${degen.issues.map((i) => i.message).join('；')}`;
+            return { ok: false, summary: msg, notes: msg, revisionId: null };
+          }
 
-        const sim =
-          typeof rw.char_similarity === 'number'
-            ? rw.char_similarity
-            : computeTextSimilarity(body, rewritten);
-        const spRegressed = hasSpeakerRegression(
-          rw.jev_before?.speaker_error_prob,
-          rw.jev_after?.speaker_error_prob,
-        );
-        const fidelityDiff = computeFidelityDiff(body, rewritten, knownEntities);
-        const effectiveness = evaluateRewriteEffectiveness({
-          jevBefore: rw.jev_before ?? null,
-          jevAfter: rw.jev_after ?? null,
-          similarity: sim,
-          fidelityDiff,
-          speakerRegressed: spRegressed,
-        });
-
-        const warnings: string[] = [];
-        const drift = Math.abs(rewritten.length - body.length) / Math.max(1, body.length);
-        if (drift > policy.maxLengthDriftRatio) {
-          warnings.push(
-            `篇幅变化 ${(drift * 100).toFixed(1)}%（${body.length}→${rewritten.length}字）`,
+          const sim =
+            typeof rw.char_similarity === 'number'
+              ? rw.char_similarity
+              : computeTextSimilarity(body, rewritten);
+          const spRegressed = hasSpeakerRegression(
+            rw.jev_before?.speaker_error_prob,
+            rw.jev_after?.speaker_error_prob,
           );
-        }
-        if (spRegressed) {
-          warnings.push(
-            `参考预警：模型估算说话人风险上升（${rw.jev_before?.speaker_error_prob ?? 'N/A'}→${rw.jev_after?.speaker_error_prob ?? 'N/A'}），请结合保真雷达人工复核`,
+          const fidelityDiff = computeFidelityDiff(body, rewritten, knownEntities);
+          const effectiveness = evaluateRewriteEffectiveness({
+            jevBefore: rw.jev_before ?? null,
+            jevAfter: rw.jev_after ?? null,
+            similarity: sim,
+            fidelityDiff,
+            speakerRegressed: spRegressed,
+          });
+
+          const warnings: string[] = [];
+          const drift = Math.abs(rewritten.length - body.length) / Math.max(1, body.length);
+          if (drift > policy.maxLengthDriftRatio) {
+            warnings.push(
+              `篇幅变化 ${(drift * 100).toFixed(1)}%（${body.length}→${rewritten.length}字）`,
+            );
+          }
+          if (spRegressed) {
+            warnings.push(
+              `参考预警：模型估算说话人风险上升（${rw.jev_before?.speaker_error_prob ?? 'N/A'}→${rw.jev_after?.speaker_error_prob ?? 'N/A'}），请结合保真雷达人工复核`,
+            );
+          }
+
+          const alignedAfter = rw.jev_after ? alignScanResponse(rewritten, rw.jev_after) : null;
+          const residualHotspots = alignedAfter
+            ? alignedAfter.windows.filter((w) => w.aiProb >= policy.skipThresholdWindowMax)
+            : [];
+          const suggestedPatchSegments = mergeParagraphNumbers(
+            residualHotspots.flatMap((w) => w.paragraphs),
           );
-        }
+          const speakerHotspots = spRegressed && alignedAfter ? alignedAfter.speakerHotspots : [];
 
-        const alignedAfter = rw.jev_after ? alignScanResponse(rewritten, rw.jev_after) : null;
-        const residualHotspots = alignedAfter
-          ? alignedAfter.windows.filter((w) => w.aiProb >= policy.skipThresholdWindowMax)
-          : [];
-        const suggestedPatchSegments = mergeParagraphNumbers(
-          residualHotspots.flatMap((w) => w.paragraphs),
-        );
-        const speakerHotspots = spRegressed && alignedAfter ? alignedAfter.speakerHotspots : [];
+          if (!effectiveness.effective && policy.rejectIneffectiveRewrite) {
+            warnings.unshift(effectiveness.reason);
+            const notes = buildRewriteFeedbackNotes({
+              action: 'ineffective',
+              jevBefore: rw.jev_before,
+              jevAfter: rw.jev_after,
+              inChars: body.length,
+              outChars: rewritten.length,
+              warnings,
+              speakerHotspots,
+              residualHotspots,
+              residualThreshold: policy.skipThresholdWindowMax,
+              suggestedPatchSegments,
+              fidelityDiff,
+            });
+            return { ok: false, summary: effectiveness.reason, notes, revisionId: null };
+          }
 
-        if (!effectiveness.effective && policy.rejectIneffectiveRewrite) {
-          warnings.unshift(effectiveness.reason);
+          const afterScanReport: ScanReport | null = alignedAfter
+            ? {
+                scannedAt: new Date().toISOString(),
+                serviceElapsedSec: rw.elapsed_sec ?? null,
+                totalParagraphs: alignedAfter.totalParagraphs,
+                summary: alignedAfter.summary,
+                windows: alignedAfter.windows,
+                paragraphs: alignedAfter.paragraphs,
+                speakerHotspots: alignedAfter.speakerHotspots,
+                defectSummary: alignedAfter.defectSummary,
+                routing: computeRoutingRecommendation({
+                  summary: alignedAfter.summary,
+                  windows: alignedAfter.windows,
+                  paragraphs: alignedAfter.paragraphs,
+                  defectSummary: alignedAfter.defectSummary,
+                  policy,
+                  attempt: policy.maxLlmAttempts,
+                }),
+              }
+            : null;
+
+          const out: { id: string | null; fork?: string } = { id: null };
+          const ok = await mutateDocument(docId, (latest) => {
+            const c = commitOnBase(latest, head.id, {
+              content: rewritten,
+              actor: 'engine-rewrite',
+              message: `整章精修 (${rw.jev_before?.segment_ai_prob?.toFixed(2) ?? '?'} → ${rw.jev_after?.segment_ai_prob?.toFixed(2) ?? '?'})`,
+              linkedTurnId: options?.linkedTurnId ?? null,
+              scanReport: afterScanReport,
+              fidelityDiff,
+              warnings: [...warnings, ...fidelityDiff.summaryLines],
+            });
+            out.id = c.revisionId;
+            out.fork = c.forkedBranch;
+            return c.project;
+          });
+          const committedId = out.id;
+          const forkedBranch = out.fork;
+          if (!ok || !committedId) {
+            return {
+              ok: false,
+              summary: '整章精修结果保存失败',
+              notes: '结果未能写入本地版本库。',
+              revisionId: null,
+            };
+          }
+          if (projectRef.current?.id === docId && !forkedBranch) {
+            setCompareBaseId(head.id);
+            setCompareTargetId(committedId);
+          }
+
           const notes = buildRewriteFeedbackNotes({
-            action: 'ineffective',
+            action: 'rewritten',
             jevBefore: rw.jev_before,
             jevAfter: rw.jev_after,
             inChars: body.length,
             outChars: rewritten.length,
+            nChunks: rw.n_chunks,
+            pass1Retried: rw.pass1_retried_chunks,
+            surgicalPatched: rw.surgical_patched_blocks,
+            surgicalTotal: rw.surgical_total_blocks,
+            surgicalRoundsUsed: rw.surgical_rounds_used,
             warnings,
             speakerHotspots,
             residualHotspots,
@@ -517,96 +646,35 @@ export function useInkwashActions(params: {
             suggestedPatchSegments,
             fidelityDiff,
           });
-          return { ok: false, summary: effectiveness.reason, notes, revisionId: null };
-        }
 
-        const afterScanReport: ScanReport | null = alignedAfter
-          ? {
-              scannedAt: new Date().toISOString(),
-              serviceElapsedSec: rw.elapsed_sec ?? null,
-              totalParagraphs: alignedAfter.totalParagraphs,
-              summary: alignedAfter.summary,
-              windows: alignedAfter.windows,
-              paragraphs: alignedAfter.paragraphs,
-              speakerHotspots: alignedAfter.speakerHotspots,
-              defectSummary: alignedAfter.defectSummary,
-              routing: computeRoutingRecommendation({
-                summary: alignedAfter.summary,
-                windows: alignedAfter.windows,
-                paragraphs: alignedAfter.paragraphs,
-                defectSummary: alignedAfter.defectSummary,
-                policy,
-                attempt: policy.maxLlmAttempts,
-              }),
-            }
-          : null;
-
-        const out: { id: string | null; fork?: string } = { id: null };
-        const ok = await mutateDocument(docId, (latest) => {
-          const c = commitOnBase(latest, head.id, {
-            content: rewritten,
-            actor: 'engine-rewrite',
-            message: `整章精修 (${rw.jev_before?.segment_ai_prob?.toFixed(2) ?? '?'} → ${rw.jev_after?.segment_ai_prob?.toFixed(2) ?? '?'})`,
-            linkedTurnId: options?.linkedTurnId ?? null,
-            scanReport: afterScanReport,
-            fidelityDiff,
-            warnings: [...warnings, ...fidelityDiff.summaryLines],
-          });
-          out.id = c.revisionId;
-          out.fork = c.forkedBranch;
-          return c.project;
-        });
-        const committedId = out.id;
-        const forkedBranch = out.fork;
-        if (!ok || !committedId) {
           return {
-            ok: false,
-            summary: '整章精修结果保存失败',
-            notes: '结果未能写入本地版本库。',
-            revisionId: null,
+            ok: true,
+            summary: forkedBranch
+              ? `整章精修完成 → 已存入分支「${forkedBranch}」(${effectiveness.grade})`
+              : `整章精修完成 (${effectiveness.grade})`,
+            notes: forkedBranch
+              ? `${notes}\n注意：改写期间正文已有新版本，结果已保存到分支「${forkedBranch}」，当前正文未改变。`
+              : notes,
+            revisionId: committedId,
+            ...(forkedBranch ? { forkedBranch } : {}),
           };
-        }
-        if (projectRef.current?.id === docId && !forkedBranch) {
-          setCompareBaseId(head.id);
-          setCompareTargetId(committedId);
-        }
-
-        const notes = buildRewriteFeedbackNotes({
-          action: 'rewritten',
-          jevBefore: rw.jev_before,
-          jevAfter: rw.jev_after,
-          inChars: body.length,
-          outChars: rewritten.length,
-          nChunks: rw.n_chunks,
-          pass1Retried: rw.pass1_retried_chunks,
-          surgicalPatched: rw.surgical_patched_blocks,
-          surgicalTotal: rw.surgical_total_blocks,
-          surgicalRoundsUsed: rw.surgical_rounds_used,
-          warnings,
-          speakerHotspots,
-          residualHotspots,
-          residualThreshold: policy.skipThresholdWindowMax,
-          suggestedPatchSegments,
-          fidelityDiff,
-        });
-
-        return {
-          ok: true,
-          summary: forkedBranch
-            ? `整章精修完成 → 已存入分支「${forkedBranch}」(${effectiveness.grade})`
-            : `整章精修完成 (${effectiveness.grade})`,
-          notes: forkedBranch
-            ? `${notes}\n注意：改写期间正文已有新版本，结果已保存到分支「${forkedBranch}」，当前正文未改变。`
-            : notes,
-          revisionId: committedId,
-          ...(forkedBranch ? { forkedBranch } : {}),
-        };
         } finally {
+          release();
           onBillingChanged?.();
         }
       });
     },
-    [mutateDocument, onBillingChanged, projectRef, selectedModelId, setCompareBaseId, setCompareTargetId, track],
+    [
+      createManagedController,
+      mutateDocument,
+      onBillingChanged,
+      projectRef,
+      resolveProject,
+      selectedModelId,
+      setCompareBaseId,
+      setCompareTargetId,
+      track,
+    ],
   );
 
   const isEngineBusy = busy.length > 0;

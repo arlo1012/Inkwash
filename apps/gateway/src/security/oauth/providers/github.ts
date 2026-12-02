@@ -12,6 +12,7 @@ const GitHubUserSchema = z.object({
 });
 
 export interface GitHubOAuthOptions {
+  enabled?: boolean;
   clientId: string;
   clientSecret: string;
   redirectUri: string;
@@ -27,6 +28,7 @@ export class GitHubOAuthProvider extends BaseOAuth2Provider {
 
   constructor(options: GitHubOAuthOptions) {
     super({
+      enabled: options.enabled,
       clientId: options.clientId,
       clientSecret: options.clientSecret,
       redirectUri: options.redirectUri,

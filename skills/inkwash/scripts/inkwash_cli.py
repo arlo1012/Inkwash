@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import http.cookiejar
+import ipaddress
 import json
 import math
 import os
@@ -85,6 +86,40 @@ def _parse_dotenv(path: Path) -> dict[str, str]:
     return values
 
 
+SAFE_PROJECT_CONFIG_KEYS = frozenset(
+    {
+        "inkwash_mode",
+        "target_level",
+        "max_llm_attempts",
+        "single_chapter_max_chars",
+        "hard_api_max_chars",
+        "thresholds",
+        "scan_params",
+        "rewrite_params",
+    }
+)
+
+
+def _normalize_origin(raw_url: str | None) -> tuple[str, str] | None:
+    if not raw_url or not isinstance(raw_url, str):
+        return None
+    parsed = urllib.parse.urlparse(raw_url.strip())
+    if not parsed.scheme or not parsed.netloc:
+        return None
+    return (parsed.scheme.lower(), parsed.netloc.lower())
+
+
+def _parse_bool_env(val: str | None) -> bool | None:
+    if val is None:
+        return None
+    norm = val.strip().lower()
+    if norm in ("1", "true", "yes"):
+        return True
+    if norm in ("0", "false", "no"):
+        return False
+    return None
+
+
 def _env_dict_to_config(env: dict[str, str]) -> dict[str, Any]:
     """Map INKWASH_* (and legacy DEAI_*) env keys into canonical nested config structure."""
     cfg: dict[str, Any] = {}
@@ -104,6 +139,9 @@ def _env_dict_to_config(env: dict[str, str]) -> dict[str, Any]:
     api_key_file = env.get("INKWASH_API_KEY_FILE") or env.get("DEAI_API_KEY_FILE")
     if api_key_file:
         cfg["api_key_file"] = api_key_file.strip()
+    allow_http = _parse_bool_env(env.get("INKWASH_ALLOW_INSECURE_HTTP"))
+    if allow_http is not None:
+        cfg["allow_insecure_http"] = allow_http
     mode_val = env.get("INKWASH_MODE") or env.get("DEAI_MODE")
     if mode_val:
         cfg["inkwash_mode"] = mode_val.strip()
@@ -180,6 +218,8 @@ def resolve_config(
     """Merge 4-layer config and resolve API secret cleanly without leaking it."""
     cfg = load_defaults()
     sources: list[dict[str, str]] = [{"layer": "defaults", "path": str(DEFAULTS_PATH)}]
+    ignored_project_keys: list[str] = []
+    global_data: dict[str, Any] = {}
 
     env_cfg_override = os.environ.get("INKWASH_CONFIG") or os.environ.get("DEAI_CONFIG")
     global_candidate = (
@@ -199,25 +239,44 @@ def resolve_config(
         if isinstance(data, dict):
             if "inkwash_mode" not in data and "deai_mode" in data:
                 data = {**data, "inkwash_mode": data["deai_mode"]}
+            global_data = dict(data)
             cfg = _deep_merge(cfg, data)
             sources.append({"layer": "global_json", "path": str(global_candidate)})
     elif config_path:
         raise FileNotFoundError(f"指定的配置文件不存在: {global_candidate}")
 
+    # Security (SEC-04): CWD / ancestor project files may ONLY customize safe policy/threshold keys,
+    # never base_url, transport, api_key*, lock_file, or allow_insecure_http.
     for kind, path in _find_project_config_files(cwd or Path.cwd()):
         if kind == "project_json":
             data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 if "inkwash_mode" not in data and "deai_mode" in data:
                     data = {**data, "inkwash_mode": data["deai_mode"]}
-                cfg = _deep_merge(cfg, data)
-                sources.append({"layer": kind, "path": str(path)})
+                safe_subset: dict[str, Any] = {}
+                for k, v in data.items():
+                    if k == "deai_mode":
+                        continue
+                    if k in SAFE_PROJECT_CONFIG_KEYS:
+                        safe_subset[k] = v
+                    else:
+                        ignored_project_keys.append(f"{path.name}:{k}")
+                if safe_subset:
+                    cfg = _deep_merge(cfg, safe_subset)
+                    sources.append({"layer": kind, "path": str(path)})
         else:
             parsed_env = _parse_dotenv(path)
             mapped = _env_dict_to_config(parsed_env)
             if mapped:
-                cfg = _deep_merge(cfg, mapped)
-                sources.append({"layer": kind, "path": str(path)})
+                safe_env_subset: dict[str, Any] = {}
+                for k, v in mapped.items():
+                    if k in SAFE_PROJECT_CONFIG_KEYS:
+                        safe_env_subset[k] = v
+                    else:
+                        ignored_project_keys.append(f"{path.name}:{k}")
+                if safe_env_subset:
+                    cfg = _deep_merge(cfg, safe_env_subset)
+                    sources.append({"layer": kind, "path": str(path)})
 
     proc_mapped = _env_dict_to_config(dict(os.environ))
     if proc_mapped:
@@ -230,28 +289,61 @@ def resolve_config(
             cfg = _deep_merge(cfg, cleaned)
             sources.append({"layer": "cli", "path": "argv"})
 
-    # Resolve Bearer API key dynamically without hardcoding.
+    # Strip raw credential fields from cfg if global_json keys are ineligible for a different base_url.
+    env_has_key = bool(proc_mapped.get("api_key") or proc_mapped.get("api_key_file"))
+    global_has_key = any(
+        isinstance(global_data.get(k), str) and str(global_data.get(k)).strip()
+        for k in ("api_key", "api_key_file", "api_key_env")
+    )
+    global_origin = _normalize_origin(
+        str(global_data.get("base_url")) if global_data.get("base_url") else None
+    )
+    effective_origin = _normalize_origin(
+        str(cfg.get("base_url")) if cfg.get("base_url") else None
+    )
+    allow_global_key = bool(
+        global_origin is not None and effective_origin is not None and global_origin == effective_origin
+    )
+
     api_key = ""
     api_key_source = "none"
-    if isinstance(cfg.get("api_key"), str) and cfg["api_key"].strip():
-        api_key = cfg["api_key"].strip()
-        api_key_source = "env_or_config"
-    elif isinstance(cfg.get("api_key_file"), str) and cfg["api_key_file"].strip():
-        key_file = Path(cfg["api_key_file"]).expanduser()
-        if key_file.is_file():
-            api_key = key_file.read_text(encoding="utf-8").strip()
-            api_key_source = f"file:{key_file}"
-        else:
-            api_key_source = f"missing_file:{key_file}"
-    elif isinstance(cfg.get("api_key_env"), str) and cfg["api_key_env"].strip():
-        env_name = cfg["api_key_env"].strip()
-        val = os.environ.get(env_name, "").strip()
-        if val:
-            api_key = val
-            api_key_source = f"env:{env_name}"
+    if env_has_key:
+        if isinstance(proc_mapped.get("api_key"), str) and proc_mapped["api_key"].strip():
+            api_key = proc_mapped["api_key"].strip()
+            api_key_source = "env"
+        elif isinstance(proc_mapped.get("api_key_file"), str) and proc_mapped["api_key_file"].strip():
+            key_file = Path(proc_mapped["api_key_file"]).expanduser()
+            if key_file.is_file():
+                api_key = key_file.read_text(encoding="utf-8").strip()
+                api_key_source = f"file:{key_file}"
+            else:
+                api_key_source = f"missing_file:{key_file}"
+    elif global_has_key:
+        if not allow_global_key:
+            api_key_source = "blocked_cross_origin_global_key"
+            cfg.pop("api_key", None)
+            cfg.pop("api_key_file", None)
+            cfg.pop("api_key_env", None)
+        elif isinstance(global_data.get("api_key"), str) and global_data["api_key"].strip():
+            api_key = global_data["api_key"].strip()
+            api_key_source = "global_config"
+        elif isinstance(global_data.get("api_key_file"), str) and global_data["api_key_file"].strip():
+            key_file = Path(global_data["api_key_file"]).expanduser()
+            if key_file.is_file():
+                api_key = key_file.read_text(encoding="utf-8").strip()
+                api_key_source = f"file:{key_file}"
+            else:
+                api_key_source = f"missing_file:{key_file}"
+        elif isinstance(global_data.get("api_key_env"), str) and global_data["api_key_env"].strip():
+            env_name = global_data["api_key_env"].strip()
+            val = os.environ.get(env_name, "").strip()
+            if val:
+                api_key = val
+                api_key_source = f"env:{env_name}"
 
     meta = {
         "sources": sources,
+        "ignored_project_keys": ignored_project_keys,
         "api_key_configured": bool(api_key),
         "api_key_source": api_key_source,
         "_api_key_secret": api_key,
@@ -264,7 +356,7 @@ def resolve_config(
 # ---------------------------------------------------------------------------
 
 _CHAPTER_HEADING_RE = re.compile(
-    r"^\s*(?:###?\s*)?第\s*[0-9零一二三四五六七八九十百千万两〇]+\s*[章节回卷集话](?:[\s　：:\-—].*)?$",
+    r"^[ \t\u3000]*(?:###?[ \t\u3000]*)?第[ \t\u3000]*[0-9零一二三四五六七八九十百千万两〇]+[ \t\u3000]*[章节回卷集话](?:[ \t\u3000：:\-—][^\r\n]*)?$",
     re.MULTILINE,
 )
 
@@ -1253,6 +1345,8 @@ def evaluate_rewrite_effectiveness(
             "reason": f"本地保真核验告警：{'；'.join(reasons)}" if reasons else "已完成本地保真核验（未复测 JEV）。",
         }
 
+    seg_before_label = "N/A" if seg_before is None else str(seg_before)
+
     if seg_after < 0.25 and (win_pass_after is None or win_pass_after >= 0.8):
         return {
             "effective": True,
@@ -1265,13 +1359,19 @@ def evaluate_rewrite_effectiveness(
             "win_pass_gain": win_gain,
             "similarity": similarity,
             "reason": (
-                f"AI 分已压低（{seg_before}→{seg_after}），但存在保真告警（{'；'.join(reasons)}）。"
+                f"AI 分已压低（{seg_before_label}→{seg_after}），但存在保真告警（{'；'.join(reasons)}）。"
                 if reasons
-                else f"去味达标（整段 {seg_before}→{seg_after}）。"
+                else f"去味达标（整段 {seg_before_label}→{seg_after}）。"
             ),
         }
 
-    shallow_copy = similarity is not None and similarity >= 0.86 and seg_after >= 0.5
+    shallow_copy = (
+        similarity is not None
+        and similarity >= 0.86
+        and seg_after >= 0.5
+        and seg_before is not None
+        and (seg_drop is None or seg_drop < 0.15)
+    )
     no_drop = (
         seg_after >= 0.7
         and (seg_drop is None or seg_drop < 0.15)
@@ -1288,7 +1388,7 @@ def evaluate_rewrite_effectiveness(
             "win_pass_after": win_pass_after,
             "win_pass_gain": win_gain,
             "similarity": similarity,
-            "reason": f"去味效果不足（整段 {seg_before}→{seg_after}，相似度 {similarity}），建议改用结构删减或局部精修。",
+            "reason": f"去味效果不足（整段 {seg_before_label}→{seg_after}，相似度 {similarity}），建议改用结构删减或局部精修。",
         }
 
     return {
@@ -1301,7 +1401,7 @@ def evaluate_rewrite_effectiveness(
         "win_pass_after": win_pass_after,
         "win_pass_gain": win_gain,
         "similarity": similarity,
-        "reason": f"去味有明显改善（整段 {seg_before}→{seg_after}）。",
+        "reason": f"去味有明显改善（整段 {seg_before_label}→{seg_after}）。",
     }
 
 
@@ -1324,6 +1424,62 @@ def _service_lock(lock_file: Path | None) -> Iterator[None]:
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
+def _is_loopback_host(hostname: str | None) -> bool:
+    if not hostname:
+        return False
+    clean = hostname.strip().lower()
+    if clean == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(clean).is_loopback
+    except ValueError:
+        return False
+
+
+def validate_transport_url(raw_url: str, *, allow_insecure_http: bool = False) -> str:
+    cleaned = (raw_url or "").strip().rstrip("/")
+    parsed = urllib.parse.urlparse(cleaned)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("https", "http") or not parsed.hostname:
+        raise ValueError(f"不安全的服务端点 URL（仅支持 https:// 或回环 http://）: {raw_url}")
+    if parsed.username or parsed.password:
+        raise ValueError("服务端点 URL 不允许内嵌账号密码")
+    if scheme == "http" and not _is_loopback_host(parsed.hostname) and not allow_insecure_http:
+        raise ValueError(
+            f"安全策略拦截非回环明文 HTTP 端点: {cleaned}（请改用 https://，或确属受信任内网时显式传 --allow-insecure-http / 设置 INKWASH_ALLOW_INSECURE_HTTP=1）"
+        )
+    return cleaned
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validates redirect targets and strips Authorization/Cookie across origins."""
+
+    def __init__(self, *, allow_insecure_http: bool = False) -> None:
+        super().__init__()
+        self._allow_insecure_http = allow_insecure_http
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        validate_transport_url(resolved, allow_insecure_http=self._allow_insecure_http)
+        redirected = super().redirect_request(req, fp, code, msg, headers, resolved)
+        if redirected is not None and _normalize_origin(redirected.full_url) != _normalize_origin(
+            req.full_url
+        ):
+            for hdr_map in (redirected.headers, redirected.unredirected_hdrs):
+                for key in list(hdr_map.keys()):
+                    if key.lower() in ("authorization", "cookie"):
+                        hdr_map.pop(key, None)
+        return redirected
+
+
 class InkwashTransport:
     """Version-agnostic HTTP client supporting both direct service and Inkwash gateway."""
 
@@ -1331,14 +1487,18 @@ class InkwashTransport:
         self.cfg = cfg
         self.secret_key = (secret_key or "").strip()
         self.transport = str(cfg.get("transport", "direct")).strip().lower()
-        self.base_url = str(cfg.get("base_url", "")).strip().rstrip("/")
+        raw_base_url = str(cfg.get("base_url", "")).strip().rstrip("/")
         if self.transport not in ("direct", "gateway"):
             raise ValueError(f"不支持的 transport 类型: {self.transport}（仅支持 direct / gateway）")
-        if not self.base_url:
+        if not raw_base_url:
             raise ValueError(
-                "未配置 Inkwash 服务端点 base_url。请在 ~/.config/inkwash/config.json、"
-                ".inkwash.json 或环境变量 INKWASH_BASE_URL 中设置。"
+                "未配置 Inkwash 服务端点 base_url。请在 ~/.config/inkwash/config.json "
+                "或环境变量 INKWASH_BASE_URL 中设置。"
             )
+        self.allow_insecure_http = bool(cfg.get("allow_insecure_http", False))
+        self.base_url = validate_transport_url(
+            raw_base_url, allow_insecure_http=self.allow_insecure_http
+        )
         self.timeouts = cfg.get("timeouts_sec", {})
         self.lock_path = (
             Path(str(cfg.get("lock_file", DEFAULT_LOCK_FILE))).expanduser()
@@ -1346,7 +1506,10 @@ class InkwashTransport:
             else None
         )
         self.cookie_jar = http.cookiejar.CookieJar()
-        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cookie_jar))
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(self.cookie_jar),
+            _SafeRedirectHandler(allow_insecure_http=self.allow_insecure_http),
+        )
 
     def _request_json(
         self,
@@ -1492,12 +1655,13 @@ class InkwashTransport:
                     "POST", "/api/inkwash/jobs/rewrite", body=payload, timeout_sec=30.0, require_auth=False
                 )
             job_id = job.get("jobId")
-            if not job_id:
-                raise RuntimeError(f"Gateway 未返回 jobId: {job}")
+            if not job_id or not isinstance(job_id, str):
+                raise RuntimeError(f"Gateway 未返回有效 jobId: {job}")
+            safe_job_id = urllib.parse.quote(job_id.strip(), safe="")
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 _, polled = self._request_json(
-                    "GET", f"/api/inkwash/jobs/{job_id}", timeout_sec=30.0, require_auth=False
+                    "GET", f"/api/inkwash/jobs/{safe_job_id}", timeout_sec=30.0, require_auth=False
                 )
                 st = polled.get("status")
                 if st == "completed" and isinstance(polled.get("result"), dict):
@@ -1648,13 +1812,38 @@ def cmd_patch(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, Any
 
     client = InkwashTransport(cfg, meta["_api_key_secret"])
     batch_res = client.surgical_batch(items, aggressive=not args.mild)
-    results = batch_res.get("results") or []
-    if len(results) != len(ranges):
-        raise RuntimeError(f"局部精修返回条数不匹配: 期望 {len(ranges)}，实际 {len(results)}")
+    results = batch_res.get("results")
+    if not isinstance(results, list) or not results:
+        raise RuntimeError("局部精修未返回有效结果列表")
+
+    has_explicit_index = any(isinstance(item, dict) and "index" in item for item in results)
+    by_index: dict[int, dict[str, Any]] = {}
+    if has_explicit_index:
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            idx = item.get("index")
+            if isinstance(idx, bool) or not isinstance(idx, int) or idx < 0 or idx >= len(ranges):
+                continue
+            if idx not in by_index:
+                by_index[idx] = item
+    else:
+        if len(results) != len(ranges):
+            raise RuntimeError(f"局部精修返回条数不匹配: 期望 {len(ranges)}，实际 {len(results)}")
+        for idx, item in enumerate(results):
+            if isinstance(item, dict):
+                by_index[idx] = item
 
     patches = []
-    for r, item in zip(ranges, results):
-        patches.append({"from": r["from"], "to": r["to"], "new_text": item["rewritten_text"].strip()})
+    for idx, r in enumerate(ranges):
+        matched = by_index.get(idx)
+        if not matched:
+            continue
+        rw_text = matched.get("rewritten_text")
+        if isinstance(rw_text, str) and rw_text.strip():
+            patches.append({"from": r["from"], "to": r["to"], "new_text": rw_text.strip()})
+    if not patches:
+        raise RuntimeError("局部精修未返回任何有效改写文本")
 
     spliced = splice_paragraph_patches(text, patches)
     new_text = spliced["content"]
@@ -1844,6 +2033,12 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--max-chars", type=int, default=None, help="单章字数上限覆盖")
     common.add_argument("--allow-long", action="store_true", help="允许单章放宽至接口硬上限 30000 字")
     common.add_argument("--force-single", action="store_true", help="忽略多章节标题拦截（确属单章时使用）")
+    common.add_argument(
+        "--allow-insecure-http",
+        action="store_true",
+        default=None,
+        help="允许连接非回环的受信任明文 HTTP 端点",
+    )
     common.add_argument("--json", action="store_true", help="输出结构化 JSON")
 
     parser = argparse.ArgumentParser(
@@ -1900,6 +2095,7 @@ def main(argv: list[str] | None = None) -> int:
         "inkwash_mode": args.mode,
         "target_level": args.target,
         "single_chapter_max_chars": args.max_chars,
+        "allow_insecure_http": True if args.allow_insecure_http else None,
     }
     try:
         cfg, meta = resolve_config(config_path=args.config, cli_overrides=cli_overrides)

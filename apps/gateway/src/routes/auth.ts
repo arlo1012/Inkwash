@@ -2,10 +2,15 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AuthProviderIdSchema, type AuthErrorCode, type AuthUser } from '@inkwash/core';
-import { isEnvAdminUser, type GatewayConfig } from '../config.js';
+import { isEnvAdminUser, isLocalDevAuthBypass, matchesUserAllowEntry } from '../config.js';
 import type { GatewayRepository } from '../db/repository.js';
-import { OAuthFlowError, type OAuthProviderRegistry } from '../security/oauth/index.js';
-import { enforceRateLimit, type SlidingWindowLimiter } from '../security/middleware.js';
+import type { RuntimeConfigManager } from '../runtime-config.js';
+import { OAuthFlowError } from '../security/oauth/index.js';
+import {
+  enforceRateLimit,
+  type SlidingWindowLimiter,
+  type UserStatusGuard,
+} from '../security/middleware.js';
 import {
   createOAuthStateToken,
   createSessionToken,
@@ -16,6 +21,13 @@ import {
   sanitizeReturnTo,
   sessionCookieName,
 } from '../security/session.js';
+import {
+  buildExpectedTurnstileHostnames,
+  createTurnstilePassToken,
+  readTurnstilePassToken,
+  turnstilePassCookieName,
+  verifyTurnstileToken,
+} from '../security/turnstile.js';
 
 const ProviderParamSchema = z.object({
   provider: AuthProviderIdSchema,
@@ -34,47 +46,55 @@ const CallbackQuerySchema = z.object({
 
 const PasscodeLoginSchema = z.object({
   passcode: z.string().min(1).max(256),
+  turnstileToken: z.string().max(2048).optional(),
 });
+
+const TurnstileVerifyBodySchema = z.object({
+  token: z.string().min(1).max(2048),
+});
+
+const MAX_PENDING_STATES_PER_IP = 25;
+const MAX_GLOBAL_PENDING_STATES = 10_000;
+const MAX_USED_TURNSTILE_NONCES = 10_000;
 
 function isAllowedOAuthUser(user: AuthUser, allowedUsers: Set<string>): boolean {
   if (allowedUsers.size === 0) return true;
-  const candidates = [
-    user.id,
-    user.email,
-    user.username ? `${user.provider}:${user.username}` : undefined,
-    user.username,
-  ];
-  return candidates.some((value) => Boolean(value && allowedUsers.has(value.trim().toLowerCase())));
+  return matchesUserAllowEntry(user, allowedUsers);
 }
 
 export function registerAuthRoutes(
   app: FastifyInstance,
-  config: GatewayConfig,
+  runtimeConfig: RuntimeConfigManager,
   limiter: SlidingWindowLimiter,
-  oauthRegistry: OAuthProviderRegistry,
   oauthFetch?: typeof fetch,
   repository?: GatewayRepository,
+  turnstileFetch?: typeof fetch,
+  statusGuard?: UserStatusGuard,
 ): void {
-  const sCookie = sessionCookieName(config.isHttps);
-  const stateCookiePrefix = `${oauthStateCookieName(config.isHttps)}_`;
   const pendingStates = new Map<
     string,
-    { expiresAt: number; codeVerifier?: string; returnTo: string }
+    { expiresAt: number; codeVerifier?: string; returnTo: string; clientIp: string }
   >();
-  const cookieOptions = {
+  const usedTurnstileNonces = new Map<string, number>();
+  const cookieOpts = (isHttps: boolean) => ({
     httpOnly: true,
-    secure: config.isHttps,
+    secure: isHttps,
     sameSite: 'lax' as const,
     path: '/',
-  };
+  });
   const collectExpiredStates = () => {
     const now = Date.now();
     for (const [state, transaction] of pendingStates) {
       if (transaction.expiresAt <= now) pendingStates.delete(state);
     }
+    const nowSec = Math.floor(now / 1000);
+    for (const [nonce, exp] of usedTurnstileNonces) {
+      if (exp <= nowSec) usedTurnstileNonces.delete(nonce);
+    }
   };
 
   app.get('/api/auth/me', (req, reply) => {
+    const config = runtimeConfig.current();
     void reply.send({
       authenticated: Boolean(req.authUser),
       authRequired: config.authRequired,
@@ -82,8 +102,44 @@ export function registerAuthRoutes(
     });
   });
 
+  app.post('/api/auth/turnstile/verify', async (req, reply) => {
+    const config = runtimeConfig.current();
+    if (!enforceRateLimit(limiter, req, reply, 'auth', config.rateLimits.authPerMin)) return;
+    if (!config.turnstile.enabled || !config.turnstile.protectLogin) {
+      return { ok: true };
+    }
+    const body = TurnstileVerifyBodySchema.safeParse(req.body);
+    if (!body.success) {
+      return reply.code(400).send({ error: '请先完成人机验证', code: 'TURNSTILE_REQUIRED' });
+    }
+    const result = await verifyTurnstileToken({
+      secretKey: config.turnstile.secretKey,
+      token: body.data.token,
+      remoteIp: req.ip,
+      expectedHostnames: buildExpectedTurnstileHostnames(config),
+      expectedAction: 'login',
+      fetchImpl: turnstileFetch,
+    });
+    if (!result.ok) {
+      app.log.warn(
+        { errorCodes: result.errorCodes, requestId: req.id },
+        'Turnstile pre-login verify rejected',
+      );
+      return reply.code(403).send({ error: '人机验证未通过，请重试', code: 'TURNSTILE_FAILED' });
+    }
+    const passToken = createTurnstilePassToken(config.sessionSecret, 120);
+    reply.setCookie(turnstilePassCookieName(config.isHttps), passToken, {
+      ...cookieOpts(config.isHttps),
+      maxAge: 120,
+    });
+    return { ok: true };
+  });
+
   app.post('/api/auth/passcode', async (req, reply) => {
-    if (!enforceRateLimit(limiter, req, reply, 'passcode', Math.min(config.rateLimits.authPerMin, 10))) {
+    const config = runtimeConfig.current();
+    if (
+      !enforceRateLimit(limiter, req, reply, 'passcode', Math.min(config.rateLimits.authPerMin, 10))
+    ) {
       return;
     }
     if (!config.passcode.enabled || !config.passcode.hash) {
@@ -101,6 +157,28 @@ export function registerAuthRoutes(
       });
     }
 
+    if (config.turnstile.enabled && config.turnstile.protectLogin) {
+      const token = body.data.turnstileToken?.trim() ?? '';
+      if (!token) {
+        return reply.code(400).send({ error: '请先完成人机验证', code: 'TURNSTILE_REQUIRED' });
+      }
+      const verifyRes = await verifyTurnstileToken({
+        secretKey: config.turnstile.secretKey,
+        token,
+        remoteIp: req.ip,
+        expectedHostnames: buildExpectedTurnstileHostnames(config),
+        expectedAction: 'login',
+        fetchImpl: turnstileFetch,
+      });
+      if (!verifyRes.ok) {
+        app.log.warn(
+          { errorCodes: verifyRes.errorCodes, requestId: req.id },
+          'Turnstile passcode login check rejected',
+        );
+        return reply.code(403).send({ error: '人机验证未通过，请重试', code: 'TURNSTILE_FAILED' });
+      }
+    }
+
     const candidateHash = createHash('sha256').update(body.data.passcode, 'utf8').digest();
     if (!timingSafeEqual(candidateHash, config.passcode.hash)) {
       app.log.warn({ requestId: req.id }, 'Passcode login rejected');
@@ -116,17 +194,26 @@ export function registerAuthRoutes(
       name: config.passcode.displayName,
     };
     if (repository) {
-      await repository.ensureUser(user, isEnvAdminUser(user, config.adminUsers));
+      const dbUser = await repository.ensureUser(
+        user,
+        isEnvAdminUser(user, config.adminUsers, isLocalDevAuthBypass(config)),
+      );
+      statusGuard?.invalidate(user.id);
+      if (dbUser.status === 'disabled') {
+        return reply.code(403).send({ error: '当前账号已被禁用', code: 'ACCOUNT_DISABLED' });
+      }
     }
     const sessionToken = createSessionToken(user, config.sessionSecret, config.sessionTtlSec);
-    reply.setCookie(sCookie, sessionToken, {
-      ...cookieOptions,
+    reply.setCookie(sessionCookieName(config.isHttps), sessionToken, {
+      ...cookieOpts(config.isHttps),
       maxAge: config.sessionTtlSec,
     });
     return { ok: true, user };
   });
 
   app.get('/api/auth/login/:provider', async (req, reply) => {
+    const config = runtimeConfig.current();
+    const oauthRegistry = runtimeConfig.oauthRegistry();
     if (!enforceRateLimit(limiter, req, reply, 'auth', config.rateLimits.authPerMin)) return;
 
     const params = ProviderParamSchema.safeParse(req.params);
@@ -149,12 +236,38 @@ export function registerAuthRoutes(
     const requestedReturnTo = sanitizeReturnTo(query.success ? query.data.returnTo : '/');
     const returnTo = Buffer.byteLength(requestedReturnTo, 'utf8') <= 1024 ? requestedReturnTo : '/';
     collectExpiredStates();
+
+    if (config.turnstile.enabled && config.turnstile.protectLogin) {
+      const passName = turnstilePassCookieName(config.isHttps);
+      const passPayload = readTurnstilePassToken(req.cookies[passName], config.sessionSecret);
+      reply.clearCookie(passName, cookieOpts(config.isHttps));
+      if (!passPayload || usedTurnstileNonces.has(passPayload.nonce)) {
+        return reply.redirect(`${config.publicBaseUrl}/?authError=turnstile_failed`);
+      }
+      if (usedTurnstileNonces.size >= MAX_USED_TURNSTILE_NONCES) {
+        const oldestNonce = usedTurnstileNonces.keys().next().value;
+        if (oldestNonce !== undefined) usedTurnstileNonces.delete(oldestNonce);
+      }
+      usedTurnstileNonces.set(passPayload.nonce, passPayload.exp);
+    }
+
+    const clientIp = req.ip ?? 'unknown';
+    const stateCookiePrefix = `${oauthStateCookieName(config.isHttps)}_`;
     const browserStateCount = Object.keys(req.cookies).filter((name) =>
       name.startsWith(stateCookiePrefix),
     ).length;
-    if (browserStateCount >= 5 || pendingStates.size >= 10000) {
+    let ipStateCount = 0;
+    for (const tx of pendingStates.values()) {
+      if (tx.clientIp === clientIp) ipStateCount += 1;
+    }
+    if (browserStateCount >= 5 || ipStateCount >= MAX_PENDING_STATES_PER_IP) {
       return reply.redirect(`${config.publicBaseUrl}/?authError=too_many_logins`);
     }
+    if (pendingStates.size >= MAX_GLOBAL_PENDING_STATES) {
+      const oldestState = pendingStates.keys().next().value;
+      if (oldestState !== undefined) pendingStates.delete(oldestState);
+    }
+
     const state = generateRandomState();
 
     let codeVerifier: string | undefined;
@@ -171,9 +284,14 @@ export function registerAuthRoutes(
       config.sessionSecret,
     );
 
-    pendingStates.set(state, { expiresAt: Date.now() + 600_000, codeVerifier, returnTo });
+    pendingStates.set(state, {
+      expiresAt: Date.now() + 600_000,
+      codeVerifier,
+      returnTo,
+      clientIp,
+    });
     reply.setCookie(oauthStateCookieName(config.isHttps, state), stateToken, {
-      ...cookieOptions,
+      ...cookieOpts(config.isHttps),
       maxAge: 600,
     });
 
@@ -181,6 +299,9 @@ export function registerAuthRoutes(
   });
 
   app.get('/api/auth/callback/:provider', async (req, reply) => {
+    const config = runtimeConfig.current();
+    const oauthRegistry = runtimeConfig.oauthRegistry();
+    const cookieOptions = cookieOpts(config.isHttps);
     if (!enforceRateLimit(limiter, req, reply, 'auth', config.rateLimits.authPerMin)) return;
 
     const params = ProviderParamSchema.safeParse(req.params);
@@ -242,19 +363,17 @@ export function registerAuthRoutes(
       if (repository) {
         const dbUser = await repository.ensureUser(
           user,
-          isEnvAdminUser(user, config.adminUsers),
+          isEnvAdminUser(user, config.adminUsers, isLocalDevAuthBypass(config)),
         );
+        statusGuard?.invalidate(user.id);
         if (dbUser.status === 'disabled') {
           return reply.redirect(`${config.publicBaseUrl}/?authError=user_not_allowed`);
         }
       }
 
       const sessionToken = createSessionToken(user, config.sessionSecret, config.sessionTtlSec);
-      reply.setCookie(sCookie, sessionToken, {
-        httpOnly: true,
-        secure: config.isHttps,
-        sameSite: 'lax',
-        path: '/',
+      reply.setCookie(sessionCookieName(config.isHttps), sessionToken, {
+        ...cookieOptions,
         maxAge: config.sessionTtlSec,
       });
 
@@ -272,12 +391,10 @@ export function registerAuthRoutes(
   });
 
   app.post('/api/auth/logout', async (req, reply) => {
-    reply.clearCookie(sCookie, {
-      httpOnly: true,
-      secure: config.isHttps,
-      sameSite: 'lax',
-      path: '/',
-    });
+    const config = runtimeConfig.current();
+    const cookieOptions = cookieOpts(config.isHttps);
+    const stateCookiePrefix = `${oauthStateCookieName(config.isHttps)}_`;
+    reply.clearCookie(sessionCookieName(config.isHttps), cookieOptions);
     reply.clearCookie(oauthStateCookieName(config.isHttps), cookieOptions);
     for (const name of Object.keys(req.cookies)) {
       if (!name.startsWith(stateCookiePrefix)) continue;

@@ -161,6 +161,14 @@ export const AuthUserSchema = z.object({
 });
 export type AuthUser = z.infer<typeof AuthUserSchema>;
 
+export const PublicTurnstileConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  siteKey: z.string().default(''),
+  protectLogin: z.boolean().default(true),
+  protectCheckin: z.boolean().default(true),
+});
+export type PublicTurnstileConfig = z.infer<typeof PublicTurnstileConfigSchema>;
+
 export const GatewayCapabilitiesSchema = z.object({
   authRequired: z.boolean(),
   passcodeEnabled: z.boolean().default(false),
@@ -170,5 +178,11 @@ export const GatewayCapabilitiesSchema = z.object({
   isAdmin: z.boolean().default(false),
   credits: CreditsSummarySchema.nullable().default(null),
   models: z.array(PublicModelInfoSchema).default([]),
+  turnstile: PublicTurnstileConfigSchema.default({
+    enabled: false,
+    siteKey: '',
+    protectLogin: true,
+    protectCheckin: true,
+  }),
 });
 export type GatewayCapabilities = z.infer<typeof GatewayCapabilitiesSchema>;

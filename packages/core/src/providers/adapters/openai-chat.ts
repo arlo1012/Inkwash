@@ -2,6 +2,7 @@ import { openAiParameters } from '../parameters.js';
 import { iterateSseFrames } from '../sse.js';
 import {
   applyCustomHeaders,
+  collectProfileSecrets,
   mapHttpError,
   normalizeBaseUrl,
   ProviderError,
@@ -79,8 +80,28 @@ interface OpenAiChatStreamChunk {
   };
 }
 
+function arePendingCallsCompleteJson(
+  calls: Map<number, { id: string; name: string; args: string }>,
+): boolean {
+  for (const call of calls.values()) {
+    if (!call.name.trim()) return false;
+    const raw = call.args.trim();
+    if (!raw) continue;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
 export async function* streamOpenAiChat(req: LlmStreamRequest): AsyncGenerator<LlmStreamEvent> {
   const { profile, messages, tools, signal } = req;
+  const extraSecrets = collectProfileSecrets(profile);
   const baseUrl = normalizeBaseUrl(profile.baseUrl);
   const endpoint = baseUrl.endsWith('/chat/completions') ? baseUrl : `${baseUrl}/chat/completions`;
 
@@ -124,14 +145,14 @@ export async function* streamOpenAiChat(req: LlmStreamRequest): AsyncGenerator<L
     }
     const msg = err instanceof Error ? err.message : String(err);
     throw new ProviderError(
-      `无法连接模型端点（可能是网络不通或目标接口未开启浏览器 CORS）：${redactSecret(msg, profile.apiKey)}`,
+      `无法连接模型端点（可能是网络不通或目标接口未开启浏览器 CORS）：${redactSecret(msg, profile.apiKey, extraSecrets)}`,
       'CORS_OR_NETWORK',
     );
   }
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
-    throw mapHttpError(response.status, errText, profile.apiKey);
+    throw mapHttpError(response.status, errText, profile.apiKey, extraSecrets);
   }
   if (!response.body) {
     throw new ProviderError('模型响应体为空', 'INVALID_RESPONSE');
@@ -154,7 +175,7 @@ export async function* streamOpenAiChat(req: LlmStreamRequest): AsyncGenerator<L
     }
     if (parsed.error) {
       throw new ProviderError(
-        redactSecret(parsed.error.message ?? 'Chat 流内错误', profile.apiKey),
+        redactSecret(parsed.error.message ?? 'Chat 流内错误', profile.apiKey, extraSecrets),
         'SERVER_ERROR',
       );
     }
@@ -205,7 +226,9 @@ export async function* streamOpenAiChat(req: LlmStreamRequest): AsyncGenerator<L
   if (signal?.aborted) throw new ProviderError('请求已取消', 'ABORTED');
   const complete =
     pendingCalls.size > 0
-      ? finishReason === 'tool_calls' || finishReason === 'function_call'
+      ? finishReason === 'tool_calls' ||
+        finishReason === 'function_call' ||
+        (finishReason === 'stop' && arePendingCallsCompleteJson(pendingCalls))
       : finishReason === 'stop' || (finishReason === undefined && receivedDoneMarker);
   if (!complete) {
     throw new ProviderError(

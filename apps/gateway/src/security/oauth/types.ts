@@ -101,6 +101,7 @@ export const CustomOAuthProviderConfigSchema = z.object({
       name: z.string().default('name'),
       username: z.string().default('preferred_username'),
       email: z.string().default('email'),
+      emailVerified: z.string().default('email_verified'),
       avatarUrl: z.string().default('picture'),
     })
     .default({
@@ -108,6 +109,7 @@ export const CustomOAuthProviderConfigSchema = z.object({
       name: 'name',
       username: 'preferred_username',
       email: 'email',
+      emailVerified: 'email_verified',
       avatarUrl: 'picture',
     }),
 });

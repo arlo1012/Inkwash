@@ -1,6 +1,7 @@
 import { iterateSseFrames } from '../sse.js';
 import {
   applyCustomHeaders,
+  collectProfileSecrets,
   mapHttpError,
   normalizeBaseUrl,
   ProviderError,
@@ -106,6 +107,7 @@ export async function* streamAnthropicMessages(
   req: LlmStreamRequest,
 ): AsyncGenerator<LlmStreamEvent> {
   const { profile, messages, tools, signal } = req;
+  const extraSecrets = collectProfileSecrets(profile);
   const baseUrl = normalizeBaseUrl(profile.baseUrl);
   const endpoint = baseUrl.endsWith('/messages')
     ? baseUrl
@@ -170,14 +172,14 @@ export async function* streamAnthropicMessages(
     }
     const msg = err instanceof Error ? err.message : String(err);
     throw new ProviderError(
-      `无法连接 Anthropic Messages 端点（请检查网络与浏览器直连 CORS 权限）：${redactSecret(msg, profile.apiKey)}`,
+      `无法连接 Anthropic Messages 端点（请检查网络与浏览器直连 CORS 权限）：${redactSecret(msg, profile.apiKey, extraSecrets)}`,
       'CORS_OR_NETWORK',
     );
   }
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
-    throw mapHttpError(response.status, errText, profile.apiKey);
+    throw mapHttpError(response.status, errText, profile.apiKey, extraSecrets);
   }
   if (!response.body) {
     throw new ProviderError('Anthropic 响应体为空', 'INVALID_RESPONSE');
@@ -201,7 +203,7 @@ export async function* streamAnthropicMessages(
     const evType = payload.type ?? frame.event;
     if (evType === 'error') {
       throw new ProviderError(
-        redactSecret(payload.error?.message ?? 'Claude 流内错误', profile.apiKey),
+        redactSecret(payload.error?.message ?? 'Claude 流内错误', profile.apiKey, extraSecrets),
         'SERVER_ERROR',
       );
     }

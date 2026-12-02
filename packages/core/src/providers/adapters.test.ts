@@ -558,7 +558,9 @@ describe('provider completion and parameter guards', () => {
       .fn()
       .mockResolvedValueOnce(sseEvents(events))
       .mockResolvedValueOnce(
-        sseEvents([{ candidates: [{ content: { parts: [{ text: 'done' }] }, finishReason: 'STOP' }] }]),
+        sseEvents([
+          { candidates: [{ content: { parts: [{ text: 'done' }] }, finishReason: 'STOP' }] },
+        ]),
       );
     vi.stubGlobal('fetch', fetchSpy);
     const profile = createProfileFromPreset('google-gemini', 'g');
@@ -592,7 +594,9 @@ describe('provider completion and parameter guards', () => {
   it('supports gpt-6 reasoning detection, explicit reasoning_effort none, and extraBody', async () => {
     const fetchSpy = vi
       .fn()
-      .mockResolvedValue(sseEvents([{ choices: [{ delta: { content: 'OK' }, finish_reason: 'stop' }] }]));
+      .mockResolvedValue(
+        sseEvents([{ choices: [{ delta: { content: 'OK' }, finish_reason: 'stop' }] }]),
+      );
     vi.stubGlobal('fetch', fetchSpy);
     const base = createProfileFromPreset('custom', 'c');
     const profile = {

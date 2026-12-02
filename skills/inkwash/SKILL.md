@@ -16,7 +16,7 @@ description: 中文小说去 AI 味诊断、局部精修与保真审计工具包
    - 默认模式为 `llm-first`（先 `scan` 定位红段病灶 → 由你或调用方大模型按 `problem_spots` 自主定点改写问题段 → 用 `audit --rescan` 验证并核查保真 → 达到 `max_llm_attempts` 仍未达标才转由后端去味引擎 `patch` / `rewrite` 兜底）。
    - **自主覆盖权**：用户或上层引擎可以通过配置或 `--mode` / `--target` 随时切换 `engine-auto` / `llm-only` / 阈值，也可以绕过路由直接请求 `patch` 或 `rewrite`。**用户的明确指令始终优先于路由建议。**
 3. **配置驱动，零写死版本/地址/密钥**：
-   - 运行环境由 4 层配置自动读取：`CLI 参数 > INKWASH_* 环境变量 > 项目目录 .inkwash.json / .inkwash.env > 全局 ~/.config/inkwash/config.json（或 $INKWASH_CONFIG）> config/defaults.json`。
+   - 运行环境由 4 层配置自动读取：`CLI 参数 > INKWASH_* 环境变量 > 项目目录 .inkwash.json / .inkwash.env（仅允许策略/阈值字段，禁止覆盖服务端点或密钥） > 全局 ~/.config/inkwash/config.json（或 $INKWASH_CONFIG）> config/defaults.json`。
    - **严禁把模型版本号或服务端点硬编码进工作流或提示词**；需要了解当前在线模型与服务版本时，运行 `health`。
 4. **只改红段不动绿段 + 改后必过保真审计**：
    - 局部自改或 `patch` 时，仅针对标记的问题段（及必要的前后 1–2 段上下文语义核对），**已过检绿段保持逐字不变**。

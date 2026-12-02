@@ -17,7 +17,11 @@
 /* Re-bind against Astryx theme ink inside Theme roots (including dialogs/popovers). */
 .inkwash-shell-root,
 [role='dialog'] {
-  --inkwash-scrollbar-thumb: color-mix(in srgb, var(--color-text-secondary, #64748b) 24%, transparent);
+  --inkwash-scrollbar-thumb: color-mix(
+    in srgb,
+    var(--color-text-secondary, #64748b) 24%,
+    transparent
+  );
   --inkwash-scrollbar-track: transparent;
 }
 
@@ -234,6 +238,8 @@ li {
   }
   .inkwash-scroll-area {
     padding: 16px;
-    scroll-padding-bottom: calc(var(--inkwash-mobile-nav-h) + env(safe-area-inset-bottom, 0px) + 16px);
+    scroll-padding-bottom: calc(
+      var(--inkwash-mobile-nav-h) + env(safe-area-inset-bottom, 0px) + 16px
+    );
   }
 }

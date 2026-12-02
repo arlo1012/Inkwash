@@ -17,7 +17,9 @@ export const HttpUrlWithoutCredsSchema = z
   .refine((value) => {
     try {
       const url = new URL(value);
-      return (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password;
+      return (
+        (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password
+      );
     } catch {
       return false;
     }
@@ -230,3 +232,218 @@ export const AdminOverviewSchema = z.object({
   ),
 });
 export type AdminOverview = z.infer<typeof AdminOverviewSchema>;
+
+export const AdminOAuthProviderViewSchema = z.object({
+  enabled: z.boolean(),
+  clientId: z.string(),
+  hasClientSecret: z.boolean(),
+  redirectUri: z.string(),
+  minTrustLevel: z.number().int().min(0).max(4).optional(),
+});
+export type AdminOAuthProviderView = z.infer<typeof AdminOAuthProviderViewSchema>;
+
+export const AdminOAuthProviderUpdateSchema = z.object({
+  enabled: z.boolean().optional(),
+  clientId: z.string().trim().max(512).optional(),
+  clientSecret: z.string().max(2048).optional(),
+  clearClientSecret: z.boolean().optional(),
+  redirectUri: z.string().trim().max(1024).optional(),
+  minTrustLevel: z.number().int().min(0).max(4).optional(),
+});
+export type AdminOAuthProviderUpdate = z.infer<typeof AdminOAuthProviderUpdateSchema>;
+
+export const AdminSystemLimitsSchema = z.object({
+  maxQueueDepth: z.number().int().min(1).max(64),
+  globalMaxConcurrent: z.number().int().min(1).max(16),
+  actorMaxConcurrent: z.number().int().min(1).max(16),
+  actorMaxQueued: z.number().int().min(0).max(64),
+  globalRequestsPerMinute: z.number().int().min(1).max(6000),
+  rateLimitScanPerMin: z.number().int().min(1).max(600),
+  rateLimitRewritePerMin: z.number().int().min(1).max(120),
+  rateLimitAuthPerMin: z.number().int().min(1).max(200),
+});
+export type AdminSystemLimits = z.infer<typeof AdminSystemLimitsSchema>;
+
+export const AdminTurnstileViewSchema = z.object({
+  enabled: z.boolean(),
+  siteKey: z.string(),
+  hasSecretKey: z.boolean(),
+  protectLogin: z.boolean(),
+  protectCheckin: z.boolean(),
+});
+export type AdminTurnstileView = z.infer<typeof AdminTurnstileViewSchema>;
+
+export const AdminTurnstileUpdateSchema = z.object({
+  enabled: z.boolean().optional(),
+  siteKey: z.string().trim().max(256).optional(),
+  secretKey: z.string().max(512).optional(),
+  clearSecretKey: z.boolean().optional(),
+  protectLogin: z.boolean().optional(),
+  protectCheckin: z.boolean().optional(),
+});
+export type AdminTurnstileUpdate = z.infer<typeof AdminTurnstileUpdateSchema>;
+
+export const AdminSystemConfigSchema = z.object({
+  publicBaseUrl: HttpUrlWithoutCredsSchema,
+  allowedOrigins: z.array(z.string()),
+  authRequired: z.boolean(),
+  sessionTtlSec: z.number().int().min(300).max(2592000),
+  allowedUsers: z.array(z.string()),
+  adminUsers: z.array(z.string()),
+  passcodeEnabled: z.boolean(),
+  passcodeDisplayName: z.string().max(80),
+  hasPasscode: z.boolean(),
+  oauth: z.object({
+    google: AdminOAuthProviderViewSchema,
+    linuxdo: AdminOAuthProviderViewSchema,
+    github: AdminOAuthProviderViewSchema,
+  }),
+  turnstile: AdminTurnstileViewSchema,
+  limits: AdminSystemLimitsSchema,
+  localDevBypassActive: z.boolean().default(false),
+});
+export type AdminSystemConfig = z.infer<typeof AdminSystemConfigSchema>;
+
+export const AdminSystemConfigUpdateSchema = z.object({
+  publicBaseUrl: HttpUrlWithoutCredsSchema.optional(),
+  allowedOrigins: z.array(z.string().trim().min(1)).optional(),
+  authRequired: z.boolean().optional(),
+  sessionTtlSec: z.number().int().min(300).max(2592000).optional(),
+  allowedUsers: z.array(z.string().trim()).optional(),
+  adminUsers: z.array(z.string().trim()).optional(),
+  passcodeEnabled: z.boolean().optional(),
+  passcodeDisplayName: z.string().trim().min(1).max(80).optional(),
+  newPasscode: z.string().max(256).optional(),
+  clearPasscode: z.boolean().optional(),
+  oauth: z
+    .object({
+      google: AdminOAuthProviderUpdateSchema.optional(),
+      linuxdo: AdminOAuthProviderUpdateSchema.optional(),
+      github: AdminOAuthProviderUpdateSchema.optional(),
+    })
+    .optional(),
+  turnstile: AdminTurnstileUpdateSchema.optional(),
+  limits: AdminSystemLimitsSchema.partial().optional(),
+});
+export type AdminSystemConfigUpdate = z.infer<typeof AdminSystemConfigUpdateSchema>;
+
+export const AccountOverviewSchema = z.object({
+  credits: CreditsSummarySchema,
+  callsToday: z.number().int().min(0),
+  totalCalls: z.number().int().min(0),
+  totalTokens: z.number().int().min(0),
+  totalCreditsSpent: z.number().int().min(0),
+  successRate: z.number().min(0).max(1),
+  byModel: AdminOverviewSchema.shape.byModel,
+  byOperation: AdminOverviewSchema.shape.byOperation,
+});
+export type AccountOverview = z.infer<typeof AccountOverviewSchema>;
+
+export const SensitiveWordCategorySchema = z.enum([
+  'politics',
+  'violence',
+  'porn',
+  'ads',
+  'general',
+  'custom',
+]);
+export type SensitiveWordCategory = z.infer<typeof SensitiveWordCategorySchema>;
+
+export const SensitiveWordSeveritySchema = z.enum(['block', 'warn']);
+export type SensitiveWordSeverity = z.infer<typeof SensitiveWordSeveritySchema>;
+
+export const SensitiveWordActionSchema = z.enum(['block', 'warn']);
+export type SensitiveWordAction = z.infer<typeof SensitiveWordActionSchema>;
+
+export const SensitiveWordItemSchema = z.object({
+  id: z.number().int(),
+  word: z.string(),
+  category: SensitiveWordCategorySchema,
+  severity: SensitiveWordSeveritySchema,
+  source: z.string(),
+  enabled: z.boolean(),
+  note: z.string().default(''),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type SensitiveWordItem = z.infer<typeof SensitiveWordItemSchema>;
+
+export const SensitiveWordCreateSchema = z.object({
+  word: z.string().trim().min(2, '敏感词至少需要 2 个字符').max(64, '敏感词最多 64 个字符'),
+  category: SensitiveWordCategorySchema.default('custom'),
+  severity: SensitiveWordSeveritySchema.default('block'),
+  enabled: z.boolean().default(true),
+  note: z.string().trim().max(200).default(''),
+});
+export type SensitiveWordCreate = z.infer<typeof SensitiveWordCreateSchema>;
+
+export const SensitiveWordUpdateSchema = z.object({
+  word: z
+    .string()
+    .trim()
+    .min(2, '敏感词至少需要 2 个字符')
+    .max(64, '敏感词最多 64 个字符')
+    .optional(),
+  category: SensitiveWordCategorySchema.optional(),
+  severity: SensitiveWordSeveritySchema.optional(),
+  enabled: z.boolean().optional(),
+  note: z.string().trim().max(200).optional(),
+});
+export type SensitiveWordUpdate = z.infer<typeof SensitiveWordUpdateSchema>;
+
+export const SensitiveWordImportSchema = z.object({
+  words: z.array(z.string().trim().min(1).max(64)).min(1).max(5000),
+  category: SensitiveWordCategorySchema.default('custom'),
+  severity: SensitiveWordSeveritySchema.default('block'),
+  source: z.string().trim().min(1).max(80).default('import'),
+});
+export type SensitiveWordImport = z.infer<typeof SensitiveWordImportSchema>;
+
+export const SensitiveWordPolicySchema = z.object({
+  enabled: z.boolean().default(true),
+  enforceOnScan: z.boolean().default(true),
+  enforceOnRewrite: z.boolean().default(true),
+  action: SensitiveWordActionSchema.default('block'),
+  ignoreSpaces: z.boolean().default(true),
+});
+export type SensitiveWordPolicy = z.infer<typeof SensitiveWordPolicySchema>;
+
+export const SensitiveWordCacheStatusSchema = z.object({
+  cachedWordCount: z.number().int().min(0),
+  version: z.number().int().min(0),
+  loadedAt: z.string().nullable(),
+});
+export type SensitiveWordCacheStatus = z.infer<typeof SensitiveWordCacheStatusSchema>;
+
+export const SensitiveWordStatsSchema = z.object({
+  totalWords: z.number().int().min(0),
+  enabledWords: z.number().int().min(0),
+  byCategory: z.array(
+    z.object({
+      category: z.string(),
+      total: z.number().int().min(0),
+      enabled: z.number().int().min(0),
+    }),
+  ),
+  cache: SensitiveWordCacheStatusSchema,
+});
+export type SensitiveWordStats = z.infer<typeof SensitiveWordStatsSchema>;
+
+export const SensitiveWordMatchSchema = z.object({
+  word: z.string(),
+  category: z.string(),
+  severity: SensitiveWordSeveritySchema,
+  count: z.number().int().min(1),
+  positions: z.array(z.number().int().min(0)),
+});
+export type SensitiveWordMatch = z.infer<typeof SensitiveWordMatchSchema>;
+
+export const SensitiveWordCheckResultSchema = z.object({
+  blocked: z.boolean(),
+  hasMatches: z.boolean(),
+  totalHits: z.number().int().min(0),
+  matches: z.array(SensitiveWordMatchSchema),
+  cacheWordCount: z.number().int().min(0),
+  elapsedMs: z.number().min(0),
+});
+export type SensitiveWordCheckResult = z.infer<typeof SensitiveWordCheckResultSchema>;

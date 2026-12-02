@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { lookup as defaultDnsLookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
+import { z } from 'zod';
 import type {
   GatewayHealthResponse,
   GatewayRewriteJobRequest,
@@ -17,8 +20,27 @@ import {
   RawSurgicalBatchResponseSchema,
   redactSecret,
 } from '@inkwash/core';
-import type { GatewayConfig } from '../config.js';
+import {
+  isBlockedUpstreamIp,
+  validateDynamicUpstreamTarget,
+  type GatewayConfig,
+} from '../config.js';
 import type { QueueOptions, SerialTaskQueue } from './task-queue.js';
+
+export const MAX_UPSTREAM_RESPONSE_BYTES = 8 * 1024 * 1024;
+
+export const RawSurgicalResponseSchema = z.object({
+  rewritten_text: z.string(),
+  char_similarity: z.number().nullable().optional(),
+  jev_before_ai: z.number().nullable().optional(),
+  jev_after_ai: z.number().nullable().optional(),
+  jev_before_sp: z.number().nullable().optional(),
+  jev_after_sp: z.number().nullable().optional(),
+  elapsed_sec: z.number().optional(),
+});
+export type RawSurgicalResponse = z.infer<typeof RawSurgicalResponseSchema>;
+
+export type UpstreamDnsLookup = (hostname: string) => Promise<ReadonlyArray<{ address: string }>>;
 
 export class UpstreamError extends Error {
   readonly status: number;
@@ -36,7 +58,7 @@ export interface UpstreamLogger {
   warn(obj: Record<string, unknown>, msg: string): void;
 }
 
-function redactJson(value: unknown, secret: string | null): unknown {
+export function redactJson(value: unknown, secret: string | null): unknown {
   if (!secret) return value;
   if (typeof value === 'string') {
     if (secret.length < 4) return value === secret ? '[REDACTED]' : value;
@@ -57,6 +79,48 @@ function redactJson(value: unknown, secret: string | null): unknown {
 function redactUpstreamText(text: string, secret: string | null): string {
   const escapedSecret = secret ? JSON.stringify(secret).slice(1, -1) : undefined;
   return redactSecret(redactSecret(text, secret ?? undefined), escapedSecret);
+}
+
+class ResponseTooLargeError extends Error {
+  constructor() {
+    super('Upstream response exceeded maximum allowed byte size');
+    this.name = 'ResponseTooLargeError';
+  }
+}
+
+async function readResponseTextBounded(res: Response, maxBytes: number): Promise<string> {
+  const contentLength = Number(res.headers.get('content-length') ?? '');
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new ResponseTooLargeError();
+  }
+  if (!res.body || Object.hasOwn(res, 'text')) {
+    const text = await res.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new ResponseTooLargeError();
+    }
+    return text;
+  }
+  const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new ResponseTooLargeError();
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 export interface UpstreamUsage {
@@ -87,7 +151,9 @@ export function extractUpstreamUsage(raw: unknown): UpstreamUsage | undefined {
 export class InkwashUpstreamClient {
   private inFlightHealth: Promise<GatewayHealthResponse> | null = null;
   private readonly fetchImpl: typeof fetch;
+  private readonly hasCustomFetch: boolean;
   private readonly authMode: ModelAuthMode;
+  private readonly dnsLookup?: UpstreamDnsLookup;
 
   constructor(
     private readonly config: GatewayConfig['inkwash'],
@@ -95,9 +161,12 @@ export class InkwashUpstreamClient {
     fetchImpl?: typeof fetch,
     private readonly logger?: UpstreamLogger,
     authMode: ModelAuthMode = 'default',
+    dnsLookup?: UpstreamDnsLookup,
   ) {
     this.fetchImpl = fetchImpl ?? fetch;
+    this.hasCustomFetch = Boolean(fetchImpl);
     this.authMode = authMode;
+    this.dnsLookup = dnsLookup;
   }
 
   get isConfigured(): boolean {
@@ -115,6 +184,45 @@ export class InkwashUpstreamClient {
     return this.authMode === 'none' ? null : this.config.apiKey!;
   }
 
+  private async verifyUpstreamNetworkSafety(): Promise<void> {
+    let checked: ReturnType<typeof validateDynamicUpstreamTarget>;
+    try {
+      checked = validateDynamicUpstreamTarget(this.config.upstreamBaseUrl, this.config);
+    } catch (err) {
+      throw new UpstreamError(
+        err instanceof Error ? err.message : '目标调度地址不受允许',
+        400,
+        'UPSTREAM_ADDRESS_BLOCKED',
+      );
+    }
+
+    if (checked.exemptFromPrivateBlock || isIP(checked.hostname)) {
+      return;
+    }
+
+    if (this.dnsLookup || !this.hasCustomFetch) {
+      const resolveFn: UpstreamDnsLookup =
+        this.dnsLookup ?? ((host) => defaultDnsLookup(host, { all: true, verbatim: true }));
+      let records: ReadonlyArray<{ address: string }>;
+      try {
+        records = await resolveFn(checked.hostname);
+      } catch {
+        throw new UpstreamError('去味服务暂时不可用，请稍后重试', 502, 'SERVICE_UNAVAILABLE');
+      }
+      if (records.length === 0 || records.some((rec) => isBlockedUpstreamIp(rec.address))) {
+        this.logger?.warn(
+          { hostname: checked.hostname, code: 'UPSTREAM_DNS_BLOCKED' },
+          'Blocked dynamic upstream resolving to private/loopback/metadata IP',
+        );
+        throw new UpstreamError(
+          '禁止将动态模型调度地址解析到回环、内网或云元数据地址',
+          400,
+          'UPSTREAM_ADDRESS_BLOCKED',
+        );
+      }
+    }
+  }
+
   private async requestJson(
     path: string,
     options: {
@@ -128,6 +236,8 @@ export class InkwashUpstreamClient {
     if (!this.config.upstreamBaseUrl) {
       throw new UpstreamError('去味服务暂未就绪，请联系管理员', 503, 'SERVICE_UNAVAILABLE');
     }
+    await this.verifyUpstreamNetworkSafety();
+
     const url = `${this.config.upstreamBaseUrl}${path}`;
     const headers: Record<string, string> = { Accept: 'application/json' };
     const apiKey = options.requireAuth ? this.requireApiKey() : null;
@@ -147,13 +257,24 @@ export class InkwashUpstreamClient {
         method: options.method,
         headers,
         ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-        redirect: 'follow',
+        redirect: 'error',
         signal: combinedSignal,
       });
-      if (res.ok) rawText = await res.text();
+      if (res.ok) rawText = await readResponseTextBounded(res, MAX_UPSTREAM_RESPONSE_BYTES);
       else await res.body?.cancel().catch(() => undefined);
     } catch (err) {
       const elapsedMs = Math.round(performance.now() - t0);
+      if (err instanceof ResponseTooLargeError) {
+        this.logger?.warn(
+          { path, elapsedMs, maxBytes: MAX_UPSTREAM_RESPONSE_BYTES },
+          'Inkwash upstream response exceeded byte limit',
+        );
+        throw new UpstreamError(
+          '上游服务响应体积超出限制，请稍后重试',
+          502,
+          'SERVICE_INVALID_RESPONSE',
+        );
+      }
       if (options.signal?.aborted) {
         throw new UpstreamError('请求已取消', 499, 'REQUEST_CANCELLED');
       }
@@ -349,7 +470,7 @@ export class InkwashUpstreamClient {
     signal?: AbortSignal,
     options: Omit<QueueOptions, 'signal'> = {},
   ): Promise<{
-    data: Record<string, unknown>;
+    data: RawSurgicalResponse;
     elapsedMs: number;
     queueWaitMs: number;
     upstreamUsage?: UpstreamUsage;
@@ -365,17 +486,21 @@ export class InkwashUpstreamClient {
           timeoutMs: this.config.surgicalTimeoutMs,
           signal,
         });
-        if (!data || typeof data !== 'object' || Array.isArray(data)) {
-          this.logger?.warn({ taskId }, 'Invalid surgical response shape');
+        const upstreamUsage = extractUpstreamUsage(data);
+        const parsed = RawSurgicalResponseSchema.safeParse(data);
+        if (!parsed.success) {
+          this.logger?.warn(
+            { taskId, issues: parsed.error.issues },
+            'Invalid surgical response schema',
+          );
           throw new UpstreamError(
             '精修服务返回数据异常，请稍后重试',
             502,
             'SERVICE_INVALID_RESPONSE',
           );
         }
-        const upstreamUsage = extractUpstreamUsage(data);
         return {
-          data: data as Record<string, unknown>,
+          data: parsed.data,
           elapsedMs,
           queueWaitMs,
           upstreamUsage,

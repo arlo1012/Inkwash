@@ -1,10 +1,6 @@
 import type { ChatBook } from '../../chat/chatThreads';
 import { useCallback, useRef, useState } from 'react';
-import {
-  computeLosslessFingerprint,
-  type ProjectMeta,
-  type WorkspaceProject,
-} from '@inkwash/core';
+import { computeLosslessFingerprint, type ProjectMeta, type WorkspaceProject } from '@inkwash/core';
 import {
   buildTreeFromFileMap,
   pickLocalDirectory,

@@ -1,9 +1,14 @@
 import type { EngineOperation } from '@inkwash/core';
-import { readRegularKeyFile, type GatewayConfig } from '../config.js';
+import { hasSameHttpOrigin, readSandboxedModelKeyFile, type GatewayConfig } from '../config.js';
 import type { DbModelRecord, GatewayRepository } from '../db/repository.js';
 import { decryptSecret } from '../security/secret-box.js';
-import { SerialTaskQueue } from './task-queue.js';
-import { InkwashUpstreamClient, UpstreamError, type UpstreamLogger } from './upstream.js';
+import { type ActorConcurrencyTracker, SerialTaskQueue } from './task-queue.js';
+import {
+  InkwashUpstreamClient,
+  UpstreamError,
+  type UpstreamDnsLookup,
+  type UpstreamLogger,
+} from './upstream.js';
 
 export interface ResolvedModelRunner {
   model: DbModelRecord;
@@ -18,14 +23,18 @@ interface CachedRunner {
 
 export class ModelRouter {
   private readonly cache = new Map<string, CachedRunner>();
+  private readonly modelQueues = new Map<string, SerialTaskQueue>();
 
   constructor(
-    private readonly config: GatewayConfig,
+    private readonly getConfig: () => GatewayConfig,
     private readonly repository: GatewayRepository,
     private readonly defaultQueue: SerialTaskQueue,
     private readonly defaultClient: InkwashUpstreamClient,
     private readonly fetchImpl?: typeof fetch,
     private readonly logger?: UpstreamLogger,
+    private readonly actorTracker?: ActorConcurrencyTracker,
+    private readonly decryptStoredSecret?: (encrypted: string | null, label: string) => string,
+    private readonly dnsLookup?: UpstreamDnsLookup,
   ) {}
 
   invalidate(modelId?: string): void {
@@ -36,32 +45,105 @@ export class ModelRouter {
     }
   }
 
+  removeModelQueue(modelId: string): void {
+    this.cache.delete(modelId);
+    const existing = this.modelQueues.get(modelId);
+    if (existing) {
+      existing.dispose();
+      this.modelQueues.delete(modelId);
+    }
+  }
+
+  updateQueueLimits(nextLimits: {
+    maxDepth: number;
+    actorMaxConcurrent: number;
+    actorMaxQueued: number;
+    globalRequestsPerMinute: number;
+  }): void {
+    for (const queue of this.modelQueues.values()) {
+      queue.updateLimits(nextLimits);
+    }
+  }
+
+  dispose(): void {
+    for (const queue of this.modelQueues.values()) {
+      queue.dispose();
+    }
+    this.modelQueues.clear();
+    this.cache.clear();
+  }
+
   private resolveApiKey(model: DbModelRecord): string | null {
+    const config = this.getConfig();
     switch (model.authMode) {
       case 'none':
         return null;
-      case 'default':
-        return this.config.inkwash.apiKey;
+      case 'default': {
+        const bootOriginUrl = config.inkwash.bootUpstreamBaseUrl ?? config.inkwash.upstreamBaseUrl;
+        if (!hasSameHttpOrigin(model.upstreamBaseUrl, bootOriginUrl)) {
+          this.logger?.warn(
+            { modelId: model.id },
+            'Blocked default API key attachment to non-matching upstream origin',
+          );
+          return null;
+        }
+        return config.inkwash.apiKey;
+      }
       case 'file': {
         if (!model.apiKeyRef) return null;
         try {
-          return readRegularKeyFile(model.apiKeyRef, 'model.apiKeyRef');
+          return readSandboxedModelKeyFile(
+            model.apiKeyRef,
+            config.inkwash.modelKeysDir,
+            'model.apiKeyRef',
+          );
         } catch (err) {
           this.logger?.warn(
             { modelId: model.id, err: err instanceof Error ? err.message : String(err) },
-            'Failed to read model key file',
+            'Failed to read sandboxed model key file',
           );
           return null;
         }
       }
       case 'inline': {
         if (!model.apiKeyEncrypted) return null;
-        return decryptSecret(model.apiKeyEncrypted, this.config.sessionSecret);
+        if (this.decryptStoredSecret) {
+          const plain = this.decryptStoredSecret(
+            model.apiKeyEncrypted,
+            `model:${model.id}:inlineApiKey`,
+          );
+          return plain || null;
+        }
+        return decryptSecret(model.apiKeyEncrypted, config.sessionSecret);
       }
     }
   }
 
+  private getOrCreateModelQueue(model: DbModelRecord, config: GatewayConfig): SerialTaskQueue {
+    let queue = this.modelQueues.get(model.id);
+    if (queue) {
+      queue.updateLimits({
+        maxDepth: config.inkwash.maxQueueDepth,
+        globalMaxConcurrent: model.maxConcurrency,
+        actorMaxConcurrent: config.inkwash.actorMaxConcurrent,
+        actorMaxQueued: config.inkwash.actorMaxQueued,
+        globalRequestsPerMinute: config.inkwash.globalRequestsPerMinute,
+      });
+      return queue;
+    }
+    queue = new SerialTaskQueue(config.inkwash.maxQueueDepth, {
+      globalMaxConcurrent: model.maxConcurrency,
+      actorMaxConcurrent: config.inkwash.actorMaxConcurrent,
+      actorMaxQueued: config.inkwash.actorMaxQueued,
+      globalRequestsPerMinute: config.inkwash.globalRequestsPerMinute,
+      actorTracker: this.actorTracker,
+    });
+    this.modelQueues.set(model.id, queue);
+    return queue;
+  }
+
   private buildRunner(model: DbModelRecord): ResolvedModelRunner {
+    const config = this.getConfig();
     const apiKey = this.resolveApiKey(model);
     const fingerprint = [
       model.upstreamBaseUrl,
@@ -71,6 +153,10 @@ export class ModelRouter {
       model.scanTimeoutMs,
       model.surgicalTimeoutMs,
       model.rewriteTimeoutMs,
+      config.inkwash.maxQueueDepth,
+      config.inkwash.actorMaxConcurrent,
+      config.inkwash.actorMaxQueued,
+      config.inkwash.globalRequestsPerMinute,
     ].join('|');
 
     const cached = this.cache.get(model.id);
@@ -80,21 +166,15 @@ export class ModelRouter {
 
     const usesDefaultQueue =
       model.isDefault &&
-      model.upstreamBaseUrl === this.config.inkwash.upstreamBaseUrl &&
+      model.upstreamBaseUrl === config.inkwash.upstreamBaseUrl &&
       model.authMode === 'default' &&
-      model.maxConcurrency === this.config.inkwash.globalMaxConcurrent;
+      model.maxConcurrency === config.inkwash.globalMaxConcurrent;
 
-    const queue = usesDefaultQueue
-      ? this.defaultQueue
-      : new SerialTaskQueue(this.config.inkwash.maxQueueDepth, {
-          globalMaxConcurrent: model.maxConcurrency,
-          actorMaxConcurrent: this.config.inkwash.actorMaxConcurrent,
-          actorMaxQueued: this.config.inkwash.actorMaxQueued,
-          globalRequestsPerMinute: this.config.inkwash.globalRequestsPerMinute,
-        });
+    const queue = usesDefaultQueue ? this.defaultQueue : this.getOrCreateModelQueue(model, config);
 
     const inkwashConfig: GatewayConfig['inkwash'] = {
-      ...this.config.inkwash,
+      ...config.inkwash,
+      bootUpstreamBaseUrl: config.inkwash.bootUpstreamBaseUrl ?? config.inkwash.upstreamBaseUrl,
       upstreamBaseUrl: model.upstreamBaseUrl,
       apiKey,
       scanTimeoutMs: model.scanTimeoutMs,
@@ -105,11 +185,18 @@ export class ModelRouter {
 
     const client =
       usesDefaultQueue &&
-      model.scanTimeoutMs === this.config.inkwash.scanTimeoutMs &&
-      model.surgicalTimeoutMs === this.config.inkwash.surgicalTimeoutMs &&
-      model.rewriteTimeoutMs === this.config.inkwash.rewriteTimeoutMs
+      model.scanTimeoutMs === config.inkwash.scanTimeoutMs &&
+      model.surgicalTimeoutMs === config.inkwash.surgicalTimeoutMs &&
+      model.rewriteTimeoutMs === config.inkwash.rewriteTimeoutMs
         ? this.defaultClient
-        : new InkwashUpstreamClient(inkwashConfig, queue, this.fetchImpl, this.logger, model.authMode);
+        : new InkwashUpstreamClient(
+            inkwashConfig,
+            queue,
+            this.fetchImpl,
+            this.logger,
+            model.authMode,
+            this.dnsLookup,
+          );
 
     const runner: ResolvedModelRunner = { model, client, queue };
     this.cache.set(model.id, { fingerprint, runner });
@@ -117,17 +204,18 @@ export class ModelRouter {
   }
 
   private syntheticDefaultModel(): DbModelRecord {
+    const config = this.getConfig();
     const now = new Date().toISOString();
     return {
-      id: 'default',
-      name: '默认引擎',
+      id: config.inkwash.defaultModelId,
+      name: config.inkwash.defaultModelName,
       description: '',
-      upstreamBaseUrl: this.config.inkwash.upstreamBaseUrl,
+      upstreamBaseUrl: config.inkwash.upstreamBaseUrl,
       authMode: 'default',
       apiKeyRef: null,
       apiKeyEncrypted: null,
       hasInlineApiKey: false,
-      enabled: Boolean(this.config.inkwash.upstreamBaseUrl),
+      enabled: Boolean(config.inkwash.upstreamBaseUrl),
       isDefault: true,
       sortOrder: 100,
       supportsScan: true,
@@ -137,10 +225,10 @@ export class ModelRouter {
       inputCreditsPer1kTokens: 2,
       outputCreditsPer1kTokens: 6,
       minChargeCredits: 1,
-      maxConcurrency: this.config.inkwash.globalMaxConcurrent,
-      scanTimeoutMs: this.config.inkwash.scanTimeoutMs,
-      surgicalTimeoutMs: this.config.inkwash.surgicalTimeoutMs,
-      rewriteTimeoutMs: this.config.inkwash.rewriteTimeoutMs,
+      maxConcurrency: config.inkwash.globalMaxConcurrent,
+      scanTimeoutMs: config.inkwash.scanTimeoutMs,
+      surgicalTimeoutMs: config.inkwash.surgicalTimeoutMs,
+      rewriteTimeoutMs: config.inkwash.rewriteTimeoutMs,
       createdAt: now,
       updatedAt: now,
     };
@@ -154,7 +242,11 @@ export class ModelRouter {
     if (requestedModelId) {
       model = await this.repository.getModelById(requestedModelId);
       if (!model) {
-        throw new UpstreamError(`指定的模型「${requestedModelId}」不存在`, 400, 'MODEL_UNAVAILABLE');
+        throw new UpstreamError(
+          `指定的模型「${requestedModelId}」不存在`,
+          400,
+          'MODEL_UNAVAILABLE',
+        );
       }
       if (!options?.allowDisabled && !model.enabled) {
         throw new UpstreamError(`模型「${model.name}」当前未启用`, 400, 'MODEL_UNAVAILABLE');
@@ -189,8 +281,8 @@ export class ModelRouter {
     return this.buildRunner(model);
   }
 
-  async hasConfiguredEngine(): Promise<boolean> {
-    const models = await this.repository.listModels(false);
+  async hasConfiguredEngine(preloadedModels?: DbModelRecord[]): Promise<boolean> {
+    const models = preloadedModels ?? (await this.repository.listModels(false));
     if (models.length === 0) return this.defaultClient.isConfigured;
     return models.some((m) => this.buildRunner(m).client.isConfigured);
   }

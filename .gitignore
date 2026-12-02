@@ -4,8 +4,12 @@ coverage/
 __pycache__/
 *.pyc
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+.inkwash.json
+.inkwash.env
+.deai.json
+.deai.env
 *.log
 .DS_Store
 

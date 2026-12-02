@@ -73,4 +73,39 @@ describe('paid task scheduling', () => {
     expect(await queue.enqueue('third', run, { actorId: 'bob' })).toBe(1);
     expect(run).toHaveBeenCalledTimes(2);
   });
+
+  it('keeps already-queued tasks waiting across the minute window instead of mass-rejecting them (BUG-01)', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-26T00:00:00Z'));
+    const queue = new SerialTaskQueue(8, {
+      globalMaxConcurrent: 1,
+      actorMaxConcurrent: 1,
+      actorMaxQueued: 4,
+      globalRequestsPerMinute: 1,
+    });
+    const gate = deferred<string>();
+    const first = queue.enqueue('t1', () => gate.promise, { actorId: 'alice' });
+    const secondRun = vi.fn(() => Promise.resolve('second-ok'));
+    const thirdRun = vi.fn(() => Promise.resolve('third-ok'));
+    const second = queue.enqueue('t2', secondRun, { actorId: 'bob' });
+    const third = queue.enqueue('t3', thirdRun, { actorId: 'charlie' });
+
+    // Finish t1 at 10s; RPM budget (1/min) is temporarily full, so t2 and t3 must stay queued
+    vi.setSystemTime(new Date('2026-11-26T00:00:10Z'));
+    gate.resolve('first-ok');
+    expect(await first).toBe('first-ok');
+    await flushQueue();
+    expect(secondRun).not.toHaveBeenCalled();
+    expect(queue.positionOf('t2')).toBe(1);
+    expect(queue.positionOf('t3')).toBe(2);
+
+    // Advance past first minute window -> t2 starts and completes; t3 waits for next window
+    await vi.advanceTimersByTimeAsync(50_005);
+    expect(await second).toBe('second-ok');
+    expect(thirdRun).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(60_005);
+    expect(await third).toBe('third-ok');
+    queue.dispose();
+  });
 });

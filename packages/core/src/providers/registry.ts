@@ -438,7 +438,7 @@ export function createProfileFromPreset(presetId: string, id: string): ProviderP
     wireFormat: preset.defaultWireFormat,
     baseUrl: preset.defaultBaseUrl,
     apiKey: '',
-    keyStorage: 'local',
+    keyStorage: 'session',
     model: firstModel,
     availableModels: [...preset.defaultModels],
     customHeaders: [],

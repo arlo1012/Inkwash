@@ -2,6 +2,7 @@ import { openAiParameters } from '../parameters.js';
 import { iterateSseFrames } from '../sse.js';
 import {
   applyCustomHeaders,
+  collectProfileSecrets,
   mapHttpError,
   normalizeBaseUrl,
   ProviderError,
@@ -108,6 +109,7 @@ export async function* streamOpenAiResponses(
   req: LlmStreamRequest,
 ): AsyncGenerator<LlmStreamEvent> {
   const { profile, messages, tools, signal } = req;
+  const extraSecrets = collectProfileSecrets(profile);
   const baseUrl = normalizeBaseUrl(profile.baseUrl);
   const endpoint = baseUrl.endsWith('/responses') ? baseUrl : `${baseUrl}/responses`;
 
@@ -153,14 +155,14 @@ export async function* streamOpenAiResponses(
     }
     const msg = err instanceof Error ? err.message : String(err);
     throw new ProviderError(
-      `无法连接 Responses API 端点（请检查网络与 CORS 配置）：${redactSecret(msg, profile.apiKey)}`,
+      `无法连接 Responses API 端点（请检查网络与 CORS 配置）：${redactSecret(msg, profile.apiKey, extraSecrets)}`,
       'CORS_OR_NETWORK',
     );
   }
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
-    throw mapHttpError(response.status, errText, profile.apiKey);
+    throw mapHttpError(response.status, errText, profile.apiKey, extraSecrets);
   }
   if (!response.body) {
     throw new ProviderError('Responses API 响应体为空', 'INVALID_RESPONSE');
@@ -187,7 +189,10 @@ export async function* streamOpenAiResponses(
         payload.error?.message ??
         payload.message ??
         `Responses 响应失败（${evType}）`;
-      throw new ProviderError(redactSecret(message, profile.apiKey), 'INVALID_RESPONSE');
+      throw new ProviderError(
+        redactSecret(message, profile.apiKey, extraSecrets),
+        'INVALID_RESPONSE',
+      );
     }
     if (evType === 'response.output_text.delta' && payload.delta) {
       yield { type: 'text_delta', delta: payload.delta };

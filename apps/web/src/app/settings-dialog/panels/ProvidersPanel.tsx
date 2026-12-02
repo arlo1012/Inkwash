@@ -19,7 +19,6 @@ import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
 import {
   createId,
-  createProfileFromPreset,
   fetchProviderModels,
   PROVIDER_PRESETS,
   testProviderConnection,
@@ -27,6 +26,10 @@ import {
   type WireFormat,
 } from '@inkwash/core';
 import { ProviderProfileForm } from '../../../features/settings/ProviderProfileForm';
+import {
+  clearAllLocalCredentials,
+  createBrowserProviderProfile,
+} from '../../../infra/storage/providers';
 
 export interface ProvidersPanelProps {
   profiles: ProviderProfile[];
@@ -77,7 +80,7 @@ export function ProvidersPanel({ profiles, activeProfileId, onSaveProfiles }: Pr
   };
 
   const addFromPreset = (presetId: string) => {
-    const base = createProfileFromPreset(presetId, createId('llm'));
+    const base = createBrowserProviderProfile(presetId);
     const sameNameCount = profiles.filter((p) => p.presetId === presetId).length;
     const created: ProviderProfile =
       sameNameCount > 0 ? { ...base, name: `${base.name} #${sameNameCount + 1}` } : base;
@@ -85,6 +88,18 @@ export function ProvidersPanel({ profiles, activeProfileId, onSaveProfiles }: Pr
     setSelectedId(created.id);
     setIsAddPickerOpen(false);
     showToast({ body: `已新增供应商「${created.name}」`, uniqueID: 'add-provider' });
+  };
+
+  const handleClearCredentials = () => {
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm('确认清除浏览器中保存的所有供应商 API Key 与敏感请求头吗？')
+    ) {
+      return;
+    }
+    const cleared = clearAllLocalCredentials();
+    onSaveProfiles(cleared.profiles, cleared.activeProfileId);
+    showToast({ body: '已清除本机保存的全部密钥与敏感请求头', uniqueID: 'clear-creds' });
   };
 
   const duplicateCurrent = () => {
@@ -201,12 +216,20 @@ export function ProvidersPanel({ profiles, activeProfileId, onSaveProfiles }: Pr
                 点击卡片编辑参数，可独立设置当前默认并在对话栏随时切换
               </span>
             </VStack>
-            <Button
-              label={isAddPickerOpen ? '收起预设模板' : '新增供应商'}
-              variant={isAddPickerOpen ? 'secondary' : 'primary'}
-              icon={<Icon icon={PlusIcon} size="sm" />}
-              onClick={() => setIsAddPickerOpen((v) => !v)}
-            />
+            <HStack gap={1.5} align="center" style={{ flexWrap: 'wrap' }}>
+              <Button
+                label="清除本机全部密钥"
+                variant="ghost"
+                icon={<Icon icon={TrashIcon} size="sm" />}
+                onClick={handleClearCredentials}
+              />
+              <Button
+                label={isAddPickerOpen ? '收起预设模板' : '新增供应商'}
+                variant={isAddPickerOpen ? 'secondary' : 'primary'}
+                icon={<Icon icon={PlusIcon} size="sm" />}
+                onClick={() => setIsAddPickerOpen((v) => !v)}
+              />
+            </HStack>
           </HStack>
 
           {isAddPickerOpen && (

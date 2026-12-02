@@ -1,4 +1,10 @@
-import { useState, type ComponentType, type CSSProperties, type FormEvent, type SVGProps } from 'react';
+import {
+  useState,
+  type ComponentType,
+  type CSSProperties,
+  type FormEvent,
+  type SVGProps,
+} from 'react';
 import { KeyIcon, SparklesIcon } from '@heroicons/react/24/outline';
 import { VStack } from '@astryxdesign/core/Layout';
 import { Center } from '@astryxdesign/core/Center';
@@ -10,7 +16,12 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { Banner } from '@astryxdesign/core/Banner';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import type { GatewayCapabilities } from '@inkwash/core';
-import { GatewayApiError, submitPasscodeLogin } from '../../infra/api/gateway';
+import { TurnstileWidget } from '../../components/TurnstileWidget';
+import {
+  GatewayApiError,
+  submitPasscodeLogin,
+  verifyLoginTurnstile,
+} from '../../infra/api/gateway';
 
 type SvgIconComponent = ComponentType<SVGProps<SVGSVGElement>>;
 
@@ -85,7 +96,15 @@ export default function LoginCardPage({
   const [passcode, setPasscode] = useState('');
   const [passcodeError, setPasscodeError] = useState<string | null>(null);
   const [submittingPasscode, setSubmittingPasscode] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+  const [startingOAuthId, setStartingOAuthId] = useState<string | null>(null);
 
+  const turnstileRequired = Boolean(
+    capabilities.turnstile.enabled &&
+    capabilities.turnstile.protectLogin &&
+    capabilities.turnstile.siteKey,
+  );
   const providers = capabilities.oauthProviders;
   const enabledProviders = providers.filter((p) => p.enabled);
   const anyOAuthEnabled = enabledProviders.length > 0;
@@ -93,7 +112,25 @@ export default function LoginCardPage({
   const visibleProviders = anyOAuthEnabled ? enabledProviders : providers;
   const displayError = passcodeError ?? authError ?? null;
 
-  const startOAuth = (providerId: string) => {
+  const startOAuth = async (providerId: string) => {
+    if (startingOAuthId) return;
+    if (turnstileRequired) {
+      if (!turnstileToken) {
+        setPasscodeError('请先完成上方 Cloudflare 人机验证');
+        return;
+      }
+      setStartingOAuthId(providerId);
+      setPasscodeError(null);
+      try {
+        await verifyLoginTurnstile(turnstileToken);
+      } catch (err) {
+        setPasscodeError(err instanceof GatewayApiError ? err.message : '人机验证失败，请重新验证');
+        setTurnstileToken(null);
+        setTurnstileResetKey((k) => k + 1);
+        setStartingOAuthId(null);
+        return;
+      }
+    }
     window.location.assign(`/api/auth/login/${encodeURIComponent(providerId)}?returnTo=/`);
   };
 
@@ -101,10 +138,17 @@ export default function LoginCardPage({
     e?.preventDefault();
     const trimmed = passcode.trim();
     if (!trimmed || submittingPasscode) return;
+    if (turnstileRequired && !turnstileToken) {
+      setPasscodeError('请先完成 Cloudflare 人机验证');
+      return;
+    }
     setSubmittingPasscode(true);
     setPasscodeError(null);
     try {
-      await submitPasscodeLogin(trimmed);
+      await submitPasscodeLogin(
+        trimmed,
+        turnstileRequired ? (turnstileToken ?? undefined) : undefined,
+      );
       setPasscode('');
       if (onLoginSuccess) {
         await onLoginSuccess();
@@ -112,9 +156,11 @@ export default function LoginCardPage({
         window.location.assign('/');
       }
     } catch (err) {
-      setPasscodeError(
-        err instanceof GatewayApiError ? err.message : '口令验证失败，请稍后重试',
-      );
+      setPasscodeError(err instanceof GatewayApiError ? err.message : '口令验证失败，请稍后重试');
+      if (turnstileRequired) {
+        setTurnstileToken(null);
+        setTurnstileResetKey((k) => k + 1);
+      }
     } finally {
       setSubmittingPasscode(false);
     }
@@ -143,7 +189,9 @@ export default function LoginCardPage({
               </Text>
             </VStack>
 
-            {displayError && <Banner status="error" title="登录未完成" description={displayError} />}
+            {displayError && (
+              <Banner status="error" title="登录未完成" description={displayError} />
+            )}
 
             {!anyLoginEnabled && (
               <Banner
@@ -173,7 +221,11 @@ export default function LoginCardPage({
                     size="lg"
                     width="100%"
                     icon={<Icon icon={KeyIcon} size="sm" />}
-                    isDisabled={submittingPasscode || !passcode.trim()}
+                    isDisabled={
+                      submittingPasscode ||
+                      !passcode.trim() ||
+                      (turnstileRequired && !turnstileToken)
+                    }
                     onClick={() => void handlePasscodeSubmit()}
                   />
                 </VStack>
@@ -191,16 +243,37 @@ export default function LoginCardPage({
                   return (
                     <Button
                       key={provider.id}
-                      label={provider.buttonLabel}
+                      label={
+                        startingOAuthId === provider.id ? '正在跳转登录…' : provider.buttonLabel
+                      }
                       variant="secondary"
                       size="lg"
                       width="100%"
                       icon={<Icon icon={IconComp} size="sm" />}
-                      isDisabled={!provider.enabled}
-                      onClick={() => startOAuth(provider.id)}
+                      isDisabled={
+                        !provider.enabled ||
+                        startingOAuthId !== null ||
+                        (turnstileRequired && !turnstileToken)
+                      }
+                      onClick={() => void startOAuth(provider.id)}
                     />
                   );
                 })}
+              </VStack>
+            )}
+
+            {turnstileRequired && (
+              <VStack gap={1} hAlign="center">
+                <TurnstileWidget
+                  siteKey={capabilities.turnstile.siteKey}
+                  action="login"
+                  resetKey={turnstileResetKey}
+                  onToken={(tok) => {
+                    setTurnstileToken(tok);
+                    if (tok && passcodeError) setPasscodeError(null);
+                  }}
+                  onError={(msg) => setPasscodeError(msg)}
+                />
               </VStack>
             )}
 

@@ -8,6 +8,7 @@ RUN pnpm install --frozen-lockfile
 COPY packages/core/src ./packages/core/src
 COPY apps/gateway/src ./apps/gateway/src
 RUN pnpm --filter @inkwash/core build && pnpm --filter @inkwash/gateway build
+RUN CI=true pnpm prune --prod
 
 FROM node:24-slim AS runtime
 WORKDIR /app

@@ -70,11 +70,13 @@ export class GenericOAuth2Provider extends BaseOAuth2Provider {
       );
     }
     const username = asNonEmptyString(readPath(raw, this.claimMap.username));
-    const email = asNonEmptyString(readPath(raw, this.claimMap.email));
+    const rawEmail = asNonEmptyString(readPath(raw, this.claimMap.email));
+    const emailVerifiedClaim = readPath(raw, this.claimMap.emailVerified ?? 'email_verified');
+    const verifiedEmail = rawEmail && emailVerifiedClaim === true ? rawEmail : undefined;
     const name =
       asNonEmptyString(readPath(raw, this.claimMap.name)) ??
       username ??
-      email ??
+      verifiedEmail ??
       `${this.meta.label} 用户`;
     const avatarRaw = asNonEmptyString(readPath(raw, this.claimMap.avatarUrl));
     const avatarUrl = avatarRaw && /^https:\/\//i.test(avatarRaw) ? avatarRaw : undefined;
@@ -84,7 +86,7 @@ export class GenericOAuth2Provider extends BaseOAuth2Provider {
       provider: this.meta.id,
       name,
       ...(username ? { username } : {}),
-      ...(email ? { email } : {}),
+      ...(verifiedEmail ? { email: verifiedEmail } : {}),
       ...(avatarUrl ? { avatarUrl } : {}),
     };
   }

@@ -28,6 +28,12 @@ const FALLBACK_CAPABILITIES: GatewayCapabilities = {
   isAdmin: false,
   credits: null,
   models: [],
+  turnstile: {
+    enabled: false,
+    siteKey: '',
+    protectLogin: true,
+    protectCheckin: true,
+  },
 };
 
 function readInitialAuthError(): string | null {
@@ -42,6 +48,10 @@ function readInitialAuthError(): string | null {
   return AUTH_ERROR_MESSAGES[normalizeAuthErrorCode(raw)] ?? '登录未完成，请重试';
 }
 
+function isConsolePath(pathname: string): boolean {
+  return pathname === '/admin' || pathname === '/console';
+}
+
 export function App() {
   const [themeMode, setThemeMode] = useState<'light' | 'dark' | 'system'>('light');
   const [capabilities, setCapabilities] = useState<GatewayCapabilities | null>(null);
@@ -49,27 +59,37 @@ export function App() {
   const [showLoginPage, setShowLoginPage] = useState<boolean>(
     () => window.location.pathname === '/login',
   );
-  const [showAdminPage, setShowAdminPage] = useState<boolean>(
-    () => window.location.pathname === '/admin',
+  const [showAdminPage, setShowAdminPage] = useState<boolean>(() =>
+    isConsolePath(window.location.pathname),
   );
 
   const openAdminPage = useCallback(() => {
     setShowAdminPage(true);
-    if (window.location.pathname !== '/admin') {
-      window.history.pushState({}, '', '/admin');
+    const targetPath = capabilities?.isAdmin ? '/admin' : '/console';
+    if (!isConsolePath(window.location.pathname)) {
+      window.history.pushState({}, '', targetPath);
     }
-  }, []);
+  }, [capabilities?.isAdmin]);
 
   const closeAdminPage = useCallback(() => {
     setShowAdminPage(false);
-    if (window.location.pathname === '/admin') {
+    if (isConsolePath(window.location.pathname)) {
       window.history.pushState({}, '', '/');
+    }
+  }, []);
+
+  const dismissLoginPage = useCallback(() => {
+    setShowLoginPage(false);
+    if (window.location.pathname === '/login') {
+      const nextUrl = `/${window.location.search}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
     }
   }, []);
 
   useEffect(() => {
     const onPopState = () => {
-      setShowAdminPage(window.location.pathname === '/admin');
+      setShowAdminPage(isConsolePath(window.location.pathname));
+      setShowLoginPage(window.location.pathname === '/login');
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -80,13 +100,13 @@ export function App() {
       const caps = await fetchCapabilities();
       setCapabilities(caps);
       if (caps.user) {
-        setShowLoginPage(false);
+        dismissLoginPage();
       }
     } catch {
       // Allow UI to stay usable in pure client-side offline/local mode if gateway isn't started yet
       setCapabilities(FALLBACK_CAPABILITIES);
     }
-  }, []);
+  }, [dismissLoginPage]);
 
   useEffect(() => {
     void refreshCapabilities();
@@ -121,21 +141,23 @@ export function App() {
               authError={authError}
               onLoginSuccess={async () => {
                 setAuthError(null);
-                setShowLoginPage(false);
+                dismissLoginPage();
                 await refreshCapabilities();
               }}
               onContinueOpenAccess={
                 !capabilities.authRequired
                   ? () => {
                       setAuthError(null);
-                      setShowLoginPage(false);
+                      dismissLoginPage();
                     }
                   : undefined
               }
             />
-          ) : showAdminPage && capabilities.isAdmin ? (
+          ) : showAdminPage && capabilities.user ? (
             <AdminConsolePage
               capabilities={capabilities}
+              themeMode={themeMode}
+              onChangeThemeMode={handleChangeThemeMode}
               onBackToWorkbench={closeAdminPage}
               onCapabilitiesRefresh={refreshCapabilities}
             />
@@ -146,7 +168,7 @@ export function App() {
               onChangeThemeMode={handleChangeThemeMode}
               onRequireLogin={() => setShowLoginPage(true)}
               onCapabilitiesRefresh={refreshCapabilities}
-              onOpenAdmin={capabilities.isAdmin ? openAdminPage : undefined}
+              onOpenAdmin={capabilities.user ? openAdminPage : undefined}
             />
           )}
         </LayerProvider>

@@ -111,7 +111,9 @@ const DB_VERSION = 2;
 
 let dbPromise: Promise<IDBPDatabase<InkwashDbSchema>> | null = null;
 
-async function migrateLegacyIndexedDbIfNeeded(targetDb: IDBPDatabase<InkwashDbSchema>): Promise<void> {
+async function migrateLegacyIndexedDbIfNeeded(
+  targetDb: IDBPDatabase<InkwashDbSchema>,
+): Promise<void> {
   try {
     if (typeof indexedDB === 'undefined') return;
     const existingProjects = await targetDb.count('projects');
@@ -133,9 +135,12 @@ async function migrateLegacyIndexedDbIfNeeded(targetDb: IDBPDatabase<InkwashDbSc
           const metaStore = db.createObjectStore('projectMetas', { keyPath: 'id' });
           metaStore.createIndex('by-updated', 'updatedAt');
         }
-        if (!db.objectStoreNames.contains('sessions')) db.createObjectStore('sessions', { keyPath: 'projectId' });
-        if (!db.objectStoreNames.contains('fsHandles')) db.createObjectStore('fsHandles', { keyPath: 'projectId' });
-        if (!db.objectStoreNames.contains('preferences')) db.createObjectStore('preferences', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('sessions'))
+          db.createObjectStore('sessions', { keyPath: 'projectId' });
+        if (!db.objectStoreNames.contains('fsHandles'))
+          db.createObjectStore('fsHandles', { keyPath: 'projectId' });
+        if (!db.objectStoreNames.contains('preferences'))
+          db.createObjectStore('preferences', { keyPath: 'id' });
       },
     });
     const legacyCount = (await legacyDb.count('projects')) + (await legacyDb.count('projectMetas'));

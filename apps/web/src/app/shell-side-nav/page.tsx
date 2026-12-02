@@ -19,7 +19,10 @@ import {
   type GatewayCapabilities,
 } from '@inkwash/core';
 import { GatewayApiError, logoutSession } from '../../infra/api/gateway';
-import { ArticleWorkspace } from '../../features/editor/ArticleWorkspace';
+import {
+  ArticleWorkspace,
+  type ControlledFullDocDraft,
+} from '../../features/editor/ArticleWorkspace';
 import {
   useArticleReviewState,
   type AskAgentRequest,
@@ -188,6 +191,7 @@ export default function ShellSideNavWorkbench({
     executionModeRef: store.executionModeRef,
     maxLoopSteps: store.maxLoopSteps,
     persistProject: store.persistProject,
+    mutateDocument: store.mutateDocument,
     persistTurns: store.persistTurns,
     setCompareBaseId: store.setCompareBaseId,
     setCompareTargetId: store.setCompareTargetId,
@@ -271,6 +275,10 @@ export default function ShellSideNavWorkbench({
     [engine, handleGatewayError, rescanAfterChange, showToast, store.autoRescan.afterEnginePatch],
   );
 
+  const [fullDocDraftByDoc, setFullDocDraftByDoc] = useState<
+    Record<string, ControlledFullDocDraft>
+  >({});
+
   const review = useArticleReviewState({
     doc: activeDoc,
     revision: headRevision,
@@ -281,6 +289,43 @@ export default function ShellSideNavWorkbench({
     onAskAgent: (req) => askAgentRef.current(req),
     onPatchViaEngine: handlePatchSelectedViaEngine,
   });
+
+  const activeFullDocDraft = activeDoc ? (fullDocDraftByDoc[activeDoc.id] ?? null) : null;
+  const hasUnsavedFullDocDraft = Boolean(
+    activeDoc &&
+    headRevision &&
+    activeFullDocDraft?.isEditing &&
+    activeFullDocDraft.draftText !== headRevision.content,
+  );
+  const hasUnsavedInlineEdit = Boolean(
+    review.editing && review.editing.draft.trim() !== review.editing.original.trim(),
+  );
+  const hasAnyUnsavedEdit = hasUnsavedFullDocDraft || hasUnsavedInlineEdit;
+
+  useEffect(() => {
+    if (!hasAnyUnsavedEdit) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasAnyUnsavedEdit]);
+
+  const setActiveFullDocDraft = useCallback(
+    (docId: string, next: ControlledFullDocDraft | null) => {
+      setFullDocDraftByDoc((prev) => {
+        if (!next) {
+          if (!(docId in prev)) return prev;
+          const copy = { ...prev };
+          delete copy[docId];
+          return copy;
+        }
+        return { ...prev, [docId]: next };
+      });
+    },
+    [],
+  );
 
   const notesForNums = useCallback(
     (nums: number[]) => {
@@ -294,13 +339,14 @@ export default function ShellSideNavWorkbench({
 
   const sendChatMessage = useCallback(
     (text: string, nums: number[]) => {
+      if (!activeDoc) return;
       void agent.sendAgentMessage(text, {
         contextNums: nums,
         contextNotes: notesForNums(nums),
       });
       setChatContextNums([]);
     },
-    [agent, notesForNums],
+    [activeDoc, agent, notesForNums],
   );
 
   const askAgentRef = useRef<(req: AskAgentRequest) => void>(() => undefined);
@@ -361,6 +407,31 @@ export default function ShellSideNavWorkbench({
     return true;
   };
 
+  const confirmDiscardUnsaved = (afterConfirm: () => void) => {
+    if (!hasAnyUnsavedEdit) {
+      afterConfirm();
+      return;
+    }
+    confirmDialog.show({
+      title: '放弃未保存的正文修改？',
+      description: '当前文稿有尚未保存的编辑草稿，继续操作将丢弃这些未保存修改。',
+      actionLabel: '放弃修改并继续',
+      onAction: () => {
+        confirmDialog.hide();
+        if (activeDoc) {
+          setActiveFullDocDraft(activeDoc.id, null);
+        }
+        review.cancelEdit();
+        afterConfirm();
+      },
+    });
+  };
+
+  const guardNavigation = (afterGuard: () => void) => {
+    if (!guardSwitch()) return;
+    confirmDiscardUnsaved(afterGuard);
+  };
+
   const handleLogout = async () => {
     await logoutSession().catch(() => undefined);
     await onCapabilitiesRefresh();
@@ -392,12 +463,18 @@ export default function ShellSideNavWorkbench({
       isDirtyActiveFile={store.isDirtyAgainstDisk}
       isAgentRunning={agent.isAgentRunning}
       onSelectFile={(path) => {
-        if (!guardSwitch()) return;
-        void store.openFolderFile(path);
-        setIsTreeDrawerOpen(false);
+        if (path === activeMeta.activeFilePath) {
+          setIsTreeDrawerOpen(false);
+          return;
+        }
+        guardNavigation(() => {
+          void store.openFolderFile(path);
+          setIsTreeDrawerOpen(false);
+        });
       }}
       onRefresh={() => void store.fs.refreshTree(activeMeta)}
       onGrantPermission={() => {
+        if (!guardSwitch()) return;
         void store.fs.grantPermission(activeMeta).then((ok) => {
           if (ok) void store.switchProject(activeMeta.id);
         });
@@ -414,6 +491,7 @@ export default function ShellSideNavWorkbench({
     permission: store.fs.permission,
     isDirtyAgainstDisk: store.isDirtyAgainstDisk,
     onGrantPermission: () => {
+      if (!guardSwitch()) return;
       void store.fs.grantPermission(activeMeta).then((ok) => {
         if (ok) void store.switchProject(activeMeta.id);
       });
@@ -479,6 +557,7 @@ export default function ShellSideNavWorkbench({
     <AgentChatPanel
       turns={store.turns}
       book={store.chatBook}
+      hasActiveDocument={Boolean(activeDoc)}
       isHistoryOpen={isChatHistoryOpen}
       onCloseHistory={() => setIsChatHistoryOpen(false)}
       onNewThread={store.newChatThread}
@@ -563,39 +642,49 @@ export default function ShellSideNavWorkbench({
             onToggleGroup={store.toggleProjectGroupCollapsed}
             onMoveProjectToGroup={store.moveProjectToGroup}
             onNewProject={() => {
-              if (!guardSwitch()) return;
-              setIsNewProjectOpen(true);
+              guardNavigation(() => setIsNewProjectOpen(true));
             }}
             onNewQuickDoc={() => {
-              if (!guardSwitch()) return;
-              void store.createManualProject('未命名文稿', '').then(() => {
-                setSection('article');
+              guardNavigation(() => {
+                void store.createManualProject('未命名文稿', '').then(() => {
+                  setSection('article');
+                });
               });
             }}
             onNewSessionInGroup={(groupId) => {
-              if (!guardSwitch()) return;
-              const existingCount = store.projectMetas.filter(
-                (p) => store.projectGroupMap[p.id] === groupId,
-              ).length;
-              void store.createManualProject(`会话 ${existingCount + 1}`, '').then((created) => {
-                store.moveProjectToGroup(created.id, groupId);
-                setSection('article');
+              guardNavigation(() => {
+                const existingCount = store.projectMetas.filter(
+                  (p) => store.projectGroupMap[p.id] === groupId,
+                ).length;
+                void store.createManualProject(`会话 ${existingCount + 1}`, '').then((created) => {
+                  store.moveProjectToGroup(created.id, groupId);
+                  setSection('article');
+                });
               });
             }}
             onSwitchProject={(id) => {
-              if (!guardSwitch()) return;
-              void store.switchProject(id);
+              if (id === activeMeta.id) return;
+              guardNavigation(() => {
+                void store.switchProject(id);
+              });
             }}
             onRenameProject={(proj) => setRenamingProject({ id: proj.id, title: proj.title })}
             onDeleteProject={(id) => {
               if (!guardSwitch()) return;
-              void store.removeProject(id).then(() => {
-                showToast({ body: '已移除项目', uniqueID: 'del-proj' });
-              });
+              const remove = () => {
+                void store.removeProject(id).then(() => {
+                  showToast({ body: '已移除项目', uniqueID: 'del-proj' });
+                });
+              };
+              if (id === activeMeta.id) {
+                confirmDiscardUnsaved(remove);
+              } else {
+                remove();
+              }
             }}
             onOpenSettings={openSettings}
             onRequireLogin={onRequireLogin}
-            onOpenAdmin={onOpenAdmin}
+            onOpenAdmin={onOpenAdmin ? () => guardNavigation(() => onOpenAdmin()) : undefined}
           />
         }
       >
@@ -642,6 +731,8 @@ export default function ShellSideNavWorkbench({
                   isFolderProject={isFolderProject}
                   isInspectorOpen={isInspectorOpen}
                   review={review}
+                  fullDocDraft={activeFullDocDraft}
+                  onFullDocDraftChange={(next) => setActiveFullDocDraft(activeDoc.id, next)}
                   diskSyncControl={diskSyncControl}
                   diskSyncBar={diskSyncBanner}
                   onOpenTreeDrawer={() => setIsTreeDrawerOpen(true)}
@@ -730,13 +821,23 @@ export default function ShellSideNavWorkbench({
                           baseRevisionId={store.compareBaseId}
                           targetRevisionId={store.compareTargetId}
                           diskContent={store.fs.diskContent}
+                          isBusy={isLocked}
                           onChangeCompare={(baseId, targetId) => {
                             store.setCompareBaseId(baseId);
                             store.setCompareTargetId(targetId);
                           }}
                           onRevertHunk={(revertedContent, label) => {
-                            store.commitUserEdit(revertedContent, label, 'hunk-revert');
-                            showToast({ body: `已完成${label}`, uniqueID: 'hunk-revert' });
+                            if (isLocked) return;
+                            const res = store.commitUserEdit(revertedContent, label, 'hunk-revert');
+                            if (!res) return;
+                            void res.saved.then((ok) => {
+                              if (!ok) return;
+                              if (store.autoRescan.afterManualEdit) {
+                                rescanAfterChange(`已完成${label}`);
+                                return;
+                              }
+                              showToast({ body: `已完成${label}`, uniqueID: 'hunk-revert' });
+                            });
                           }}
                         />
                       )}
@@ -744,7 +845,9 @@ export default function ShellSideNavWorkbench({
                       {section === 'history' && (
                         <CommitGraphPanel
                           project={activeDoc}
+                          isBusy={isLocked}
                           onRestoreRevision={(revId) => {
+                            if (isLocked) return;
                             const tag = formatVersionTag({ id: revId }, versionMap);
                             store.checkout(revId);
                             showToast({ body: `已恢复当前正文至 ${tag}`, uniqueID: 'restore-ver' });
@@ -758,14 +861,24 @@ export default function ShellSideNavWorkbench({
                             if (isMobileViewport) setMobileTab('diff');
                           }}
                           onImportProjectBundle={(imported) => {
-                            if (!guardSwitch()) return;
-                            void store.importBundle(imported).then((res) => {
-                              showToast({ body: res.message, uniqueID: 'import-res' });
+                            guardNavigation(() => {
+                              void store.importBundle(imported).then((res) => {
+                                showToast({ body: res.message, uniqueID: 'import-res' });
+                              });
                             });
                           }}
                           onRevertHunk={(revertedContent, label) => {
-                            store.commitUserEdit(revertedContent, label, 'hunk-revert');
-                            showToast({ body: `已完成${label}`, uniqueID: 'hunk-revert-log' });
+                            if (isLocked) return;
+                            const res = store.commitUserEdit(revertedContent, label, 'hunk-revert');
+                            if (!res) return;
+                            void res.saved.then((ok) => {
+                              if (!ok) return;
+                              if (store.autoRescan.afterManualEdit) {
+                                rescanAfterChange(`已完成${label}`);
+                                return;
+                              }
+                              showToast({ body: `已完成${label}`, uniqueID: 'hunk-revert-log' });
+                            });
                           }}
                         />
                       )}
@@ -773,12 +886,10 @@ export default function ShellSideNavWorkbench({
                       {section === 'diagnostics' && (
                         <DiagnosticsDashboard
                           project={activeDoc}
-                          onUpdateKnownEntities={(entities) =>
-                            store.updateKnownEntities(
-                              entities,
-                              isFolderProject ? 'file' : 'project',
-                            )
-                          }
+                          isFolderProject={isFolderProject}
+                          sharedEntities={activeMeta.sharedEntities}
+                          fileEntities={activeDoc.fileEntities}
+                          onUpdateEntities={store.updateKnownEntities}
                         />
                       )}
                     </>
@@ -827,9 +938,17 @@ export default function ShellSideNavWorkbench({
           <MobileBottomNav
             activeTab={mobileTab}
             onSelectTab={(tab) => {
+              if (tab === mobileTab) return;
+              if (tab === 'diff' || tab === 'history') {
+                confirmDiscardUnsaved(() => {
+                  setMobileTab(tab);
+                  setSection(tab);
+                });
+                return;
+              }
               setMobileTab(tab);
-              if (tab === 'article' || tab === 'diff' || tab === 'history') {
-                setSection(tab);
+              if (tab === 'article') {
+                setSection('article');
               }
             }}
           />
@@ -877,6 +996,7 @@ export default function ShellSideNavWorkbench({
           onChangeAutoRescan={store.changeAutoRescan}
           onUpdateProjectMeta={store.updateProjectMeta}
           onGrantFsPermission={async () => {
+            if (!guardSwitch()) return;
             const ok = await store.fs.grantPermission(activeMeta);
             if (ok) await store.switchProject(activeMeta.id);
           }}

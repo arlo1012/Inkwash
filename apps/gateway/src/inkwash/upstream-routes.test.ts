@@ -6,6 +6,7 @@ function config(apiKey: string) {
   return loadGatewayConfig({
     NODE_ENV: 'test',
     AUTH_REQUIRED: 'false',
+    DEFAULT_BILLING_ENABLED: 'false',
     SESSION_SECRET: '0123456789abcdef0123456789abcdef',
     INKWASH_UPSTREAM_BASE_URL: 'https://upstream.example.test',
     INKWASH_API_KEY: apiKey,

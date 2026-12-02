@@ -16,8 +16,22 @@ export interface SpanAlignment {
   range: ParagraphRange | null;
 }
 
+function buildCodePointToUtf16Table(body: string): Uint32Array {
+  const codePoints = Array.from(body);
+  const offsets = new Uint32Array(codePoints.length + 1);
+  let utf16Pos = 0;
+  for (let i = 0; i < codePoints.length; i += 1) {
+    offsets[i] = utf16Pos;
+    utf16Pos += codePoints[i]!.length;
+  }
+  offsets[codePoints.length] = utf16Pos;
+  return offsets;
+}
+
 /**
  * Align exact body character spans from detection responses back to 1-based paragraphs.
+ * Converts Python Unicode code-point offsets (`start_char` / `end_char`) into JS UTF-16
+ * offsets so supplementary characters (emojis, CJK Ext B–I) never shift paragraph spans.
  * Never guesses coordinates when offsets are absent or out of range.
  */
 export function alignSpanToParagraphs(
@@ -27,9 +41,11 @@ export function alignSpanToParagraphs(
   endChar: number | undefined,
 ): SpanAlignment {
   const normalized = content.replace(/\r\n/g, '\n');
+  const cpOffsets = buildCodePointToUtf16Table(body);
   return alignIndexedSpan(
     {
-      bodyLength: body.length,
+      codePointLength: cpOffsets.length - 1,
+      cpOffsets,
       leadingWs: normalized.length - normalized.trimStart().length,
       blocks: parseParagraphs(normalized),
     },
@@ -39,7 +55,8 @@ export function alignSpanToParagraphs(
 }
 
 interface ParagraphSpanIndex {
-  bodyLength: number;
+  codePointLength: number;
+  cpOffsets: Uint32Array;
   leadingWs: number;
   blocks: ParagraphBlock[];
 }
@@ -56,13 +73,13 @@ function alignIndexedSpan(
     !Number.isSafeInteger(endChar) ||
     startChar < 0 ||
     endChar <= startChar ||
-    endChar > index.bodyLength
+    endChar > index.codePointLength
   ) {
     return { aligned: false, paragraphs: [], range: null };
   }
 
-  const absStart = index.leadingWs + startChar;
-  const absEnd = index.leadingWs + endChar;
+  const absStart = index.leadingWs + index.cpOffsets[startChar]!;
+  const absEnd = index.leadingWs + index.cpOffsets[endChar]!;
   let lo = 0;
   let hi = index.blocks.length;
   while (lo < hi) {
@@ -98,8 +115,10 @@ export function alignScanResponse(content: string, raw: RawScanResponse): Aligne
   const body = normalized.trim();
   const blocks = parseParagraphs(normalized);
   const totalParagraphs = blocks.length;
+  const cpOffsets = buildCodePointToUtf16Table(body);
   const index: ParagraphSpanIndex = {
-    bodyLength: body.length,
+    codePointLength: cpOffsets.length - 1,
+    cpOffsets,
     leadingWs: normalized.length - normalized.trimStart().length,
     blocks,
   };

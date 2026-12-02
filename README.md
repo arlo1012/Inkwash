@@ -45,7 +45,7 @@ pnpm dev
 
 1. 在 `.env` 设置 `PUBLIC_BASE_URL` 为浏览器实际访问的站点根地址。使用登录门禁时填写 OAuth 凭据、至少 32 个字符的随机 `SESSION_SECRET`，并设 `AUTH_REQUIRED=true`。生产环境要公开匿名使用时，显式设置 `AUTH_REQUIRED=false` 与 `ALLOW_ANONYMOUS=true`。
 2. 填写自己的 `INKWASH_UPSTREAM_BASE_URL`。密钥可通过 `INKWASH_API_KEY` 提供，或在 `INKWASH_API_KEY_FILE` 填写宿主机普通文件的绝对路径。Compose 将该文件只读挂载到网关的 `/run/secrets/inkwash_api_key`。文件权限需要允许容器内的 `node` 用户读取，推荐单独授予该用户读权限。使用内联密钥时将文件路径留空。
-3. 执行 `docker compose up -d --build`。默认 Web 端口为 18380，可用 `WEB_PORT` 更改。网关只在 Compose 网络内提供服务。请求 `/api/health` 检查本地进程，请求 `/api/capabilities` 查看鉴权和上游配置状态。
+3. 执行 `docker compose up -d --build`。默认 Web 端口绑定在 `127.0.0.1:18380`（容器内非特权 Nginx 监听 `8080`），可用 `WEB_BIND` 与 `WEB_PORT` 更改。网关只在回环和 Compose 网络内提供服务。请求 `/api/health` 检查本地进程，请求 `/api/capabilities` 查看鉴权和上游配置状态。
 
 Nginx 根据实际连接地址重建转发头。Compose 为 Web 容器保留固定地址，网关只信任该地址。如果默认网段与已有网络冲突，成对设置 `INKWASH_PROXY_SUBNET` 和其中的 `INKWASH_PROXY_IP`。宿主机直连模式的 `TRUST_PROXY` 默认为 false。若前面还有独立的 TLS 入口，按其固定来源配置 Nginx real-IP 信任链，并在 TLS 入口设置页面的 HSTS。网关对 HTTPS 站点响应的 HSTS 有效期由 `HSTS_MAX_AGE_SEC` 指定，0 表示关闭。
 

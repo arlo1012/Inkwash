@@ -363,7 +363,12 @@ export function DocumentCanvas({
         anchorPara: compose.from,
         anchorEnd: compose.to,
         node: (
-          <div className="inkwash-balloon" data-kind="compose" data-severity="note" data-active="true">
+          <div
+            className="inkwash-balloon"
+            data-kind="compose"
+            data-severity="note"
+            data-active="true"
+          >
             <header className="inkwash-balloon-head">
               <span className="inkwash-balloon-range">
                 <span className="inkwash-balloon-mark" aria-hidden>
@@ -502,7 +507,8 @@ export function DocumentCanvas({
         style={{ ['--margin-w' as string]: `${marginWidth}px` }}
         onClick={(e) => {
           const t = e.target as HTMLElement;
-          if (!t.closest('.inkwash-rp, .inkwash-margin-slot, .inkwash-margin-pop')) review.clearActive();
+          if (!t.closest('.inkwash-rp, .inkwash-margin-slot, .inkwash-margin-pop'))
+            review.clearActive();
         }}
       >
         <div

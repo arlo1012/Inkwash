@@ -20,6 +20,20 @@ function formatRangeTag(range: ParagraphRange | null, fallback: string): string 
 }
 
 /**
+ * Strips newlines, control chars, Markdown heading markers, backticks, and XML/tag brackets
+ * from untrusted manuscript previews before embedding them into Agent diagnostic prompts.
+ */
+export function sanitizePromptPreview(raw: string | null | undefined, maxLen = 160): string {
+  if (!raw) return '';
+  return raw
+    .replace(/\p{Cc}+/gu, ' ')
+    .replace(/[`<>]/gu, (ch) => (ch === '<' ? '＜' : ch === '>' ? '＞' : '＇'))
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+/**
  * Formats a concise, structured Chinese diagnostic report to feed directly back into
  * the chat Agent context without bloating context with raw JSON noise.
  */
@@ -51,13 +65,14 @@ export function formatScanFeedbackForAgent(report: ScanReport): string {
         spot.range,
         spot.kind === 'window' ? `窗#${spot.windowIndex}` : `段#${spot.paraIndex}`,
       );
+      const safePreview = sanitizePromptPreview(spot.preview, 160);
+      const safeLabel = sanitizePromptPreview(spot.label, 48);
       if (spot.kind === 'window') {
-        lines.push(
-          `  · [${loc}] ${spot.label} (ai=${spot.aiProb.toFixed(3)})：「${spot.preview}」`,
-        );
+        lines.push(`  · [${loc}] ${safeLabel} (ai=${spot.aiProb.toFixed(3)})：「${safePreview}」`);
       } else {
+        const safeCategory = sanitizePromptPreview(spot.category, 32);
         lines.push(
-          `  · [${loc}] 病灶「${spot.label}」(${spot.category}, ai=${spot.aiProb.toFixed(3)})：「${spot.preview}」`,
+          `  · [${loc}] 病灶「${safeLabel}」(${safeCategory}, ai=${spot.aiProb.toFixed(3)})：「${safePreview}」`,
         );
       }
     }

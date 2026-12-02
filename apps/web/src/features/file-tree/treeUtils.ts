@@ -1,3 +1,4 @@
+import { naturalKey } from '../../infra/fs/localFs';
 import type { FsNode } from '../../infra/fs/types';
 import type { FileScanBadge } from '../workspace/hooks/useWorkspaceStore';
 
@@ -39,8 +40,10 @@ export function getFileBadge(
 }
 
 export function compareNaturalNames(a: string, b: string): number {
-  const cmp = NATURAL_COLLATOR.compare(a, b);
+  const cmp = NATURAL_COLLATOR.compare(naturalKey(a), naturalKey(b));
   if (cmp !== 0) return cmp;
+  const fallback = NATURAL_COLLATOR.compare(a, b);
+  if (fallback !== 0) return fallback;
   return a < b ? -1 : a > b ? 1 : 0;
 }
 

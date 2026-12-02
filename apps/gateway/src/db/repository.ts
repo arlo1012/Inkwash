@@ -1,31 +1,133 @@
-import type {
-  AdminModelConfig,
-  AdminModelUpsert,
-  AdminOverview,
-  AdminUserItem,
-  AuthUser,
-  CallLogItem,
-  CallLogStatus,
-  CheckinResponse,
-  CreditLedgerItem,
-  CreditsPolicySettings,
-  CreditsSummary,
-  EngineOperation,
-  PublicModelInfo,
-  TokenSource,
-  UserRole,
-  UserStatus,
+import { z } from 'zod';
+import {
+  AdminSystemLimitsSchema,
+  HttpUrlWithoutCredsSchema,
+  type AccountOverview,
+  type AdminModelConfig,
+  type AdminModelUpsert,
+  type AdminOverview,
+  type AdminSystemLimits,
+  type AdminUserItem,
+  type AuthUser,
+  type CallLogItem,
+  type CallLogStatus,
+  type CheckinResponse,
+  type CreditLedgerItem,
+  type CreditsPolicySettings,
+  type CreditsSummary,
+  type EngineOperation,
+  type PublicModelInfo,
+  type SensitiveWordCategory,
+  type SensitiveWordCreate,
+  type SensitiveWordImport,
+  type SensitiveWordItem,
+  type SensitiveWordPolicy,
+  type SensitiveWordSeverity,
+  type SensitiveWordStats,
+  type SensitiveWordUpdate,
+  type TokenSource,
+  type UserRole,
+  type UserStatus,
 } from '@inkwash/core';
+
+export interface StoredOAuthProviderConfig {
+  enabled: boolean;
+  clientId: string;
+  clientSecretEncrypted: string | null;
+  redirectUri: string;
+  minTrustLevel?: number;
+}
+
+export interface StoredTurnstileConfig {
+  enabled: boolean;
+  siteKey: string;
+  secretKeyEncrypted: string | null;
+  protectLogin: boolean;
+  protectCheckin: boolean;
+}
+
+export interface StoredSystemConfig {
+  publicBaseUrl: string;
+  allowedOrigins: string[];
+  authRequired: boolean;
+  sessionTtlSec: number;
+  allowedUsers: string[];
+  adminUsers: string[];
+  passcodeEnabled: boolean;
+  passcodeHashHex: string | null;
+  passcodeDisplayName: string;
+  oauth: {
+    google: StoredOAuthProviderConfig;
+    linuxdo: StoredOAuthProviderConfig;
+    github: StoredOAuthProviderConfig;
+  };
+  turnstile?: StoredTurnstileConfig;
+  limits: AdminSystemLimits;
+}
+
+const StoredOAuthProviderConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  clientId: z.string().default(''),
+  clientSecretEncrypted: z.string().nullable().default(null),
+  redirectUri: z.string().default(''),
+  minTrustLevel: z.number().int().min(0).max(4).optional(),
+});
+
+const StoredTurnstileConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  siteKey: z.string().default(''),
+  secretKeyEncrypted: z.string().nullable().default(null),
+  protectLogin: z.boolean().default(true),
+  protectCheckin: z.boolean().default(true),
+});
+
+export const StoredSystemConfigSchema: z.ZodType<StoredSystemConfig> = z.object({
+  publicBaseUrl: HttpUrlWithoutCredsSchema,
+  allowedOrigins: z.array(z.string()).default([]),
+  authRequired: z.boolean().default(false),
+  sessionTtlSec: z.number().int().min(300).max(2592000).default(604800),
+  allowedUsers: z.array(z.string()).default([]),
+  adminUsers: z.array(z.string()).default([]),
+  passcodeEnabled: z.boolean().default(false),
+  passcodeHashHex: z.string().nullable().default(null),
+  passcodeDisplayName: z.string().default('站点管理员'),
+  oauth: z.object({
+    google: StoredOAuthProviderConfigSchema,
+    linuxdo: StoredOAuthProviderConfigSchema,
+    github: StoredOAuthProviderConfigSchema,
+  }),
+  turnstile: StoredTurnstileConfigSchema.optional(),
+  limits: AdminSystemLimitsSchema,
+});
+
+export interface CallSettlementSpec {
+  userId: string;
+  reservedCredits: number;
+  desiredCredits: number;
+  note: string;
+}
+
+export interface SettledCallResult {
+  logId: number;
+  creditsCharged: number;
+  balanceAfter: number | null;
+}
+
+export interface RuntimeSecretsRecord {
+  sessionSecret: string;
+}
 
 export class RepositoryError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly details?: Record<string, unknown>;
 
-  constructor(message: string, status: number, code: string) {
+  constructor(message: string, status: number, code: string, details?: Record<string, unknown>) {
     super(message);
     this.name = 'RepositoryError';
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -94,6 +196,35 @@ export interface PagedResult<T> {
   total: number;
 }
 
+export interface SensitiveWordFilter {
+  query?: string;
+  category?: SensitiveWordCategory;
+  severity?: SensitiveWordSeverity;
+  enabled?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export interface ActiveSensitiveWordEntry {
+  word: string;
+  wordNormalized: string;
+  category: SensitiveWordCategory;
+  severity: SensitiveWordSeverity;
+}
+
+export interface SensitiveWordsFingerprint {
+  count: number;
+  maxUpdatedAt: string | null;
+}
+
+export function normalizeSensitiveWord(raw: string): string {
+  return raw
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+    .toLowerCase();
+}
+
 export function getShanghaiDateString(date: Date = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai',
@@ -152,10 +283,7 @@ export function toAdminModelConfig(model: DbModelRecord): AdminModelConfig {
   };
 }
 
-export function computeCheckinReward(
-  streakDays: number,
-  policy: CreditsPolicySettings,
-): number {
+export function computeCheckinReward(streakDays: number, policy: CreditsPolicySettings): number {
   const raw =
     policy.dailyCheckinCredits + Math.max(0, streakDays - 1) * policy.dailyCheckinStreakBonus;
   const maxReward = Math.max(policy.dailyCheckinCredits, policy.dailyCheckinMaxCredits);
@@ -169,13 +297,20 @@ export interface GatewayRepository {
   ensureUser(user: AuthUser, isEnvAdmin: boolean): Promise<UserRecord>;
   getUserById(userId: string): Promise<UserRecord | null>;
   listUsers(filter?: UserFilter): Promise<PagedResult<AdminUserItem>>;
-  updateUser(
-    userId: string,
-    patch: { role?: UserRole; status?: UserStatus },
-  ): Promise<UserRecord>;
+  updateUser(userId: string, patch: { role?: UserRole; status?: UserStatus }): Promise<UserRecord>;
 
   getAccountSummary(userId: string): Promise<CreditsSummary | null>;
   performDailyCheckin(userId: string): Promise<CheckinResponse>;
+  reserveCredits(
+    userId: string,
+    credits: number,
+    reservationId: string,
+    note: string,
+  ): Promise<{ reserved: number; balanceAfter: number }>;
+  settleReservedCall(
+    entry: CallLogInput,
+    settlement?: CallSettlementSpec,
+  ): Promise<SettledCallResult>;
   chargeUsage(
     userId: string,
     credits: number,
@@ -188,11 +323,29 @@ export interface GatewayRepository {
     note: string,
     actorUserId: string,
   ): Promise<{ balanceAfter: number }>;
-  listLedger(userId: string, limit?: number, offset?: number): Promise<PagedResult<CreditLedgerItem>>;
+  listLedger(
+    userId: string,
+    limit?: number,
+    offset?: number,
+  ): Promise<PagedResult<CreditLedgerItem>>;
 
   recordCallLog(entry: CallLogInput): Promise<number>;
   listCallLogs(filter?: CallLogFilter): Promise<PagedResult<CallLogItem>>;
   getAdminOverview(): Promise<AdminOverview>;
+  getAccountOverview(userId: string): Promise<AccountOverview | null>;
+
+  listSensitiveWords(filter?: SensitiveWordFilter): Promise<PagedResult<SensitiveWordItem>>;
+  getSensitiveWordStats(): Promise<Omit<SensitiveWordStats, 'cache'>>;
+  listActiveSensitiveWords(): Promise<ActiveSensitiveWordEntry[]>;
+  getSensitiveWordsFingerprint(): Promise<SensitiveWordsFingerprint>;
+  createSensitiveWord(input: SensitiveWordCreate & { source?: string }): Promise<SensitiveWordItem>;
+  bulkImportSensitiveWords(
+    input: SensitiveWordImport,
+  ): Promise<{ inserted: number; skipped: number; total: number }>;
+  updateSensitiveWord(id: number, patch: SensitiveWordUpdate): Promise<SensitiveWordItem>;
+  deleteSensitiveWord(id: number): Promise<void>;
+  getSensitiveWordPolicy(): Promise<SensitiveWordPolicy>;
+  updateSensitiveWordPolicy(patch: Partial<SensitiveWordPolicy>): Promise<SensitiveWordPolicy>;
 
   listModels(includeDisabled?: boolean): Promise<DbModelRecord[]>;
   getModelById(id: string): Promise<DbModelRecord | null>;
@@ -206,4 +359,9 @@ export interface GatewayRepository {
 
   getCreditsPolicy(): Promise<CreditsPolicySettings>;
   updateCreditsPolicy(patch: Partial<CreditsPolicySettings>): Promise<CreditsPolicySettings>;
+
+  getExistingRuntimeSecrets?(): Promise<RuntimeSecretsRecord | null>;
+  getOrInitRuntimeSecrets(seedSecret?: string): Promise<RuntimeSecretsRecord>;
+  getStoredSystemConfig(): Promise<StoredSystemConfig | null>;
+  saveStoredSystemConfig(value: StoredSystemConfig): Promise<StoredSystemConfig>;
 }

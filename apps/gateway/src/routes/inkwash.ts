@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
 import {
   calculateTokenCredits,
   estimateTokens,
@@ -11,20 +12,47 @@ import {
   type EngineOperation,
   type UsageBillingSummary,
 } from '@inkwash/core';
-import { isAdminUser, isEnvAdminUser, type GatewayConfig } from '../config.js';
+import { isAdminUser, isLocalDevAuthBypass } from '../config.js';
 import { RepositoryError, type DbModelRecord, type GatewayRepository } from '../db/repository.js';
 import { getInkwashActor, ensureInkwashActor } from '../inkwash/actor.js';
 import type { RewriteJobManager } from '../inkwash/jobs.js';
 import type { ModelRouter, ResolvedModelRunner } from '../inkwash/model-router.js';
 import { TaskCancelledError, TaskQueueFullError } from '../inkwash/task-queue.js';
 import { UpstreamError, type UpstreamUsage } from '../inkwash/upstream.js';
+import type { RuntimeConfigManager } from '../runtime-config.js';
 import {
   enforceRateLimit,
   requireInkwashSession,
+  resolveActiveDbUser,
   type SlidingWindowLimiter,
 } from '../security/middleware.js';
+import type { SensitiveWordCache } from '../security/sensitive-words.js';
 
 const OPERATION_ID = /^[A-Za-z0-9_-]{8,64}$/;
+
+const SensitiveCheckBodySchema = z.object({
+  text: z.string().min(1).max(60000),
+});
+
+interface PreparedTextEnvelope {
+  sensitiveText: string;
+  estimateText: string;
+  inputChars: number;
+}
+
+function buildTextEnvelope(
+  primarySegments: readonly string[],
+  contextSegments: readonly string[] = [],
+): PreparedTextEnvelope {
+  const nonEmptyContext = contextSegments.filter((seg) => seg.length > 0);
+  const allSegments = [...nonEmptyContext, ...primarySegments];
+  const estimateText = allSegments.join('\n\n');
+  return {
+    sensitiveText: allSegments.join('\n\uFFFC\n'),
+    estimateText,
+    inputChars: estimateText.length,
+  };
+}
 
 export async function withClientSignal<T>(
   request: FastifyRequest,
@@ -61,11 +89,12 @@ function classifyError(err: unknown): { status: number; code: string; message: s
 
 export function registerInkwashRoutes(
   app: FastifyInstance,
-  config: GatewayConfig,
+  runtimeConfig: RuntimeConfigManager,
   limiter: SlidingWindowLimiter,
   modelRouter: ModelRouter,
   jobs: RewriteJobManager,
   repository: GatewayRepository,
+  sensitiveWordCache: SensitiveWordCache,
 ): void {
   const handleError = (err: unknown, reply: FastifyReply) => {
     const info = classifyError(err);
@@ -80,20 +109,20 @@ export function registerInkwashRoutes(
     reply: FastifyReply,
     operation: EngineOperation,
     requestedModelId: string | undefined,
-    inputTextForEstimate: string,
+    envelope: PreparedTextEnvelope,
+    reservationId: string,
   ): Promise<{
     runner: ResolvedModelRunner;
     billingEnabled: boolean;
+    reservedCredits: number;
     inputChars: number;
     estimatedInputTokens: number;
   } | null> {
     let isAdmin = false;
-    let currentBalance: number | null = null;
     if (req.authUser) {
-      const userRecord = await repository.ensureUser(
-        req.authUser,
-        isEnvAdminUser(req.authUser, config.adminUsers),
-      );
+      const config = runtimeConfig.current();
+      const allowLocalDev = isLocalDevAuthBypass(config);
+      const userRecord = await resolveActiveDbUser(repository, req.authUser);
       if (userRecord.status === 'disabled') {
         void reply.code(403).send({
           error: '当前账号已被禁用，请联系管理员',
@@ -101,8 +130,30 @@ export function registerInkwashRoutes(
         });
         return null;
       }
-      isAdmin = isAdminUser(req.authUser, config.adminUsers, userRecord.role);
-      currentBalance = userRecord.creditBalance;
+      isAdmin = isAdminUser(req.authUser, config.adminUsers, userRecord.role, allowLocalDev);
+    }
+
+    await sensitiveWordCache.ensureFresh();
+    const swPolicy = sensitiveWordCache.getPolicy();
+    const shouldEnforceSensitive =
+      swPolicy.enabled &&
+      (operation === 'scan' ? swPolicy.enforceOnScan : swPolicy.enforceOnRewrite);
+    if (shouldEnforceSensitive) {
+      const swResult = sensitiveWordCache.check(envelope.sensitiveText, { maxMatches: 10 });
+      if (swResult.blocked) {
+        const blockMatches = swResult.matches.filter((m) => m.severity === 'block');
+        const previewSource = blockMatches.length > 0 ? blockMatches : swResult.matches;
+        const preview = previewSource
+          .slice(0, 3)
+          .map((m) => m.word)
+          .join('」「');
+        void reply.code(422).send({
+          error: `正文命中敏感词拦截规则（共 ${swResult.totalHits} 处，含「${preview}」），请修改后重试`,
+          code: 'SENSITIVE_WORD_BLOCKED',
+          matches: swResult.matches,
+        });
+        return null;
+      }
     }
 
     const runner = await modelRouter.resolve(requestedModelId, {
@@ -110,11 +161,19 @@ export function registerInkwashRoutes(
       operation,
     });
     const policy = await repository.getCreditsPolicy();
-    const estimatedInputTokens = estimateTokens(inputTextForEstimate);
+    if (policy.billingEnabled && !req.authUser) {
+      void reply.code(401).send({
+        error: '请先登录后再使用此服务',
+        code: 'AUTH_REQUIRED',
+      });
+      return null;
+    }
 
-    if (req.authUser && policy.billingEnabled && currentBalance !== null) {
-      const estOutputTokens =
-        operation === 'scan' ? 0 : Math.ceil(estimatedInputTokens * 0.8);
+    const estimatedInputTokens = estimateTokens(envelope.estimateText);
+    let reservedCredits = 0;
+
+    if (req.authUser && policy.billingEnabled) {
+      const estOutputTokens = operation === 'scan' ? 0 : Math.ceil(estimatedInputTokens * 0.8);
       const requiredCredits = calculateTokenCredits({
         operation,
         inputTokens: estimatedInputTokens,
@@ -122,31 +181,53 @@ export function registerInkwashRoutes(
         rates: runner.model,
         billingEnabled: true,
       });
-      if (currentBalance < requiredCredits) {
-        void reply.code(402).send({
-          error: `积分不足：预计至少需要 ${requiredCredits} 积分，当前余额 ${currentBalance} 积分`,
-          code: 'INSUFFICIENT_CREDITS',
-          requiredCredits,
-          balance: currentBalance,
-        });
-        return null;
+      if (requiredCredits > 0) {
+        try {
+          const reserved = await repository.reserveCredits(
+            req.authUser.id,
+            requiredCredits,
+            reservationId,
+            `${runner.model.name} · ${operation} 预占`,
+          );
+          reservedCredits = reserved.reserved;
+        } catch (err) {
+          if (err instanceof RepositoryError && err.code === 'INSUFFICIENT_CREDITS') {
+            void reply.code(402).send({
+              error: err.message,
+              code: err.code,
+              ...(err.details ?? {}),
+            });
+            return null;
+          }
+          if (err instanceof RepositoryError && err.code === 'ACCOUNT_DISABLED') {
+            void reply.code(403).send({
+              error: err.message,
+              code: err.code,
+            });
+            return null;
+          }
+          throw err;
+        }
       }
     }
 
     return {
       runner,
       billingEnabled: policy.billingEnabled,
-      inputChars: inputTextForEstimate.length,
+      reservedCredits,
+      inputChars: envelope.inputChars,
       estimatedInputTokens,
     };
   }
 
   async function settleSuccess(params: {
     requestId: string;
-    req: FastifyRequest;
+    userId: string | null;
+    clientIp: string | null;
     model: DbModelRecord;
     operation: EngineOperation;
     billingEnabled: boolean;
+    reservedCredits: number;
     inputChars: number;
     outputText: string;
     estimatedInputTokens: number;
@@ -161,8 +242,8 @@ export function registerInkwashRoutes(
       (params.operation === 'scan' ? 0 : estimateTokens(params.outputText));
     const totalTokens = inputTokens + outputTokens;
 
-    const creditsCharged =
-      params.req.authUser && params.billingEnabled
+    const desiredCredits =
+      params.userId && params.billingEnabled
         ? calculateTokenCredits({
             operation: params.operation,
             inputTokens,
@@ -172,45 +253,50 @@ export function registerInkwashRoutes(
           })
         : 0;
 
+    let creditsCharged = desiredCredits;
     let balanceAfter: number | null = null;
     try {
-      const logId = await repository.recordCallLog({
-        requestId: params.requestId,
-        userId: params.req.authUser?.id ?? null,
-        modelId: params.model.id,
-        modelName: params.model.name,
-        operation: params.operation,
-        status: 'ok',
-        httpStatus: 200,
-        errorCode: null,
-        inputChars: params.inputChars,
-        outputChars: params.outputText.length,
-        inputTokens,
-        outputTokens,
-        totalTokens,
-        tokenSource,
-        creditsCharged,
-        queueWaitMs: params.queueWaitMs,
-        elapsedMs: params.elapsedMs,
-        upstreamVersion: null,
-        clientIp: params.req.ip ?? null,
-      });
-      if (params.req.authUser && creditsCharged > 0) {
-        const charged = await repository.chargeUsage(
-          params.req.authUser.id,
-          creditsCharged,
-          String(logId),
-          `${params.model.name} · ${params.operation} (${totalTokens} tokens)`,
-        );
-        balanceAfter = charged.balanceAfter;
-      } else if (params.req.authUser) {
-        const u = await repository.getUserById(params.req.authUser.id);
+      const settled = await repository.settleReservedCall(
+        {
+          requestId: params.requestId,
+          userId: params.userId,
+          modelId: params.model.id,
+          modelName: params.model.name,
+          operation: params.operation,
+          status: 'ok',
+          httpStatus: 200,
+          errorCode: null,
+          inputChars: params.inputChars,
+          outputChars: params.outputText.length,
+          inputTokens,
+          outputTokens,
+          totalTokens,
+          tokenSource,
+          creditsCharged: desiredCredits,
+          queueWaitMs: params.queueWaitMs,
+          elapsedMs: params.elapsedMs,
+          upstreamVersion: null,
+          clientIp: params.clientIp,
+        },
+        params.userId && (params.reservedCredits > 0 || desiredCredits > 0)
+          ? {
+              userId: params.userId,
+              reservedCredits: params.reservedCredits,
+              desiredCredits,
+              note: `${params.model.name} · ${params.operation} (${totalTokens} tokens)`,
+            }
+          : undefined,
+      );
+      creditsCharged = settled.creditsCharged;
+      balanceAfter = settled.balanceAfter;
+      if (params.userId && balanceAfter === null) {
+        const u = await repository.getUserById(params.userId);
         balanceAfter = u?.creditBalance ?? null;
       }
     } catch (err) {
       app.log.warn(
         { err: err instanceof Error ? err.message : String(err), requestId: params.requestId },
-        'Failed to record usage log or deduct credits',
+        'Failed to record usage log or settle reserved credits',
       );
     }
 
@@ -227,44 +313,66 @@ export function registerInkwashRoutes(
 
   async function recordFailure(params: {
     requestId: string;
-    req: FastifyRequest;
+    userId: string | null;
+    clientIp: string | null;
     model: DbModelRecord;
     operation: EngineOperation;
+    reservedCredits: number;
     inputChars: number;
     estimatedInputTokens: number;
-    err: unknown;
+    err?: unknown;
+    httpStatus?: number;
+    errorCode?: string | null;
+    queueWaitMs?: number;
     elapsedMs?: number;
   }): Promise<void> {
-    const info = classifyError(params.err);
+    const info = params.err
+      ? classifyError(params.err)
+      : {
+          status: params.httpStatus ?? 500,
+          code: params.errorCode ?? 'JOB_FAILED',
+          message: '',
+        };
     const status = info.code === 'REQUEST_CANCELLED' ? 'cancelled' : 'error';
     try {
-      await repository.recordCallLog({
-        requestId: params.requestId,
-        userId: params.req.authUser?.id ?? null,
-        modelId: params.model.id,
-        modelName: params.model.name,
-        operation: params.operation,
-        status,
-        httpStatus: info.status,
-        errorCode: info.code,
-        inputChars: params.inputChars,
-        outputChars: 0,
-        inputTokens: params.estimatedInputTokens,
-        outputTokens: 0,
-        totalTokens: params.estimatedInputTokens,
-        tokenSource: 'estimated',
-        creditsCharged: 0,
-        queueWaitMs: 0,
-        elapsedMs: params.elapsedMs ?? 0,
-        upstreamVersion: null,
-        clientIp: params.req.ip ?? null,
-      });
+      await repository.settleReservedCall(
+        {
+          requestId: params.requestId,
+          userId: params.userId,
+          modelId: params.model.id,
+          modelName: params.model.name,
+          operation: params.operation,
+          status,
+          httpStatus: info.status,
+          errorCode: info.code,
+          inputChars: params.inputChars,
+          outputChars: 0,
+          inputTokens: params.estimatedInputTokens,
+          outputTokens: 0,
+          totalTokens: params.estimatedInputTokens,
+          tokenSource: 'estimated',
+          creditsCharged: 0,
+          queueWaitMs: params.queueWaitMs ?? 0,
+          elapsedMs: params.elapsedMs ?? 0,
+          upstreamVersion: null,
+          clientIp: params.clientIp,
+        },
+        params.userId && params.reservedCredits > 0
+          ? {
+              userId: params.userId,
+              reservedCredits: params.reservedCredits,
+              desiredCredits: 0,
+              note: `${params.model.name} · ${params.operation} 退回预占`,
+            }
+          : undefined,
+      );
     } catch {
       // Do not mask primary request error
     }
   }
 
   app.get('/api/inkwash/health', async (req, reply) => {
+    const config = runtimeConfig.current();
     if (!enforceRateLimit(limiter, req, reply, 'scan', config.rateLimits.scanPerMin)) return;
     if (!requireInkwashSession(config, req, reply)) return;
     const actorId = ensureInkwashActor(config, req, reply);
@@ -283,7 +391,18 @@ export function registerInkwashRoutes(
       let isAdmin = false;
       if (req.authUser) {
         const dbUser = await repository.getUserById(req.authUser.id);
-        isAdmin = isAdminUser(req.authUser, config.adminUsers, dbUser?.role);
+        if (dbUser?.status === 'disabled') {
+          return reply.code(403).send({
+            error: '当前账号已被禁用，请联系管理员',
+            code: 'ACCOUNT_DISABLED',
+          });
+        }
+        isAdmin = isAdminUser(
+          req.authUser,
+          config.adminUsers,
+          dbUser?.role,
+          isLocalDevAuthBypass(config),
+        );
       }
       const runner = await modelRouter.resolve(requestedModelId, { allowDisabled: isAdmin });
       return await runner.client.health(asyncTrigger, actorId);
@@ -292,7 +411,36 @@ export function registerInkwashRoutes(
     }
   });
 
+  app.post('/api/inkwash/sensitive-check', async (req, reply) => {
+    const config = runtimeConfig.current();
+    if (!enforceRateLimit(limiter, req, reply, 'scan', config.rateLimits.scanPerMin)) return;
+    if (!requireInkwashSession(config, req, reply)) return;
+    if (req.authUser) {
+      const dbUser = await repository.getUserById(req.authUser.id);
+      if (dbUser?.status === 'disabled') {
+        return reply.code(403).send({
+          error: '当前账号已被禁用，请联系管理员',
+          code: 'ACCOUNT_DISABLED',
+        });
+      }
+    }
+    const parsed = SensitiveCheckBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: '检测正文长度须在 1 到 60000 字之间',
+        code: 'VALIDATION_ERROR',
+      });
+    }
+    try {
+      await sensitiveWordCache.ensureFresh();
+      return sensitiveWordCache.check(parsed.data.text);
+    } catch (err) {
+      return handleError(err, reply);
+    }
+  });
+
   app.post('/api/inkwash/scan', async (req, reply) => {
+    const config = runtimeConfig.current();
     if (!enforceRateLimit(limiter, req, reply, 'scan', config.rateLimits.scanPerMin)) return;
     if (!requireInkwashSession(config, req, reply)) return;
 
@@ -306,15 +454,18 @@ export function registerInkwashRoutes(
 
     const { modelId, ...upstreamPayload } = parsed.data;
     const taskId = `scan_${randomUUID()}`;
+    const envelope = buildTextEnvelope([upstreamPayload.text]);
     let prep: Awaited<ReturnType<typeof prepareExecution>>;
     try {
-      prep = await prepareExecution(req, reply, 'scan', modelId, upstreamPayload.text);
+      prep = await prepareExecution(req, reply, 'scan', modelId, envelope, taskId);
     } catch (err) {
       return handleError(err, reply);
     }
     if (!prep) return;
 
     const activePrep = prep;
+    const userId = req.authUser?.id ?? null;
+    const clientIp = req.ip ?? null;
     const t0 = Date.now();
     try {
       const actorId = ensureInkwashActor(config, req, reply);
@@ -323,10 +474,12 @@ export function registerInkwashRoutes(
       );
       const billing = await settleSuccess({
         requestId: taskId,
-        req,
+        userId,
+        clientIp,
         model: activePrep.runner.model,
         operation: 'scan',
         billingEnabled: activePrep.billingEnabled,
+        reservedCredits: activePrep.reservedCredits,
         inputChars: activePrep.inputChars,
         outputText: '',
         estimatedInputTokens: activePrep.estimatedInputTokens,
@@ -343,9 +496,11 @@ export function registerInkwashRoutes(
     } catch (err) {
       await recordFailure({
         requestId: taskId,
-        req,
+        userId,
+        clientIp,
         model: activePrep.runner.model,
         operation: 'scan',
+        reservedCredits: activePrep.reservedCredits,
         inputChars: activePrep.inputChars,
         estimatedInputTokens: activePrep.estimatedInputTokens,
         err,
@@ -356,6 +511,7 @@ export function registerInkwashRoutes(
   });
 
   app.post('/api/inkwash/jobs/rewrite', async (req, reply) => {
+    const config = runtimeConfig.current();
     if (!requireInkwashSession(config, req, reply)) return;
     const operationId = req.headers['x-client-op-id'];
     if (
@@ -383,122 +539,89 @@ export function registerInkwashRoutes(
     if (!enforceRateLimit(limiter, req, reply, 'rewrite', config.rateLimits.rewritePerMin)) return;
 
     const { modelId, ...upstreamPayload } = parsed.data;
+    const reservationId = `rewrite_res_${randomUUID()}`;
+    const envelope = buildTextEnvelope([upstreamPayload.text], [upstreamPayload.prev_context]);
     let prep: Awaited<ReturnType<typeof prepareExecution>>;
     try {
-      prep = await prepareExecution(req, reply, 'rewrite', modelId, upstreamPayload.text);
+      prep = await prepareExecution(req, reply, 'rewrite', modelId, envelope, reservationId);
     } catch (err) {
       return handleError(err, reply);
     }
     if (!prep) return;
 
     const activePrep = prep;
+    const userId = req.authUser?.id ?? null;
+    const clientIp = req.ip ?? null;
+    let settledCallbackFired = false;
     try {
-      const authUserSnapshot = req.authUser;
-      const clientIp = req.ip ?? null;
-      const jobRef: { id: string } = { id: '' };
       const job = jobs.start(upstreamPayload, actorId, operationId, {
         upstream: activePrep.runner.client,
         queue: activePrep.runner.queue,
         modelId: activePrep.runner.model.id,
         onSettled: async (outcome) => {
-          const reqId = jobRef.id || `job_${randomUUID()}`;
+          settledCallbackFired = true;
+          const reqId = outcome.jobId;
           if (outcome.status === 'completed') {
-            const outputText = outcome.rewrittenText ?? '';
-            const tokenSource = outcome.upstreamUsage ? 'upstream' : 'estimated';
-            const inputTokens =
-              outcome.upstreamUsage?.inputTokens ?? activePrep.estimatedInputTokens;
-            const outputTokens =
-              outcome.upstreamUsage?.outputTokens ?? estimateTokens(outputText);
-            const totalTokens = inputTokens + outputTokens;
-            const creditsCharged =
-              authUserSnapshot && activePrep.billingEnabled
-                ? calculateTokenCredits({
-                    operation: 'rewrite',
-                    inputTokens,
-                    outputTokens,
-                    rates: activePrep.runner.model,
-                    billingEnabled: true,
-                  })
-                : 0;
-            try {
-              const logId = await repository.recordCallLog({
-                requestId: reqId,
-                userId: authUserSnapshot?.id ?? null,
-                modelId: activePrep.runner.model.id,
-                modelName: activePrep.runner.model.name,
-                operation: 'rewrite',
-                status: 'ok',
-                httpStatus: 200,
-                errorCode: null,
-                inputChars: activePrep.inputChars,
-                outputChars: outputText.length,
-                inputTokens,
-                outputTokens,
-                totalTokens,
-                tokenSource,
-                creditsCharged,
-                queueWaitMs: outcome.queueWaitMs,
-                elapsedMs: outcome.elapsedMs,
-                upstreamVersion: null,
-                clientIp,
-              });
-              if (authUserSnapshot && creditsCharged > 0) {
-                await repository.chargeUsage(
-                  authUserSnapshot.id,
-                  creditsCharged,
-                  String(logId),
-                  `${activePrep.runner.model.name} · rewrite (${totalTokens} tokens)`,
-                );
-              }
-              jobs.updateJobBilling(reqId, {
-                creditsCharged,
-                inputTokens,
-                outputTokens,
-                tokenSource,
-              });
-            } catch (err) {
-              app.log.warn(
-                { err: err instanceof Error ? err.message : String(err), jobId: reqId },
-                'Failed to settle rewrite job billing',
-              );
-            }
+            const billing = await settleSuccess({
+              requestId: reqId,
+              userId,
+              clientIp,
+              model: activePrep.runner.model,
+              operation: 'rewrite',
+              billingEnabled: activePrep.billingEnabled,
+              reservedCredits: activePrep.reservedCredits,
+              inputChars: activePrep.inputChars,
+              outputText: outcome.rewrittenText ?? '',
+              estimatedInputTokens: activePrep.estimatedInputTokens,
+              upstreamUsage: outcome.upstreamUsage,
+              queueWaitMs: outcome.queueWaitMs,
+              elapsedMs: outcome.elapsedMs,
+            });
+            jobs.updateJobBilling(reqId, {
+              creditsCharged: billing.creditsCharged,
+              inputTokens: billing.inputTokens,
+              outputTokens: billing.outputTokens,
+              tokenSource: billing.tokenSource,
+            });
           } else {
-            try {
-              await repository.recordCallLog({
-                requestId: reqId,
-                userId: authUserSnapshot?.id ?? null,
-                modelId: activePrep.runner.model.id,
-                modelName: activePrep.runner.model.name,
-                operation: 'rewrite',
-                status: outcome.status === 'cancelled' ? 'cancelled' : 'error',
-                httpStatus: outcome.httpStatus,
-                errorCode: outcome.errorCode,
-                inputChars: activePrep.inputChars,
-                outputChars: 0,
-                inputTokens: activePrep.estimatedInputTokens,
-                outputTokens: 0,
-                totalTokens: activePrep.estimatedInputTokens,
-                tokenSource: 'estimated',
-                creditsCharged: 0,
-                queueWaitMs: outcome.queueWaitMs,
-                elapsedMs: outcome.elapsedMs,
-                upstreamVersion: null,
-                clientIp,
-              });
-            } catch {
-              // Non-fatal
-            }
+            await recordFailure({
+              requestId: reqId,
+              userId,
+              clientIp,
+              model: activePrep.runner.model,
+              operation: 'rewrite',
+              reservedCredits: activePrep.reservedCredits,
+              inputChars: activePrep.inputChars,
+              estimatedInputTokens: activePrep.estimatedInputTokens,
+              httpStatus: outcome.httpStatus,
+              errorCode: outcome.errorCode,
+              queueWaitMs: outcome.queueWaitMs,
+              elapsedMs: outcome.elapsedMs,
+            });
           }
         },
       });
-      jobRef.id = job.jobId;
       return reply.code(202).send(job);
     } catch (err) {
+      if (!settledCallbackFired) {
+        await recordFailure({
+          requestId: reservationId,
+          userId,
+          clientIp,
+          model: activePrep.runner.model,
+          operation: 'rewrite',
+          reservedCredits: activePrep.reservedCredits,
+          inputChars: activePrep.inputChars,
+          estimatedInputTokens: activePrep.estimatedInputTokens,
+          err,
+        });
+      }
       return handleError(err, reply);
     }
   });
 
   app.delete('/api/inkwash/jobs/by-op/:opId', async (req, reply) => {
+    const config = runtimeConfig.current();
     if (!enforceRateLimit(limiter, req, reply, 'job-cancel', 60)) return;
     if (!requireInkwashSession(config, req, reply)) return;
     const { opId } = req.params as { opId: string };
@@ -511,6 +634,7 @@ export function registerInkwashRoutes(
   });
 
   app.get('/api/inkwash/jobs/:jobId', async (req, reply) => {
+    const config = runtimeConfig.current();
     if (!enforceRateLimit(limiter, req, reply, 'job-poll', 120)) return;
     if (!requireInkwashSession(config, req, reply)) return;
     const { jobId } = req.params as { jobId: string };
@@ -524,6 +648,7 @@ export function registerInkwashRoutes(
   });
 
   app.delete('/api/inkwash/jobs/:jobId', async (req, reply) => {
+    const config = runtimeConfig.current();
     if (!enforceRateLimit(limiter, req, reply, 'job-cancel', 60)) return;
     if (!requireInkwashSession(config, req, reply)) return;
     const { jobId } = req.params as { jobId: string };
@@ -536,6 +661,7 @@ export function registerInkwashRoutes(
   });
 
   app.post('/api/inkwash/surgical', async (req, reply) => {
+    const config = runtimeConfig.current();
     if (!enforceRateLimit(limiter, req, reply, 'rewrite', config.rateLimits.rewritePerMin * 2)) {
       return;
     }
@@ -551,46 +677,53 @@ export function registerInkwashRoutes(
 
     const { modelId, ...upstreamPayload } = parsed.data;
     const taskId = `surg_${randomUUID()}`;
+    const envelope = buildTextEnvelope([upstreamPayload.text], [upstreamPayload.prev_context]);
     let prep: Awaited<ReturnType<typeof prepareExecution>>;
     try {
-      prep = await prepareExecution(req, reply, 'surgical', modelId, upstreamPayload.text);
+      prep = await prepareExecution(req, reply, 'surgical', modelId, envelope, taskId);
     } catch (err) {
       return handleError(err, reply);
     }
     if (!prep) return;
 
     const activePrep = prep;
+    const userId = req.authUser?.id ?? null;
+    const clientIp = req.ip ?? null;
     const t0 = Date.now();
     try {
       const actorId = ensureInkwashActor(config, req, reply);
       const res = await withClientSignal(req, reply, (signal) =>
         activePrep.runner.client.surgical(taskId, upstreamPayload, signal, { actorId }),
       );
-      const outputText =
-        typeof res.data.rewritten_text === 'string' ? res.data.rewritten_text : '';
       const billing = await settleSuccess({
         requestId: taskId,
-        req,
+        userId,
+        clientIp,
         model: activePrep.runner.model,
         operation: 'surgical',
         billingEnabled: activePrep.billingEnabled,
+        reservedCredits: activePrep.reservedCredits,
         inputChars: activePrep.inputChars,
-        outputText,
+        outputText: res.data.rewritten_text,
         estimatedInputTokens: activePrep.estimatedInputTokens,
         upstreamUsage: res.upstreamUsage,
         queueWaitMs: res.queueWaitMs,
         elapsedMs: res.elapsedMs,
       });
       return {
-        ...res,
+        data: res.data,
+        elapsedMs: res.elapsedMs,
+        queueWaitMs: res.queueWaitMs,
         billing,
       };
     } catch (err) {
       await recordFailure({
         requestId: taskId,
-        req,
+        userId,
+        clientIp,
         model: activePrep.runner.model,
         operation: 'surgical',
+        reservedCredits: activePrep.reservedCredits,
         inputChars: activePrep.inputChars,
         estimatedInputTokens: activePrep.estimatedInputTokens,
         err,
@@ -601,6 +734,7 @@ export function registerInkwashRoutes(
   });
 
   app.post('/api/inkwash/surgical-batch', async (req, reply) => {
+    const config = runtimeConfig.current();
     if (!enforceRateLimit(limiter, req, reply, 'rewrite', config.rateLimits.rewritePerMin * 2)) {
       return;
     }
@@ -615,17 +749,22 @@ export function registerInkwashRoutes(
     }
 
     const { modelId, ...upstreamPayload } = parsed.data;
-    const inputText = upstreamPayload.items.map((item) => item.text).join('\n\n');
     const taskId = `batch_${randomUUID()}`;
+    const envelope = buildTextEnvelope(
+      upstreamPayload.items.map((item) => item.text),
+      upstreamPayload.items.map((item) => item.prev_context),
+    );
     let prep: Awaited<ReturnType<typeof prepareExecution>>;
     try {
-      prep = await prepareExecution(req, reply, 'surgical-batch', modelId, inputText);
+      prep = await prepareExecution(req, reply, 'surgical-batch', modelId, envelope, taskId);
     } catch (err) {
       return handleError(err, reply);
     }
     if (!prep) return;
 
     const activePrep = prep;
+    const userId = req.authUser?.id ?? null;
+    const clientIp = req.ip ?? null;
     const t0 = Date.now();
     try {
       const actorId = ensureInkwashActor(config, req, reply);
@@ -635,10 +774,12 @@ export function registerInkwashRoutes(
       const outputText = res.data.results.map((r) => r.rewritten_text).join('\n\n');
       const billing = await settleSuccess({
         requestId: taskId,
-        req,
+        userId,
+        clientIp,
         model: activePrep.runner.model,
         operation: 'surgical-batch',
         billingEnabled: activePrep.billingEnabled,
+        reservedCredits: activePrep.reservedCredits,
         inputChars: activePrep.inputChars,
         outputText,
         estimatedInputTokens: activePrep.estimatedInputTokens,
@@ -655,9 +796,11 @@ export function registerInkwashRoutes(
     } catch (err) {
       await recordFailure({
         requestId: taskId,
-        req,
+        userId,
+        clientIp,
         model: activePrep.runner.model,
         operation: 'surgical-batch',
+        reservedCredits: activePrep.reservedCredits,
         inputChars: activePrep.inputChars,
         estimatedInputTokens: activePrep.estimatedInputTokens,
         err,

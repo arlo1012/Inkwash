@@ -68,10 +68,46 @@ export class ProviderError extends Error {
   }
 }
 
-export function redactSecret(text: string, secret?: string): string {
-  const normalizedSecret = secret?.trim();
-  if (!normalizedSecret) return text;
-  return text.split(normalizedSecret).join('[REDACTED]');
+const SENSITIVE_HEADER_NAME_RE =
+  /authorization|api[-_]?key|token|secret|cookie|credential|passwd|password|bearer|session|signature|^x-goog-api-key$|^x-api-key$/i;
+
+export function isSensitiveCustomHeaderName(name: string): boolean {
+  return SENSITIVE_HEADER_NAME_RE.test(name.trim());
+}
+
+export function collectProfileSecrets(
+  profile: Pick<ProviderProfile, 'apiKey' | 'customHeaders'>,
+): string[] {
+  const out: string[] = [];
+  const apiKey = profile.apiKey.trim();
+  if (apiKey) out.push(apiKey);
+  for (const h of profile.customHeaders) {
+    const val = h.value.trim();
+    if (!val) continue;
+    if (isSensitiveCustomHeaderName(h.name)) {
+      out.push(val);
+      const strippedBearer = val.replace(/^Bearer\s+/i, '').trim();
+      if (strippedBearer && strippedBearer !== val) {
+        out.push(strippedBearer);
+      }
+    }
+  }
+  return out;
+}
+
+export function redactSecret(
+  text: string,
+  secret?: string,
+  extraSecrets?: readonly string[],
+): string {
+  let result = text;
+  const candidates = [secret, ...(extraSecrets ?? [])];
+  for (const item of candidates) {
+    const normalizedSecret = item?.trim();
+    if (!normalizedSecret) continue;
+    result = result.split(normalizedSecret).join('[REDACTED]');
+  }
+  return result;
 }
 
 export function normalizeBaseUrl(url: string): string {
@@ -92,8 +128,13 @@ export function applyCustomHeaders(
   return target;
 }
 
-export function mapHttpError(status: number, body: string, secret?: string): ProviderError {
-  const safeBody = redactSecret(body, secret).slice(0, 400);
+export function mapHttpError(
+  status: number,
+  body: string,
+  secret?: string,
+  extraSecrets?: readonly string[],
+): ProviderError {
+  const safeBody = redactSecret(body, secret, extraSecrets).slice(0, 400);
   if (status === 401 || status === 403) {
     return new ProviderError(
       `模型供应商鉴权失败 (HTTP ${status})：请检查 API Key 或权限设置。${safeBody}`,

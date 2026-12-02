@@ -9,7 +9,7 @@ import {
 } from '@inkwash/core';
 import { loadGatewayConfig } from '../config.js';
 import { SerialTaskQueue } from './task-queue.js';
-import { InkwashUpstreamClient, type UpstreamLogger } from './upstream.js';
+import { InkwashUpstreamClient, redactJson, type UpstreamLogger } from './upstream.js';
 
 function upstreamConfig() {
   return loadGatewayConfig({
@@ -30,13 +30,19 @@ describe('upstream task boundaries', () => {
       new SerialTaskQueue(8),
       () =>
         Promise.resolve(
-          new Response(JSON.stringify({ task: 'ask for sketches', echoed_key: 'sk' })),
+          new Response(
+            JSON.stringify({ rewritten_text: 'sk', elapsed_sec: 1.5, extra: 'ask for sketches' }),
+          ),
         ),
     );
     const payload = GatewaySurgicalRequestSchema.parse({
       text: '这是一段用于检验短密钥只在完整值相同时被遮盖的中文正文。',
     });
     expect((await upstream.surgical('short-secret', payload)).data).toEqual({
+      rewritten_text: '[REDACTED]',
+      elapsed_sec: 1.5,
+    });
+    expect(redactJson({ task: 'ask for sketches', echoed_key: 'sk' }, 'sk')).toEqual({
       task: 'ask for sketches',
       echoed_key: '[REDACTED]',
     });
@@ -46,14 +52,17 @@ describe('upstream task boundaries', () => {
     const upstream = new InkwashUpstreamClient(
       { ...upstreamConfig(), apiKey: '1234567' },
       new SerialTaskQueue(8),
-      () => Promise.resolve(new Response(JSON.stringify({ score: 1234567, text: '1234567' }))),
+      () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ elapsed_sec: 1234567, rewritten_text: '1234567' })),
+        ),
     );
     const payload = GatewaySurgicalRequestSchema.parse({
       text: '这是一段用于检验数字密钥不会损坏响应结构的中文正文。',
     });
     expect((await upstream.surgical('numeric-secret', payload)).data).toEqual({
-      score: 1234567,
-      text: '[REDACTED]',
+      elapsed_sec: 1234567,
+      rewritten_text: '[REDACTED]',
     });
   });
 
@@ -64,13 +73,17 @@ describe('upstream task boundaries', () => {
       new SerialTaskQueue(8),
       () =>
         Promise.resolve(
-          new Response(JSON.stringify({ [secret]: [{ text: `echo ${secret}`, score: 0.5 }] })),
+          new Response(JSON.stringify({ rewritten_text: `echo ${secret}`, char_similarity: 0.5 })),
         ),
     );
     const payload = GatewaySurgicalRequestSchema.parse({
       text: '这是一段用于检验转义后的密钥不会通过成功响应泄露的正文。',
     });
     expect((await upstream.surgical('escaped-secret', payload)).data).toEqual({
+      rewritten_text: 'echo [REDACTED]',
+      char_similarity: 0.5,
+    });
+    expect(redactJson({ [secret]: [{ text: `echo ${secret}`, score: 0.5 }] }, secret)).toEqual({
       '[REDACTED]': [{ text: 'echo [REDACTED]', score: 0.5 }],
     });
   });
@@ -166,7 +179,9 @@ describe('upstream task boundaries', () => {
   it('uses the independent surgical timeout for both individual and batch requests', async () => {
     const timeout = vi.spyOn(AbortSignal, 'timeout');
     const fetchMock = vi.fn(() =>
-      Promise.resolve(new Response(JSON.stringify({ results: [], count: 0 }))),
+      Promise.resolve(
+        new Response(JSON.stringify({ rewritten_text: 'ok', results: [], count: 0 })),
+      ),
     );
     const upstream = new InkwashUpstreamClient(upstreamConfig(), new SerialTaskQueue(8), fetchMock);
     const text = '这是一段用于检验精修单独超时配置的中文正文内容。';

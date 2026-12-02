@@ -235,7 +235,7 @@ export function parseChineseNumeral(text: string): number | null {
 }
 
 /** Sort key where Chinese numerals become digits, so 第二卷 < 第十卷 and 第一卷 < 第二卷. */
-function naturalKey(name: string): string {
+export function naturalKey(name: string): string {
   return name.replace(/[零〇一二两三四五六七八九十百千万]+/g, (run) => {
     const n = parseChineseNumeral(run);
     return n === null ? run : String(n);

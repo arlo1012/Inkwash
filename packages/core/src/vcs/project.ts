@@ -79,10 +79,29 @@ export function matchesAllowedExtension(fileName: string, allowedExtensions: str
   });
 }
 
+export function sanitizeEntityName(raw: string): string {
+  return raw.replace(/[\p{Cc}`<>]+/gu, ' ').trim();
+}
+
+export function sanitizeHiddenDirName(raw?: string): string {
+  const clean = raw?.trim() ?? '';
+  if (
+    !clean ||
+    clean.length > 64 ||
+    clean === '.' ||
+    clean === '..' ||
+    clean.includes('..') ||
+    /[/\\\p{Cc}]/u.test(clean)
+  ) {
+    return '.inkwash';
+  }
+  return clean;
+}
+
 export function mergeKnownEntities(sharedEntities: string[], fileEntities: string[]): string[] {
   const merged = new Set<string>();
   for (const item of [...sharedEntities, ...fileEntities]) {
-    const clean = item.trim();
+    const clean = sanitizeEntityName(item);
     if (clean.length >= 2 && clean.length <= 16) merged.add(clean);
   }
   return [...merged];
@@ -114,10 +133,12 @@ export function createProjectMeta(params: {
     ...(params.sourceLabel ? { sourceLabel: params.sourceLabel } : {}),
     allowedExtensions: normalizeExtensions(params.allowedExtensions ?? ['.md', '.txt']),
     useHiddenWorkspace: params.useHiddenWorkspace ?? false,
-    hiddenWorkspaceDirName: params.hiddenWorkspaceDirName?.trim() || '.inkwash',
+    hiddenWorkspaceDirName: sanitizeHiddenDirName(params.hiddenWorkspaceDirName),
     syncWriteMode: params.syncWriteMode ?? 'manual',
     defaultPolicy: params.defaultPolicy ?? defaultInkwashPolicy('all-green', 'llm-first'),
-    sharedEntities: params.sharedEntities ?? [],
+    sharedEntities: (params.sharedEntities ?? [])
+      .map((item) => sanitizeEntityName(item).slice(0, 80))
+      .filter(Boolean),
     activeFilePath: params.activeFilePath ?? null,
     createdAt: now,
     updatedAt: now,

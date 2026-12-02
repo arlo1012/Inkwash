@@ -51,7 +51,9 @@ export async function loadHiddenProjectConfig(
   rootDir: FsDirectoryHandle,
   hiddenDirName = '.inkwash',
 ): Promise<HiddenWorkspaceConfig | null> {
-  for (const candidate of hiddenDirName === '.inkwash' ? ['.inkwash', '.deai-studio'] : [hiddenDirName]) {
+  for (const candidate of hiddenDirName === '.inkwash'
+    ? ['.inkwash', '.deai-studio']
+    : [hiddenDirName]) {
     try {
       const raw = await readJsonFromDir(rootDir, [candidate, 'project.json']);
       const parsed = HiddenWorkspaceConfigSchema.safeParse(raw);
@@ -81,7 +83,9 @@ export async function loadHiddenDocumentVcs(
   hiddenDirName = '.inkwash',
 ): Promise<WorkspaceProject | null> {
   const slug = hiddenDocStorageId(relativePath);
-  for (const candidate of hiddenDirName === '.inkwash' ? ['.inkwash', '.deai-studio'] : [hiddenDirName]) {
+  for (const candidate of hiddenDirName === '.inkwash'
+    ? ['.inkwash', '.deai-studio']
+    : [hiddenDirName]) {
     try {
       const raw = await readJsonFromDir(rootDir, [candidate, 'docs', slug, 'vcs.json']);
       const parsed = WorkspaceProjectSchema.safeParse(raw);
@@ -127,7 +131,9 @@ export async function loadHiddenDocumentChat(
   hiddenDirName = '.inkwash',
 ): Promise<HiddenChatRecord | null> {
   const slug = hiddenDocStorageId(relativePath);
-  for (const candidate of hiddenDirName === '.inkwash' ? ['.inkwash', '.deai-studio'] : [hiddenDirName]) {
+  for (const candidate of hiddenDirName === '.inkwash'
+    ? ['.inkwash', '.deai-studio']
+    : [hiddenDirName]) {
     try {
       const raw = await readJsonFromDir(rootDir, [candidate, 'docs', slug, 'chat.json']);
       // v1 stored a bare array; v2 { updatedAt, turns } (W15); v3 adds `book` with every conversation.

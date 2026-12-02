@@ -6,6 +6,7 @@ import { streamOpenAiResponses } from './adapters/openai-responses.js';
 import { streamPromptFallback } from './adapters/prompt-fallback.js';
 import {
   applyCustomHeaders,
+  collectProfileSecrets,
   mapHttpError,
   normalizeBaseUrl,
   ProviderError,
@@ -71,6 +72,7 @@ export async function fetchProviderModels(
   }
   applyCustomHeaders(headers, profile);
 
+  const extraSecrets = collectProfileSecrets(profile);
   let response: Response;
   try {
     response = await fetch(endpoint, { method: 'GET', headers, signal });
@@ -80,7 +82,7 @@ export async function fetchProviderModels(
     }
     const msg = err instanceof Error ? err.message : String(err);
     throw new ProviderError(
-      `拉取模型列表失败（网络或 CORS 拦截）：${redactSecret(msg, profile.apiKey)}`,
+      `拉取模型列表失败（网络或 CORS 拦截）：${redactSecret(msg, profile.apiKey, extraSecrets)}`,
       'CORS_OR_NETWORK',
     );
   }
@@ -97,10 +99,19 @@ export async function fetchProviderModels(
   }
   if (signal?.aborted) throw new ProviderError('请求已取消', 'ABORTED');
   if (!response.ok) {
-    throw mapHttpError(response.status, responseText, profile.apiKey);
+    throw mapHttpError(response.status, responseText, profile.apiKey, extraSecrets);
   }
 
-  const json = JSON.parse(responseText) as RawModelsListResponse;
+  let json: RawModelsListResponse;
+  try {
+    json = JSON.parse(responseText) as RawModelsListResponse;
+  } catch {
+    throw new ProviderError(
+      '模型列表响应不是合法 JSON，请检查 Base URL 是否指向正确的 API 端点',
+      'INVALID_RESPONSE',
+      response.status,
+    );
+  }
   const list: ModelDescriptor[] = [];
   const seen = new Set<string>();
 

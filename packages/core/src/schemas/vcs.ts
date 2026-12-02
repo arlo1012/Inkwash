@@ -72,6 +72,23 @@ export const BranchRefSchema = z.object({
 });
 export type BranchRef = z.infer<typeof BranchRefSchema>;
 
+export const SafeEntityNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .regex(/^[^\p{Cc}`<>]+$/u, '专名不能包含换行、控制字符、反引号或尖括号');
+
+export const SafeHiddenDirNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .refine(
+    (name) => name !== '.' && name !== '..' && !name.includes('..') && !/[/\\\p{Cc}]/u.test(name),
+    '隐藏工作区目录名不能包含路径分隔符、控制字符或 ..',
+  );
+
 export const WorkspaceProjectSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1).max(160),
@@ -83,8 +100,8 @@ export const WorkspaceProjectSchema = z.object({
   revisions: z.record(z.string(), RevisionNodeSchema),
   policy: InkwashPolicyConfigSchema,
   hasPolicyOverride: z.boolean().default(false),
-  knownEntities: z.array(z.string()).default([]),
-  fileEntities: z.array(z.string()).default([]),
+  knownEntities: z.array(SafeEntityNameSchema).default([]),
+  fileEntities: z.array(SafeEntityNameSchema).default([]),
   notes: z.array(DocumentNoteSchema).default([]),
   lastSyncedContentHash: z.string().nullable().optional(),
   lastSyncedAt: z.string().nullable().optional(),
@@ -100,10 +117,10 @@ export const ProjectMetaSchema = z.object({
   sourceLabel: z.string().optional(),
   allowedExtensions: z.array(z.string()).default(['.md', '.txt']),
   useHiddenWorkspace: z.boolean().default(false),
-  hiddenWorkspaceDirName: z.string().min(1).max(64).default('.inkwash'),
+  hiddenWorkspaceDirName: SafeHiddenDirNameSchema.default('.inkwash'),
   syncWriteMode: DiskSyncWriteModeSchema.default('manual'),
   defaultPolicy: InkwashPolicyConfigSchema,
-  sharedEntities: z.array(z.string()).default([]),
+  sharedEntities: z.array(SafeEntityNameSchema).default([]),
   activeFilePath: z.string().nullable().default(null),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -116,7 +133,7 @@ export const HiddenWorkspaceConfigSchema = z.object({
   allowedExtensions: z.array(z.string()).default(['.md', '.txt']),
   syncWriteMode: DiskSyncWriteModeSchema.default('manual'),
   defaultPolicy: InkwashPolicyConfigSchema,
-  sharedEntities: z.array(z.string()).default([]),
+  sharedEntities: z.array(SafeEntityNameSchema).default([]),
 });
 export type HiddenWorkspaceConfig = z.infer<typeof HiddenWorkspaceConfigSchema>;
 

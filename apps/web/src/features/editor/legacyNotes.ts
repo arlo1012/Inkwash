@@ -1,9 +1,4 @@
-import {
-  createId,
-  parseParagraphs,
-  type DocumentNote,
-  type WorkspaceProject,
-} from '@inkwash/core';
+import { createId, parseParagraphs, type DocumentNote, type WorkspaceProject } from '@inkwash/core';
 
 const LEGACY_PREFIX = 'inkwash-studio:user-notes:v1:';
 

@@ -275,7 +275,13 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
         chars: 500,
         segment_ai_prob: 0.03,
         speaker_error_prob: 0.88,
-        window_265: { count: 2, avg_ai_prob: 0.04, max_ai_prob: 0.06, pass_rate_lt05: 1, windows: [] },
+        window_265: {
+          count: 2,
+          avg_ai_prob: 0.04,
+          max_ai_prob: 0.06,
+          pass_rate_lt05: 1,
+          windows: [],
+        },
       },
       similarity: 0.65,
       fidelityDiff: cleanFid,
@@ -284,7 +290,8 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
     expect(cleanEff.effective).toBe(true);
 
     // Deterministic failures: broken quote + locative flip + pause tic spike
-    const bad3rd = '林晚舟没有立刻回答。她静了一瞬，又顿了一下，把账本搁到抽屉上面。“别吭声。周掌柜说。';
+    const bad3rd =
+      '林晚舟没有立刻回答。她静了一瞬，又顿了一下，把账本搁到抽屉上面。“别吭声。周掌柜说。';
     const badFid = computeFidelityDiff(orig3rd, bad3rd, ['林晚舟', '周掌柜']);
     expect(badFid.quoteStructureBreak?.reason).toContain('未闭合');
     expect(badFid.pauseTicSpike?.after).toBe(3);
@@ -303,6 +310,8 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
     const dropped1st = '他推门进了院子，抬头看了眼屋檐。';
     const dropFid = computeFidelityDiff(orig1st, dropped1st);
     expect(dropFid.firstPersonDrop).toEqual({ before: 2, after: 0 });
-    expect(evaluateRewriteEffectiveness({ fidelityDiff: dropFid, similarity: 0.6 }).effective).toBe(false);
+    expect(evaluateRewriteEffectiveness({ fidelityDiff: dropFid, similarity: 0.6 }).effective).toBe(
+      false,
+    );
   });
 });

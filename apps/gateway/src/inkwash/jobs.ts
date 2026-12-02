@@ -1,11 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { GatewayRewriteJobRequest, RewriteJobState } from '@inkwash/core';
 import { TaskCancelledError, TaskQueueFullError, type SerialTaskQueue } from './task-queue.js';
-import {
-  UpstreamError,
-  type InkwashUpstreamClient,
-  type UpstreamUsage,
-} from './upstream.js';
+import { UpstreamError, type InkwashUpstreamClient, type UpstreamUsage } from './upstream.js';
 
 interface InternalJob {
   state: RewriteJobState;
@@ -19,6 +15,7 @@ interface InternalJob {
 }
 
 export interface RewriteJobOutcome {
+  jobId: string;
   status: 'completed' | 'failed' | 'cancelled';
   elapsedMs: number;
   queueWaitMs: number;
@@ -41,6 +38,8 @@ interface OperationEntry {
 }
 
 const JOB_TTL_MS = 30 * 60 * 1000;
+const MAX_SETTLED_JOBS = 500;
+const MAX_OPERATION_TOMBSTONES = 2000;
 
 export class RewriteJobManager {
   private readonly jobs = new Map<string, InternalJob>();
@@ -53,21 +52,57 @@ export class RewriteJobManager {
 
   private gc(): void {
     const now = Date.now();
+    let settledCount = 0;
     for (const [id, job] of this.jobs) {
       const finishedAt = job.state.finishedAt;
       if (finishedAt && now - Date.parse(finishedAt) > JOB_TTL_MS) {
         this.jobs.delete(id);
         if (job.operationKey) this.operations.delete(job.operationKey);
+      } else if (job.settled) {
+        settledCount += 1;
       }
     }
-    for (const [key, operation] of this.operations) {
-      if (
-        operation.jobId === null &&
-        operation.cancelledAtMs !== null &&
-        now - operation.cancelledAtMs > JOB_TTL_MS
-      ) {
-        this.operations.delete(key);
+    if (settledCount > MAX_SETTLED_JOBS) {
+      let excess = settledCount - MAX_SETTLED_JOBS;
+      for (const [id, job] of this.jobs) {
+        if (excess <= 0) break;
+        if (!job.settled) continue;
+        this.jobs.delete(id);
+        if (job.operationKey) this.operations.delete(job.operationKey);
+        excess -= 1;
       }
+    }
+
+    let tombstones = 0;
+    for (const [key, operation] of this.operations) {
+      if (operation.jobId === null) {
+        if (operation.cancelledAtMs !== null && now - operation.cancelledAtMs > JOB_TTL_MS) {
+          this.operations.delete(key);
+        } else {
+          tombstones += 1;
+        }
+      }
+    }
+    if (tombstones > MAX_OPERATION_TOMBSTONES) {
+      let excess = tombstones - MAX_OPERATION_TOMBSTONES;
+      for (const [key, operation] of this.operations) {
+        if (excess <= 0) break;
+        if (operation.jobId !== null) continue;
+        this.operations.delete(key);
+        excess -= 1;
+      }
+    }
+  }
+
+  close(): void {
+    for (const job of this.jobs.values()) {
+      if (job.settled) continue;
+      job.settled = true;
+      job.state.status = 'cancelled';
+      job.state.queuePosition = 0;
+      job.state.finishedAt ??= new Date().toISOString();
+      job.state.elapsedMs = Date.now() - job.createdAtMs;
+      job.controller.abort();
     }
   }
 
@@ -85,7 +120,8 @@ export class RewriteJobManager {
     const operationKey = operationId ? this.operationKey(ownerId, operationId) : null;
     const previousOperation = operationKey ? this.operations.get(operationKey) : undefined;
     if (previousOperation?.jobId) {
-      return this.get(previousOperation.jobId, ownerId)!;
+      const prev = this.get(previousOperation.jobId, ownerId);
+      if (prev) return prev;
     }
 
     const upstreamClient = exec?.upstream ?? this.upstream;
@@ -126,6 +162,7 @@ export class RewriteJobManager {
     }
     if (preCancelled) {
       void exec?.onSettled?.({
+        jobId,
         status: 'cancelled',
         elapsedMs: 0,
         queueWaitMs: 0,
@@ -154,6 +191,7 @@ export class RewriteJobManager {
         if (exec?.onSettled) {
           try {
             await exec.onSettled({
+              jobId,
               status: 'completed',
               elapsedMs,
               queueWaitMs,
@@ -191,6 +229,7 @@ export class RewriteJobManager {
         if (exec?.onSettled) {
           try {
             await exec.onSettled({
+              jobId,
               status: 'failed',
               elapsedMs,
               queueWaitMs: 0,
@@ -260,6 +299,7 @@ export class RewriteJobManager {
     if (!job.settled) {
       job.settled = true;
       void job.onSettled?.({
+        jobId,
         status: 'cancelled',
         elapsedMs,
         queueWaitMs: 0,
@@ -280,5 +320,6 @@ export class RewriteJobManager {
       return;
     }
     this.operations.set(key, { jobId: null, cancelledAtMs: Date.now() });
+    this.gc();
   }
 }

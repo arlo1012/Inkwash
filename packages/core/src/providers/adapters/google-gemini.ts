@@ -1,6 +1,7 @@
 import { iterateSseFrames } from '../sse.js';
 import {
   applyCustomHeaders,
+  collectProfileSecrets,
   mapHttpError,
   normalizeBaseUrl,
   ProviderError,
@@ -41,7 +42,10 @@ function toGeminiContents(messages: LlmMessage[]): {
       continue;
     }
     if (msg.role === 'assistant') {
-      if (msg.providerContent?.wireFormat === 'google-gemini' && msg.providerContent.blocks.length) {
+      if (
+        msg.providerContent?.wireFormat === 'google-gemini' &&
+        msg.providerContent.blocks.length
+      ) {
         contents.push({ role: 'model', parts: msg.providerContent.blocks });
         continue;
       }
@@ -135,8 +139,19 @@ interface GeminiStreamChunk {
 
 export async function* streamGoogleGemini(req: LlmStreamRequest): AsyncGenerator<LlmStreamEvent> {
   const { profile, messages, tools, signal } = req;
+  const extraSecrets = collectProfileSecrets(profile);
   const baseUrl = normalizeBaseUrl(profile.baseUrl);
-  const modelPath = profile.model.startsWith('models/') ? profile.model : `models/${profile.model}`;
+  const rawModelId = profile.model.trim().replace(/^models\//, '');
+  if (
+    !rawModelId ||
+    rawModelId === '.' ||
+    rawModelId === '..' ||
+    rawModelId.includes('..') ||
+    /[/\\?#\r\n]/u.test(rawModelId)
+  ) {
+    throw new ProviderError('无效的 Gemini 模型名称', 'BAD_REQUEST');
+  }
+  const modelPath = `models/${encodeURIComponent(rawModelId)}`;
   const apiPrefix =
     baseUrl.endsWith('/v1beta') || baseUrl.endsWith('/v1') ? baseUrl : `${baseUrl}/v1beta`;
   const endpoint = `${apiPrefix}/${modelPath}:streamGenerateContent?alt=sse`;
@@ -192,14 +207,14 @@ export async function* streamGoogleGemini(req: LlmStreamRequest): AsyncGenerator
     }
     const msg = err instanceof Error ? err.message : String(err);
     throw new ProviderError(
-      `无法连接 Gemini API 端点（请检查网络与 CORS 配置）：${redactSecret(msg, profile.apiKey)}`,
+      `无法连接 Gemini API 端点（请检查网络与 CORS 配置）：${redactSecret(msg, profile.apiKey, extraSecrets)}`,
       'CORS_OR_NETWORK',
     );
   }
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
-    throw mapHttpError(response.status, errText, profile.apiKey);
+    throw mapHttpError(response.status, errText, profile.apiKey, extraSecrets);
   }
   if (!response.body) {
     throw new ProviderError('Gemini 响应体为空', 'INVALID_RESPONSE');
@@ -223,6 +238,7 @@ export async function* streamGoogleGemini(req: LlmStreamRequest): AsyncGenerator
         redactSecret(
           chunk.error?.message ?? `Gemini 拒绝生成（${chunk.promptFeedback?.blockReason}）`,
           profile.apiKey,
+          extraSecrets,
         ),
         'INVALID_RESPONSE',
       );

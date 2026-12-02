@@ -1,4 +1,4 @@
-const RELATIVE = /^(?:[/?#]|\.{1,2}\/)/;
+const RELATIVE = /^(?:\/(?![/\\])|[?#]|\.{1,2}\/)/;
 
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 

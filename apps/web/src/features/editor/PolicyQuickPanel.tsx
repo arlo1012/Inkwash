@@ -72,7 +72,11 @@ export const PolicyQuickPanel = memo(function PolicyQuickPanel({
           }}
         >
           {LEVELS.map((id) => (
-            <SegmentedControlItem key={id} value={id} label={INKWASH_TARGET_LEVELS[id].shortLabel} />
+            <SegmentedControlItem
+              key={id}
+              value={id}
+              label={INKWASH_TARGET_LEVELS[id].shortLabel}
+            />
           ))}
         </SegmentedControl>
         <span className="inkwash-meta-text">{levelMeta.description}</span>
@@ -87,7 +91,9 @@ export const PolicyQuickPanel = memo(function PolicyQuickPanel({
         isDisabled={isOff}
         valueDisplay="text"
         formatValue={(v: number) => (isOff ? '已关闭' : v.toFixed(2))}
-        onChange={(v: number) => onChange({ ...policy, skipThresholdSegment: Number(v.toFixed(2)) })}
+        onChange={(v: number) =>
+          onChange({ ...policy, skipThresholdSegment: Number(v.toFixed(2)) })
+        }
       />
 
       <Slider
@@ -116,12 +122,7 @@ export const PolicyQuickPanel = memo(function PolicyQuickPanel({
           variant="ghost"
           onClick={() => onChange(applyTargetLevelPreset(policy, policy.targetLevel))}
         />
-        <Button
-          label="高级设置…"
-          size="sm"
-          variant="ghost"
-          onClick={onOpenFullSettings}
-        />
+        <Button label="高级设置…" size="sm" variant="ghost" onClick={onOpenFullSettings} />
       </HStack>
     </VStack>
   );

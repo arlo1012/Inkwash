@@ -12,6 +12,7 @@ const GoogleUserInfoSchema = z.object({
 });
 
 export interface GoogleOAuthOptions {
+  enabled?: boolean;
   clientId: string;
   clientSecret: string;
   redirectUri: string;
@@ -27,6 +28,7 @@ export class GoogleOAuthProvider extends BaseOAuth2Provider {
 
   constructor(options: GoogleOAuthOptions) {
     super({
+      enabled: options.enabled,
       clientId: options.clientId,
       clientSecret: options.clientSecret,
       redirectUri: options.redirectUri,
@@ -52,11 +54,13 @@ export class GoogleOAuthProvider extends BaseOAuth2Provider {
         403,
       );
     }
+    const verifiedEmail =
+      parsed.data.email && parsed.data.email_verified === true ? parsed.data.email : undefined;
     return {
       id: `google:${parsed.data.sub}`,
       provider: 'google',
-      name: parsed.data.name?.trim() || parsed.data.email || 'Google 用户',
-      ...(parsed.data.email ? { email: parsed.data.email } : {}),
+      name: parsed.data.name?.trim() || verifiedEmail || 'Google 用户',
+      ...(verifiedEmail ? { email: verifiedEmail } : {}),
       ...(parsed.data.picture ? { avatarUrl: parsed.data.picture } : {}),
     };
   }

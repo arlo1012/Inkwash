@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HttpUrlWithoutCredsSchema } from './billing.js';
 
 export const WireFormatSchema = z.enum([
   'openai-chat',
@@ -45,9 +46,9 @@ export const ProviderProfileSchema = z.object({
   presetId: z.string().min(1),
   name: z.string().min(1).max(80),
   wireFormat: WireFormatSchema,
-  baseUrl: z.string().url(),
+  baseUrl: HttpUrlWithoutCredsSchema,
   apiKey: z.string().default(''),
-  keyStorage: KeyStorageModeSchema.default('local'),
+  keyStorage: KeyStorageModeSchema.default('session'),
   model: z.string().min(1),
   availableModels: z.array(ModelDescriptorSchema).default([]),
   customHeaders: z.array(CustomHeaderSchema).default([]),

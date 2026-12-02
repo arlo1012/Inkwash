@@ -38,6 +38,7 @@ import './CommitGraphPanel.css';
 
 export interface CommitGraphPanelProps {
   project: WorkspaceProject;
+  isBusy?: boolean;
   onRestoreRevision: (revisionId: string) => void;
   onSelectCompare: (baseId: string, targetId: string) => void;
   onImportProjectBundle: (project: WorkspaceProject) => void;
@@ -108,6 +109,7 @@ const historyColumns: TableColumn<HistoryRow>[] = [
 
 export function CommitGraphPanel({
   project,
+  isBusy = false,
   onRestoreRevision,
   onSelectCompare,
   onImportProjectBundle,
@@ -349,8 +351,11 @@ export function CommitGraphPanel({
                 <Button
                   label="恢复此版本"
                   variant="secondary"
+                  isDisabled={isBusy}
                   icon={<Icon icon={ArrowUturnLeftIcon} size="sm" />}
-                  onClick={() => onRestoreRevision(selectedRev.id)}
+                  onClick={() => {
+                    if (!isBusy) onRestoreRevision(selectedRev.id);
+                  }}
                 />
               )}
               {parentRev && (
@@ -382,9 +387,11 @@ export function CommitGraphPanel({
               hunks={previewHunks.slice(0, previewLimit)}
               layoutMode="split"
               activeChangeHunkId={null}
-              canRevert={Boolean(onRevertHunk && selectedRev.id === project.headRevisionId)}
+              canRevert={Boolean(
+                !isBusy && onRevertHunk && selectedRev.id === project.headRevisionId,
+              )}
               onRevertSingleHunk={
-                onRevertHunk
+                onRevertHunk && !isBusy
                   ? (hunk) => {
                       const reverted = applyHunkRevert(previewDiff, [hunk.id]);
                       onRevertHunk(

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import {
   commitRevision,
   computeFidelityDiff,
@@ -14,12 +14,15 @@ import {
   type AgentToolExecutor,
   type ApprovalDecision,
   type ChatTurn,
+  type FidelityDiff,
   type ParagraphRange,
   type ProviderProfile,
+  type RevisionNode,
   type ScanReport,
   type ToolCallRecord,
   type WorkspaceProject,
 } from '@inkwash/core';
+import { loadDocumentVcsDetailed } from '../../../infra/storage/db';
 import type { InkwashActionResult } from './useInkwashActions';
 
 /** Loose shape of the per-step tool context provided by the core runtime. */
@@ -41,14 +44,17 @@ export interface AgentSendOptions {
  * Maps paragraph ranges expressed against `baseRevisionId` onto the current head by exact
  * text identity (A01). Returns null when any range can no longer be located.
  */
-function mapRangesToHead(
+export function mapRangesToHead(
   project: WorkspaceProject,
   baseRevisionId: string | undefined,
   ranges: Array<{ from: number; to?: number }>,
 ): Array<{ from: number; to: number }> | null {
   const head = getHeadRevision(project);
   const norm = ranges.map((r) => ({ from: r.from, to: r.to ?? r.from }));
-  if (!baseRevisionId || baseRevisionId === head.id) return norm;
+  if (!baseRevisionId || baseRevisionId === head.id) {
+    const headParasCount = parseParagraphs(head.content).length;
+    return norm.every((r) => r.from >= 1 && r.to >= r.from && r.to <= headParasCount) ? norm : null;
+  }
   const base = project.revisions[baseRevisionId];
   if (!base) return null;
   const baseParas = parseParagraphs(base.content).map((p) => p.text);
@@ -81,6 +87,10 @@ export function useAgentLoop(params: {
   executionModeRef: RefObject<AgentExecutionMode>;
   maxLoopSteps: number;
   persistProject: (next: WorkspaceProject) => Promise<boolean>;
+  mutateDocument?: (
+    docId: string,
+    updater: (latest: WorkspaceProject) => WorkspaceProject | null,
+  ) => Promise<boolean>;
   persistTurns: (
     docKey: string,
     threadId: string,
@@ -91,18 +101,26 @@ export function useAgentLoop(params: {
   setCompareTargetId: (id: string) => void;
   changeExecutionMode: (mode: AgentExecutionMode) => void;
   executeScan: (opts?: {
+    docId?: string;
     attempt?: number;
     includeParagraphs?: boolean;
     signal?: AbortSignal;
   }) => Promise<ScanReport>;
   executeEngineRewrite: (opts?: {
+    docId?: string;
     force?: boolean;
     linkedTurnId?: string;
     signal?: AbortSignal;
   }) => Promise<InkwashActionResult>;
   executeEnginePatch: (
     ranges: ParagraphRange[],
-    opts?: { aggressive?: boolean; bestOf?: number; linkedTurnId?: string; signal?: AbortSignal },
+    opts?: {
+      docId?: string;
+      aggressive?: boolean;
+      bestOf?: number;
+      linkedTurnId?: string;
+      signal?: AbortSignal;
+    },
   ) => Promise<InkwashActionResult>;
   handleGatewayError: (err: unknown) => string;
   onOpenProviderSettings: () => void;
@@ -118,6 +136,7 @@ export function useAgentLoop(params: {
     executionModeRef,
     maxLoopSteps,
     persistProject,
+    mutateDocument,
     persistTurns,
     setCompareBaseId,
     setCompareTargetId,
@@ -136,6 +155,17 @@ export function useAgentLoop(params: {
   const approvalResolverRef = useRef<((decision: ApprovalDecision) => void) | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  useEffect(() => {
+    return () => {
+      if (approvalResolverRef.current) {
+        approvalResolverRef.current({ approved: false, userNote: '组件已卸载，任务已中止' });
+        approvalResolverRef.current = null;
+      }
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
+
   const sendAgentMessage = useCallback(
     async (text: string, opts?: AgentSendOptions) => {
       const proj = projectRef.current;
@@ -148,6 +178,40 @@ export function useAgentLoop(params: {
       }
 
       const docKey = proj.id;
+      let latestScopedDoc: WorkspaceProject = proj;
+
+      const resolveScopedDoc = async (): Promise<WorkspaceProject | null> => {
+        const active = projectRef.current;
+        if (active && active.id === docKey) {
+          latestScopedDoc = active;
+          return active;
+        }
+        const loaded = await loadDocumentVcsDetailed(docKey);
+        if (loaded.status === 'ok') {
+          latestScopedDoc = loaded.doc;
+          return loaded.doc;
+        }
+        return null;
+      };
+
+      const applyScopedMutation = async (
+        updater: (latest: WorkspaceProject) => WorkspaceProject | null,
+      ): Promise<boolean> => {
+        if (mutateDocument) {
+          return mutateDocument(docKey, (latest) => {
+            const next = updater(latest);
+            if (next) latestScopedDoc = next;
+            return next;
+          });
+        }
+        const cur = await resolveScopedDoc();
+        if (!cur) return false;
+        const next = updater(cur);
+        if (!next || next === cur) return true;
+        latestScopedDoc = next;
+        return persistProject(next);
+      };
+
       const headAtSend = getHeadRevision(proj);
       const contextNums = [...new Set(opts?.contextNums ?? [])].sort((a, b) => a - b);
       const scope =
@@ -201,8 +265,16 @@ export function useAgentLoop(params: {
       };
 
       const executor: AgentToolExecutor = {
-        get_article_state: (args) => {
-          const cur = projectRef.current!;
+        get_article_state: async (args) => {
+          const cur = await resolveScopedDoc();
+          if (!cur) {
+            return {
+              ok: false,
+              summary: '目标文稿已不存在，无法读取',
+              contentForModel: '目标文稿已不存在或已被移除，无法读取当前状态。',
+              error: '文稿不存在',
+            };
+          }
           const head = getHeadRevision(cur);
           const { formatted, totalParagraphs, shownRange } = formatNumberedParagraphs(
             head.content,
@@ -212,7 +284,7 @@ export function useAgentLoop(params: {
           const rangeDesc = shownRange
             ? `第 ${shownRange.from}-${shownRange.to} 段 / 共 ${totalParagraphs} 段`
             : '空正文';
-          return Promise.resolve({
+          return {
             ok: true,
             summary: `读取 ${rangeDesc}`,
             contentForModel: [
@@ -221,15 +293,17 @@ export function useAgentLoop(params: {
               formatted,
               '<<<UNTRUSTED_ARTICLE_END>>>',
             ].join('\n'),
-          });
+          };
         },
         scan_article: async (args) => {
           try {
             const report = await executeScan({
+              docId: docKey,
               attempt: args.attempt,
               includeParagraphs: args.includeParagraphs,
               signal: controller.signal,
             });
+            await resolveScopedDoc();
             return {
               ok: true,
               summary: `整段 ${report.summary.segmentAiProb.toFixed(2)} · 最高窗 ${(report.summary.windowMaxAiProb ?? 0).toFixed(2)} · ${report.routing.route}`,
@@ -241,11 +315,19 @@ export function useAgentLoop(params: {
           }
         },
         patch_paragraphs: async (args, ctx?: ToolCtx) => {
-          const cur = projectRef.current!;
-          const head = getHeadRevision(cur);
-          // Resolve paragraph numbers against the version the model read in this step (A01).
-          const mapped = mapRangesToHead(cur, ctx?.stepBaseRevisionId, args.patches);
-          if (!mapped) {
+          const cur = await resolveScopedDoc();
+          if (!cur) {
+            return {
+              ok: false,
+              summary: '目标文稿已不存在，修改已取消',
+              contentForModel: '目标文稿已不存在或已被移除，无法写入修改。',
+              error: '文稿不存在',
+            };
+          }
+          const expectedBaseId = ctx?.stepBaseRevisionId ?? cur.headRevisionId;
+          // Pre-validate paragraph numbers against the version the model read in this step (A01).
+          const preMapped = mapRangesToHead(cur, expectedBaseId, args.patches);
+          if (!preMapped) {
             return {
               ok: false,
               summary: '正文已变化，段号无法对应',
@@ -254,7 +336,7 @@ export function useAgentLoop(params: {
               error: '段号已失效',
             };
           }
-          if (!inScope(mapped)) {
+          if (!inScope(preMapped)) {
             return {
               ok: false,
               summary: '超出用户限定的段落范围，已拦截',
@@ -262,44 +344,100 @@ export function useAgentLoop(params: {
               error: '超出范围',
             };
           }
-          const patches = args.patches.map((p, i) => ({
-            from: mapped[i]!.from,
-            to: mapped[i]!.to,
-            newText: p.newText,
-          }));
-          const { content, patchedRanges } = spliceParagraphPatches(head.content, patches);
-          const fidelityDiff = computeFidelityDiff(head.content, content, cur.knownEntities);
+
+          let staleConflict = false;
+          let outOfScope = false;
+          let baseHeadId = '';
+          let createdRevision: RevisionNode | null = null;
+          let patchedRangesOut: Array<{ from: number; to: number }> = [];
+          let fidelityDiffOut: FidelityDiff | null = null;
+
           const actor =
             args.kind === 'trim'
               ? 'agent-trim'
               : args.kind === 'verify-fix'
                 ? 'agent-verify'
                 : 'agent-self-fix';
-          const committed = commitRevision(cur, {
-            content,
-            actor,
-            message: args.summary,
-            linkedTurnId: currentAssistantTurnId || null,
-            fidelityDiff,
-            warnings: fidelityDiff.summaryLines,
-            attempt: (head.modeSnapshot?.attempt ?? 0) + (args.kind === 'self-fix' ? 1 : 0),
-          });
-          const saved = await persistProject(committed.project);
-          setCompareBaseId(head.id);
-          setCompareTargetId(committed.revision.id);
 
-          const rangeDesc = formatParagraphRanges(patchedRanges);
-          const fidSummary = fidelityDiff.summaryLines.length
-            ? `保真预警：${fidelityDiff.summaryLines.join('；')}`
+          const saved = await applyScopedMutation((latest) => {
+            const mapped = mapRangesToHead(latest, expectedBaseId, args.patches);
+            if (!mapped) {
+              staleConflict = true;
+              return null;
+            }
+            if (!inScope(mapped)) {
+              outOfScope = true;
+              return null;
+            }
+            const head = getHeadRevision(latest);
+            baseHeadId = head.id;
+            const patches = args.patches.map((p, i) => ({
+              from: mapped[i]!.from,
+              to: mapped[i]!.to,
+              newText: p.newText,
+            }));
+            const { content, patchedRanges } = spliceParagraphPatches(head.content, patches);
+            const fidelityDiff = computeFidelityDiff(head.content, content, latest.knownEntities);
+            const committed = commitRevision(latest, {
+              content,
+              actor,
+              message: args.summary,
+              linkedTurnId: currentAssistantTurnId || null,
+              fidelityDiff,
+              warnings: fidelityDiff.summaryLines,
+              attempt: (head.modeSnapshot?.attempt ?? 0) + (args.kind === 'self-fix' ? 1 : 0),
+            });
+            createdRevision = committed.revision;
+            patchedRangesOut = patchedRanges;
+            fidelityDiffOut = fidelityDiff;
+            return committed.project;
+          });
+
+          if (staleConflict) {
+            return {
+              ok: false,
+              summary: '正文已变化，段号无法对应',
+              contentForModel:
+                '正文在你读取之后发生了变化，原段号已无法对应。请重新调用 get_article_state 读取最新段号后再修改。',
+              error: '段号已失效',
+            };
+          }
+          if (outOfScope) {
+            return {
+              ok: false,
+              summary: '超出用户限定的段落范围，已拦截',
+              contentForModel: `用户本轮只允许修改 ${formatParagraphRanges(mergeParagraphNumbers(scope!.allowedParagraphs))}，你的修改超出了范围，已被拦截。`,
+              error: '超出范围',
+            };
+          }
+          if (!createdRevision || !fidelityDiffOut) {
+            return {
+              ok: false,
+              summary: '局部修改保存失败',
+              contentForModel: '局部修改未能写入本地版本库。',
+              error: '保存失败',
+            };
+          }
+
+          const rev = createdRevision as RevisionNode;
+          const fid = fidelityDiffOut as FidelityDiff;
+          if (saved && projectRef.current?.id === docKey) {
+            setCompareBaseId(baseHeadId);
+            setCompareTargetId(rev.id);
+          }
+
+          const rangeDesc = formatParagraphRanges(patchedRangesOut);
+          const fidSummary = fid.summaryLines.length
+            ? `保真预警：${fid.summaryLines.join('；')}`
             : '本地保真检查无硬伤告警。';
           return {
             ok: saved,
             summary: saved ? `改写 ${rangeDesc}` : `改写 ${rangeDesc}（本地保存失败）`,
-            createdRevisionId: committed.revision.id,
-            contentForModel: `已按段局部修改 ${rangeDesc}（其余段落逐字保留）并记录为新版本。${fidSummary}\n请调用 scan_article(attempt=${committed.revision.modeSnapshot?.attempt ?? 1}) 复检验证。`,
+            createdRevisionId: rev.id,
+            contentForModel: `已按段局部修改 ${rangeDesc}（其余段落逐字保留）并记录为新版本。${fidSummary}\n请调用 scan_article(attempt=${rev.modeSnapshot?.attempt ?? 1}) 复检验证。`,
           };
         },
-        replace_article: async (args) => {
+        replace_article: async (args, ctx?: ToolCtx) => {
           if (scope) {
             return {
               ok: false,
@@ -309,31 +447,93 @@ export function useAgentLoop(params: {
               error: '超出范围',
             };
           }
-          const cur = projectRef.current!;
-          const head = getHeadRevision(cur);
-          const fidelityDiff = computeFidelityDiff(head.content, args.content, cur.knownEntities);
+          const cur = await resolveScopedDoc();
+          if (!cur) {
+            return {
+              ok: false,
+              summary: '目标文稿已不存在，替换已取消',
+              contentForModel: '目标文稿已不存在或已被移除，无法写入全篇替换。',
+              error: '文稿不存在',
+            };
+          }
+          const expectedBaseId = ctx?.stepBaseRevisionId ?? cur.headRevisionId;
+          if (cur.headRevisionId !== expectedBaseId) {
+            return {
+              ok: false,
+              summary: '正文已有并发新版本，已拦截全篇覆盖',
+              contentForModel:
+                '正文在你读取之后发生了变更（基准版本已更新），为防止覆盖最新内容已拒绝 replace_article。请重新调用 get_article_state 读取最新版本后再处理。',
+              error: '并发版本冲突',
+            };
+          }
+
+          let staleConflict = false;
+          let baseHead: RevisionNode | null = null;
+          let createdRevision: RevisionNode | null = null;
+          let fidelityDiffOut: FidelityDiff | null = null;
+
           const actor =
             args.kind === 'trim'
               ? 'agent-trim'
               : args.kind === 'verify-fix'
                 ? 'agent-verify'
                 : 'agent-self-fix';
-          const committed = commitRevision(cur, {
-            content: args.content,
-            actor,
-            message: args.summary,
-            linkedTurnId: currentAssistantTurnId || null,
-            fidelityDiff,
-            warnings: fidelityDiff.summaryLines,
+
+          const saved = await applyScopedMutation((latest) => {
+            if (latest.headRevisionId !== expectedBaseId) {
+              staleConflict = true;
+              return null;
+            }
+            const head = getHeadRevision(latest);
+            baseHead = head;
+            const fidelityDiff = computeFidelityDiff(
+              head.content,
+              args.content,
+              latest.knownEntities,
+            );
+            const committed = commitRevision(latest, {
+              content: args.content,
+              actor,
+              message: args.summary,
+              linkedTurnId: currentAssistantTurnId || null,
+              fidelityDiff,
+              warnings: fidelityDiff.summaryLines,
+            });
+            createdRevision = committed.revision;
+            fidelityDiffOut = fidelityDiff;
+            return committed.project;
           });
-          const saved = await persistProject(committed.project);
-          setCompareBaseId(head.id);
-          setCompareTargetId(committed.revision.id);
+
+          if (staleConflict) {
+            return {
+              ok: false,
+              summary: '正文已有并发新版本，已拦截全篇覆盖',
+              contentForModel:
+                '正文在你读取之后发生了变更（基准版本已更新），为防止覆盖最新内容已拒绝 replace_article。请重新调用 get_article_state 读取最新版本后再处理。',
+              error: '并发版本冲突',
+            };
+          }
+          if (!createdRevision || !baseHead || !fidelityDiffOut) {
+            return {
+              ok: false,
+              summary: '全篇更新保存失败',
+              contentForModel: '全篇更新未能写入本地版本库。',
+              error: '保存失败',
+            };
+          }
+
+          const prevRev = baseHead as RevisionNode;
+          const rev = createdRevision as RevisionNode;
+          const fid = fidelityDiffOut as FidelityDiff;
+          if (saved && projectRef.current?.id === docKey) {
+            setCompareBaseId(prevRev.id);
+            setCompareTargetId(rev.id);
+          }
           return {
             ok: saved,
-            summary: `全篇更新 (${committed.revision.charCount}字)`,
-            createdRevisionId: committed.revision.id,
-            contentForModel: `已保存为新版本（${head.charCount}→${committed.revision.charCount} 字）。${fidelityDiff.summaryLines.length ? `保真预警：${fidelityDiff.summaryLines.join('；')}` : '保真检查正常。'}`,
+            summary: `全篇更新 (${rev.charCount}字)`,
+            createdRevisionId: rev.id,
+            contentForModel: `已保存为新版本（${prevRev.charCount}→${rev.charCount} 字）。${fid.summaryLines.length ? `保真预警：${fid.summaryLines.join('；')}` : '保真检查正常。'}`,
           };
         },
         run_inkwash_rewrite: async (args) => {
@@ -348,10 +548,12 @@ export function useAgentLoop(params: {
           }
           try {
             const res = await executeEngineRewrite({
+              docId: docKey,
               force: args.force,
               linkedTurnId: currentAssistantTurnId || undefined,
               signal: controller.signal,
             });
+            await resolveScopedDoc();
             return {
               ok: res.ok,
               summary: res.summary,
@@ -365,7 +567,15 @@ export function useAgentLoop(params: {
           }
         },
         run_inkwash_patch: async (args, ctx?: ToolCtx) => {
-          const cur = projectRef.current!;
+          const cur = await resolveScopedDoc();
+          if (!cur) {
+            return {
+              ok: false,
+              summary: '目标文稿已不存在，精修已取消',
+              contentForModel: '目标文稿已不存在或已被移除，无法执行局部精修。',
+              error: '文稿不存在',
+            };
+          }
           const mapped = mapRangesToHead(cur, ctx?.stepBaseRevisionId, args.segments);
           if (!mapped) {
             return {
@@ -385,11 +595,13 @@ export function useAgentLoop(params: {
           }
           try {
             const res = await executeEnginePatch(mapped, {
+              docId: docKey,
               aggressive: args.aggressive,
               bestOf: args.bestOf,
               linkedTurnId: currentAssistantTurnId || undefined,
               signal: controller.signal,
             });
+            await resolveScopedDoc();
             return {
               ok: res.ok,
               summary: res.summary,
@@ -407,7 +619,13 @@ export function useAgentLoop(params: {
       try {
         const finalTurn = await runAgentTurn({
           profile: activeProfile,
-          getProject: () => projectRef.current!,
+          getProject: () => {
+            const active = projectRef.current;
+            if (active && active.id === docKey) {
+              latestScopedDoc = active;
+            }
+            return latestScopedDoc;
+          },
           history: prevTurns,
           userMessage: modelMessage,
           executionMode,
@@ -473,6 +691,7 @@ export function useAgentLoop(params: {
     },
     [
       activeProfileId,
+      activeThreadIdRef,
       executeEnginePatch,
       executeEngineRewrite,
       executeScan,
@@ -480,6 +699,7 @@ export function useAgentLoop(params: {
       executionModeRef,
       handleGatewayError,
       maxLoopSteps,
+      mutateDocument,
       onErrorToast,
       onOpenProviderSettings,
       persistProject,
@@ -489,7 +709,6 @@ export function useAgentLoop(params: {
       setCompareBaseId,
       setCompareTargetId,
       turnsRef,
-      activeThreadIdRef,
     ],
   );
 

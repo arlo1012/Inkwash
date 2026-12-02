@@ -8,6 +8,7 @@ const config = () =>
     NODE_ENV: 'test',
     PUBLIC_BASE_URL: 'https://studio.example.test',
     AUTH_REQUIRED: 'false',
+    DEFAULT_BILLING_ENABLED: 'false',
     SESSION_SECRET: '0123456789abcdef0123456789abcdef',
     INKWASH_UPSTREAM_BASE_URL: 'https://upstream.example.test',
     INKWASH_API_KEY: 'secret',
@@ -78,7 +79,9 @@ describe('anonymous rewrite operation ownership', () => {
     });
     expect(forged.statusCode).toBe(404);
     const strangerCaps = await app.inject({ method: 'GET', url: '/api/capabilities' });
-    const strangerCookie = strangerCaps.cookies.find((item) => item.name === '__Host-inkwash_actor')!;
+    const strangerCookie = strangerCaps.cookies.find(
+      (item) => item.name === '__Host-inkwash_actor',
+    )!;
     const stranger = await app.inject({
       method: 'DELETE',
       url: `/api/inkwash/jobs/${jobId}`,

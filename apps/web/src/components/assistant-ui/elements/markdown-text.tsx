@@ -12,9 +12,10 @@ import {
 import remarkGfm from "remark-gfm";
 import { type FC, memo, useMemo, useState } from "react";
 import type { TextMessagePartProps } from "@assistant-ui/react";
-import { CheckIcon, CopyIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, ExternalLinkIcon, ImageIcon } from "lucide-react";
 
 import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-icon-button";
+import { canPreload, hostOf, safeHref } from "@/components/assistant-ui/utils/href";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { cn } from "@/lib/utils";
 
@@ -158,15 +159,117 @@ const defaultComponents = memoizeMarkdownComponents({
       {...props}
     />
   ),
-  a: ({ className, ...props }) => (
-    <a
-      className={cn(
-        "tw:aui-md-a tw:text-primary tw:hover:text-primary/80 tw:underline tw:underline-offset-2",
-        className,
-      )}
-      {...props}
-    />
-  ),
+  a: ({ className, href, children, ...props }) => {
+    const safe = safeHref(href);
+    if (!safe || /^\/api(?:\/|$|\?)/i.test(safe)) {
+      return (
+        <span
+          className={cn(
+            "tw:aui-md-a-disabled tw:text-muted-foreground tw:underline tw:decoration-dotted",
+            className,
+          )}
+        >
+          {children}
+        </span>
+      );
+    }
+    const isExternal = /^(?:https?:|mailto:)/i.test(safe);
+    return (
+      <a
+        {...props}
+        href={safe}
+        target={isExternal ? "_blank" : props.target}
+        rel={isExternal ? "noopener noreferrer" : props.rel}
+        referrerPolicy="no-referrer"
+        className={cn(
+          "tw:aui-md-a tw:text-primary tw:hover:text-primary/80 tw:underline tw:underline-offset-2",
+          className,
+        )}
+      >
+        {children}
+      </a>
+    );
+  },
+  img: function MarkdownImage({ className, src, alt, ...props }) {
+    const [allowRemoteLoad, setAllowRemoteLoad] = useState(false);
+    const rawSrc = typeof src === "string" ? src : undefined;
+    const isLocalAllowed = canPreload(rawSrc, []);
+
+    if (isLocalAllowed && rawSrc) {
+      return (
+        <img
+          {...props}
+          src={rawSrc}
+          alt={alt ?? ""}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          className={cn(
+            "tw:aui-md-img tw:my-2 tw:max-w-full tw:rounded-lg",
+            className,
+          )}
+        />
+      );
+    }
+
+    const safe = safeHref(rawSrc);
+    const isExternalHttp = Boolean(safe && /^https?:\/\//i.test(safe));
+    if (!safe || !isExternalHttp) {
+      return (
+        <span className="tw:text-muted-foreground tw:inline-flex tw:items-center tw:gap-1 tw:text-xs">
+          <ImageIcon className="tw:size-3.5" />
+          <span>[已拦截不安全的图片地址]</span>
+        </span>
+      );
+    }
+
+    if (allowRemoteLoad) {
+      return (
+        <img
+          {...props}
+          src={safe}
+          alt={alt ?? ""}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          className={cn(
+            "tw:aui-md-img tw:my-2 tw:max-w-full tw:rounded-lg",
+            className,
+          )}
+        />
+      );
+    }
+
+    const hostLabel = hostOf(safe) ?? "外部站点";
+    const displayLabel = alt?.trim() ? `${alt} (${hostLabel})` : hostLabel;
+
+    return (
+      <span
+        data-slot="markdown-external-image"
+        className="tw:border-border/70 tw:bg-muted/40 tw:my-1.5 tw:inline-flex tw:flex-wrap tw:items-center tw:gap-2 tw:rounded-lg tw:border tw:px-2.5 tw:py-1.5 tw:text-xs"
+      >
+        <ImageIcon className="tw:text-muted-foreground tw:size-3.5 tw:shrink-0" />
+        <span className="tw:text-muted-foreground">
+          已阻止自动加载外部图片：{displayLabel}
+        </span>
+        <button
+          type="button"
+          onClick={() => setAllowRemoteLoad(true)}
+          className="tw:text-primary tw:hover:text-primary/80 tw:cursor-pointer tw:font-medium tw:underline tw:underline-offset-2"
+        >
+          加载图片
+        </button>
+        <a
+          href={safe}
+          target="_blank"
+          rel="noopener noreferrer"
+          referrerPolicy="no-referrer"
+          className="tw:text-primary tw:hover:text-primary/80 tw:inline-flex tw:items-center tw:gap-0.5 tw:font-medium tw:underline tw:underline-offset-2"
+        >
+          <span>新标签页打开</span>
+          <ExternalLinkIcon className="tw:size-3" />
+        </a>
+      </span>
+    );
+  },
   blockquote: ({ className, ...props }) => (
     <blockquote
       className={cn(

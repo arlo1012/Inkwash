@@ -1,5 +1,6 @@
 import { memo, useState } from 'react';
 import {
+  ChartBarSquareIcon,
   Cog6ToothIcon,
   ShieldCheckIcon,
   SparklesIcon,
@@ -120,10 +121,10 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
       }
       footer={
         <SideNavSection title="设置与账号" isHeaderHidden>
-          {capabilities.isAdmin && onOpenAdmin && (
+          {capabilities.user && onOpenAdmin && (
             <SideNavItem
-              label="管理后台"
-              icon={ShieldCheckIcon}
+              label={capabilities.isAdmin ? '管理后台' : '个人控制台'}
+              icon={capabilities.isAdmin ? ShieldCheckIcon : ChartBarSquareIcon}
               onClick={onOpenAdmin}
             />
           )}

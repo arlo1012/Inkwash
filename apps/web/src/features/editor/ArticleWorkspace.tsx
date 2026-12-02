@@ -54,6 +54,13 @@ import { ArticleEditorForm } from './ArticleEditorForm';
 import './editor.css';
 import './ArticleWorkspace.css';
 
+export interface ControlledFullDocDraft {
+  isEditing: boolean;
+  draftText: string;
+  commitMsg: string;
+  draftBaseId: string;
+}
+
 export interface ArticleWorkspaceProps {
   activeSection: WorkspaceSection;
   onSelectSection: (section: WorkspaceSection) => void;
@@ -67,6 +74,8 @@ export interface ArticleWorkspaceProps {
   isFolderProject: boolean;
   isInspectorOpen: boolean;
   review: ArticleReviewController;
+  fullDocDraft?: ControlledFullDocDraft | null;
+  onFullDocDraftChange?: (next: ControlledFullDocDraft | null) => void;
   diskSyncControl?: ReactNode;
   diskSyncBar?: ReactNode;
   onOpenTreeDrawer: () => void;
@@ -96,6 +105,8 @@ export function ArticleWorkspace({
   isFolderProject,
   isInspectorOpen,
   review,
+  fullDocDraft,
+  onFullDocDraftChange,
   diskSyncControl,
   diskSyncBar,
   onOpenTreeDrawer,
@@ -107,10 +118,28 @@ export function ArticleWorkspace({
 }: ArticleWorkspaceProps) {
   const showToast = useToast();
   const { settings, update, reset } = useReaderSettings();
-  const [isFullDocEdit, setIsFullDocEdit] = useState(false);
-  const [draftText, setDraftText] = useState(revision.content);
-  const [commitMsg, setCommitMsg] = useState('');
-  const [draftBaseId, setDraftBaseId] = useState(revision.id);
+  const [localFullDocDraft, setLocalFullDocDraft] = useState<ControlledFullDocDraft | null>(null);
+  const activeDraft = onFullDocDraftChange ? (fullDocDraft ?? null) : localFullDocDraft;
+  const updateFullDocDraft = useCallback(
+    (
+      next:
+        | ControlledFullDocDraft
+        | null
+        | ((prev: ControlledFullDocDraft | null) => ControlledFullDocDraft | null),
+    ) => {
+      const resolved = typeof next === 'function' ? next(activeDraft) : next;
+      if (onFullDocDraftChange) {
+        onFullDocDraftChange(resolved);
+      } else {
+        setLocalFullDocDraft(resolved);
+      }
+    },
+    [activeDraft, onFullDocDraftChange],
+  );
+  const isFullDocEdit = Boolean(activeDraft?.isEditing);
+  const draftText = activeDraft?.draftText ?? revision.content;
+  const commitMsg = activeDraft?.commitMsg ?? '';
+  const draftBaseId = activeDraft?.draftBaseId ?? revision.id;
   const [canvasWidth, setCanvasWidth] = useState(1200);
   const [busySlow, setBusySlow] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -144,10 +173,7 @@ export function ArticleWorkspace({
     () => [...new Set(built.aiItems.flatMap((it) => it.nums))].sort((a, b) => a - b),
     [built.aiItems],
   );
-  const aiProblemRanges = useMemo(
-    () => mergeParagraphNumbers(aiProblemNums),
-    [aiProblemNums],
-  );
+  const aiProblemRanges = useMemo(() => mergeParagraphNumbers(aiProblemNums), [aiProblemNums]);
 
   const [filter, setFilter] = useState<ReviewFilter>('all');
 
@@ -171,16 +197,18 @@ export function ArticleWorkspace({
 
   const enterFullDocEdit = () => {
     review.resetTransientUi();
-    setDraftText(revision.content);
-    setDraftBaseId(revision.id);
-    setCommitMsg('');
-    setIsFullDocEdit(true);
+    updateFullDocDraft({
+      isEditing: true,
+      draftText: revision.content,
+      commitMsg: '',
+      draftBaseId: revision.id,
+    });
   };
 
   // E01: never silently drop or misplace an unsaved full-text draft.
   const leaveFullDocEdit = (afterLeave?: () => void) => {
     if (draftText === revision.content) {
-      setIsFullDocEdit(false);
+      updateFullDocDraft(null);
       afterLeave?.();
       return;
     }
@@ -190,7 +218,7 @@ export function ArticleWorkspace({
       actionLabel: '放弃修改',
       onAction: () => {
         confirmDialog.hide();
-        setIsFullDocEdit(false);
+        updateFullDocDraft(null);
         afterLeave?.();
       },
     });
@@ -207,7 +235,7 @@ export function ArticleWorkspace({
 
   const commitFullDoc = () => {
     onSaveEdit(draftText, commitMsg.trim() || '全文编辑正文');
-    setIsFullDocEdit(false);
+    updateFullDocDraft(null);
   };
 
   const saveFullDoc = () => {
@@ -233,7 +261,38 @@ export function ArticleWorkspace({
     if (!cleaned.trim()) return;
     onSaveEdit(cleaned, `导入文件：${file.name}`);
     review.clearSelection();
-    setIsFullDocEdit(false);
+    updateFullDocDraft(null);
+  };
+
+  const isDirty = isFullDocEdit && draftText !== revision.content;
+  const hasUnsavedInlineEdit = Boolean(editing && editing.draft.trim() !== editing.original.trim());
+
+  useEffect(() => {
+    if (!isDirty && !hasUnsavedInlineEdit) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnsavedInlineEdit, isDirty]);
+
+  const requestImportFile = () => {
+    if (isDirty || hasUnsavedInlineEdit) {
+      confirmDialog.show({
+        title: '放弃未保存的修改并导入文件？',
+        description: '当前存在未保存的编辑草稿，导入本地文件将覆盖为新版本并丢弃草稿。',
+        actionLabel: '放弃修改并导入',
+        onAction: () => {
+          confirmDialog.hide();
+          updateFullDocDraft(null);
+          review.cancelEdit();
+          fileInputRef.current?.click();
+        },
+      });
+      return;
+    }
+    fileInputRef.current?.click();
   };
 
   const handleExportMd = () => {
@@ -257,7 +316,6 @@ export function ArticleWorkspace({
     }
   };
 
-  const isDirty = draftText !== revision.content;
   const isEmptyDoc = paragraphs.length === 0 && !isFullDocEdit;
   const effectiveFilter: ReviewFilter =
     filter === 'resolved' && built.resolvedNotes.length === 0 ? 'all' : filter;
@@ -428,7 +486,7 @@ export function ArticleWorkspace({
                     label: '导入本地文件（覆盖为新版本）',
                     icon: <Icon icon={ArrowUpTrayIcon} size="sm" />,
                     isDisabled: isBusy,
-                    onClick: () => fileInputRef.current?.click(),
+                    onClick: requestImportFile,
                   },
                   {
                     label: '导出 Markdown',
@@ -480,7 +538,10 @@ export function ArticleWorkspace({
                   variant={liveRouting.targetMet ? 'success' : 'warning'}
                   label={liveRouting.targetMet ? '已达标' : '未达标'}
                 />
-                <span className="inkwash-review-label inkwash-strip-ellipsis" title={liveRouting.label}>
+                <span
+                  className="inkwash-review-label inkwash-strip-ellipsis"
+                  title={liveRouting.label}
+                >
                   {liveRouting.label}
                 </span>
                 <span className="inkwash-meta-text inkwash-strip-ellipsis inkwash-strip-shrink-first">
@@ -649,8 +710,22 @@ export function ArticleWorkspace({
             draftText={draftText}
             commitMessage={commitMsg}
             isDirty={isDirty}
-            onChangeDraft={setDraftText}
-            onChangeCommitMessage={setCommitMsg}
+            onChangeDraft={(nextText) =>
+              updateFullDocDraft((prev) => ({
+                isEditing: true,
+                draftText: nextText,
+                commitMsg: prev?.commitMsg ?? '',
+                draftBaseId: prev?.draftBaseId ?? revision.id,
+              }))
+            }
+            onChangeCommitMessage={(nextMsg) =>
+              updateFullDocDraft((prev) => ({
+                isEditing: true,
+                draftText: prev?.draftText ?? revision.content,
+                commitMsg: nextMsg,
+                draftBaseId: prev?.draftBaseId ?? revision.id,
+              }))
+            }
             onCancel={() => leaveFullDocEdit()}
             onSave={saveFullDoc}
           />
@@ -668,7 +743,7 @@ export function ArticleWorkspace({
                   label="导入本地文件"
                   variant="secondary"
                   icon={<Icon icon={ArrowUpTrayIcon} size="sm" />}
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={requestImportFile}
                 />
               </>
             }

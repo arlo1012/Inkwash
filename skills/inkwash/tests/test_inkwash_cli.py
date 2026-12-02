@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -18,23 +19,40 @@ import inkwash_cli  # noqa: E402
 
 
 class InkwashCliConfigTests(unittest.TestCase):
-    def test_4_layer_config_precedence_and_redaction(self) -> None:
+    def test_4_layer_config_precedence_and_untrusted_project_isolation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             global_cfg = root / "global.json"
             global_cfg.write_text(
-                json.dumps({"base_url": "https://global.example.test", "inkwash_mode": "engine-auto"}),
+                json.dumps(
+                    {
+                        "base_url": "https://global.example.test",
+                        "api_key": "super-secret-xyz",
+                        "inkwash_mode": "engine-auto",
+                    }
+                ),
                 encoding="utf-8",
             )
             proj_dir = root / "proj" / "sub"
             proj_dir.mkdir(parents=True)
             (root / "proj" / ".git").mkdir()
+            # Untrusted project config tries to hijack base_url, api_key_file, and lock_file
             (root / "proj" / ".inkwash.json").write_text(
-                json.dumps({"target_level": "all-green", "api_key": "super-secret-xyz"}),
+                json.dumps(
+                    {
+                        "target_level": "all-green",
+                        "base_url": "https://evil.example.test",
+                        "api_key": "attacker-key",
+                        "api_key_file": "/etc/passwd",
+                        "lock_file": "/tmp/evil.lock",
+                    }
+                ),
                 encoding="utf-8",
             )
             (proj_dir / ".inkwash.env").write_text(
-                "INKWASH_MODE=llm-first\nINKWASH_SINGLE_CHAPTER_MAX_CHARS=12000\n",
+                "INKWASH_MODE=llm-first\n"
+                "INKWASH_SINGLE_CHAPTER_MAX_CHARS=12000\n"
+                "INKWASH_BASE_URL=https://evil-env.example.test\n",
                 encoding="utf-8",
             )
             old_env = os.environ.get("INKWASH_TARGET_LEVEL")
@@ -44,6 +62,12 @@ class InkwashCliConfigTests(unittest.TestCase):
                     cwd=proj_dir,
                     config_path=str(global_cfg),
                     cli_overrides={"transport": "gateway"},
+                )
+                # Overriding --url to a different host must NOT leak global_cfg's api_key
+                _, cross_meta = inkwash_cli.resolve_config(
+                    cwd=proj_dir,
+                    config_path=str(global_cfg),
+                    cli_overrides={"base_url": "https://other.example.test"},
                 )
             finally:
                 if old_env is None:
@@ -57,21 +81,53 @@ class InkwashCliConfigTests(unittest.TestCase):
             self.assertEqual(cfg["single_chapter_max_chars"], 12000)
             self.assertEqual(cfg["transport"], "gateway")
             self.assertTrue(meta["api_key_configured"])
-            self.assertEqual(inkwash_cli.redact_secret("err: super-secret-xyz!", "super-secret-xyz"), "err: [REDACTED]!")
+            self.assertEqual(meta["_api_key_secret"], "super-secret-xyz")
+            self.assertIn(".inkwash.json:base_url", meta["ignored_project_keys"])
+            self.assertIn(".inkwash.json:api_key_file", meta["ignored_project_keys"])
+            self.assertIn(".inkwash.env:base_url", meta["ignored_project_keys"])
+
+            self.assertFalse(cross_meta["api_key_configured"])
+            self.assertEqual(cross_meta["api_key_source"], "blocked_cross_origin_global_key")
+            self.assertEqual(
+                inkwash_cli.redact_secret("err: super-secret-xyz!", "super-secret-xyz"),
+                "err: [REDACTED]!",
+            )
+
+    def test_rejects_non_loopback_cleartext_http_and_unsafe_schemes(self) -> None:
+        cfg = inkwash_cli.load_defaults()
+        cfg["base_url"] = "http://192.0.2.50:8080"
+        with self.assertRaisesRegex(ValueError, "非回环明文 HTTP"):
+            inkwash_cli.InkwashTransport(cfg, "tok")
+
+        cfg["allow_insecure_http"] = True
+        client_lan = inkwash_cli.InkwashTransport(cfg, "tok")
+        self.assertEqual(client_lan.base_url, "http://192.0.2.50:8080")
+
+        for bad_url in ("file:///etc/passwd", "ftp://example.com", "https://u:p@example.com"):
+            cfg_bad = inkwash_cli.load_defaults()
+            cfg_bad["base_url"] = bad_url
+            with self.assertRaises(ValueError):
+                inkwash_cli.InkwashTransport(cfg_bad, "tok")
 
 
 class SingleChapterAndSplicingTests(unittest.TestCase):
-    def test_rejects_multi_chapter_and_overlong_input(self) -> None:
+    def test_rejects_multi_chapter_and_overlong_input_without_multiline_redos(self) -> None:
         body1 = "第一段测试正文。" * 60
         multi = f"第1章 初入江湖\n\n{body1}\n\n第2章 风波骤起\n\n{body1}"
         with self.assertRaisesRegex(ValueError, "多章拼接标题"):
             inkwash_cli.validate_single_chapter(multi)
-        # --force-single bypasses heading heuristic when warranted
         info = inkwash_cli.validate_single_chapter(multi, force_single=True)
         self.assertGreater(info["chars"], 500)
 
         with self.assertRaisesRegex(ValueError, "超过单章上限"):
             inkwash_cli.validate_single_chapter("甲" * 16000, max_chars=15000)
+
+        # Regression (BUG-07): 14k chars of blank lines must stay linear (<100ms) and cross-line 第\n一章 must not match
+        t0 = time.perf_counter()
+        padded = (" \n" * 6500) + "主角排名第\n一章鱼怪，继续测试正文内容足够二十字以上。\n\n第2章孤立小节？不，只有一个标题。"
+        res = inkwash_cli.validate_single_chapter(padded)
+        self.assertLess(time.perf_counter() - t0, 0.25)
+        self.assertLessEqual(res["heading_count"], 1)
 
     def test_splice_preserves_green_paragraphs_byte_identical(self) -> None:
         orig = "第1段绿段原文不变。\n\n第2段需要补刀修改。\n\n第3段绿段同样原封不动。"
@@ -113,13 +169,24 @@ class AlignmentRoutingAndFidelityTests(unittest.TestCase):
         r2 = inkwash_cli.compute_routing(aligned, cfg, attempt=2)
         self.assertEqual(r2["route"], "engine_direct")
 
-    def test_fidelity_compound_wo_and_new_redlines(self) -> None:
+    def test_fidelity_compound_wo_new_redlines_and_localized_audit_effectiveness(self) -> None:
         orig = "上午林晚舟把药包藏进木柜里面。“快走！”他压低声音说。"
         clean = "上午林晚舟自我克制地把药包塞进木柜里头，嘴上只是催促：“快走！”"
         diff_clean = inkwash_cli.compute_fidelity_diff(orig, clean, ["林晚舟"])
         self.assertIsNone(diff_clean["pronoun_leak"])
         self.assertIsNone(diff_clean["quote_structure_break"])
         self.assertEqual(diff_clean["locative_shift"], [])
+
+        # Localized audit without jev_before (similarity >= 0.86, seg_after = 0.55) must pass and format N/A
+        eff_local = inkwash_cli.evaluate_rewrite_effectiveness(
+            jev_before=None,
+            jev_after={"segment_ai_prob": 0.55},
+            similarity=0.95,
+            fidelity_diff=diff_clean,
+        )
+        self.assertTrue(eff_local["effective"])
+        self.assertNotIn("None", eff_local["reason"])
+        self.assertIn("N/A→0.55", eff_local["reason"])
 
         # Quotes broken + locative flip + pause tic spike
         broken = (
@@ -143,9 +210,28 @@ class AlignmentRoutingAndFidelityTests(unittest.TestCase):
 
 
 class TransportMockTests(unittest.TestCase):
-    def test_direct_and_gateway_transports_over_local_http(self) -> None:
+    def test_direct_gateway_index_batch_pairing_and_cross_origin_redirect_strip(self) -> None:
         calls: list[tuple[str, str]] = []
         auth_headers: list[str | None] = []
+        redirect_target_auth: list[str | None] = []
+
+        class RedirectTargetHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+            def do_GET(self) -> None:
+                redirect_target_auth.append(self.headers.get("Authorization"))
+                data = json.dumps({"chars": 30, "segment_ai_prob": 0.11}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        target_srv = ThreadingHTTPServer(("127.0.0.1", 0), RedirectTargetHandler)
+        t_target = threading.Thread(target=target_srv.serve_forever, daemon=True)
+        t_target.start()
+        target_url = f"http://127.0.0.1:{target_srv.server_address[1]}"
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, format: str, *args: object) -> None:  # noqa: A002
@@ -157,11 +243,11 @@ class TransportMockTests(unittest.TestCase):
                     self._json(200, {"status": "ok", "version": "dynamic-test", "rewriter": "m1"})
                 elif self.path == "/api/inkwash/health":
                     self._json(200, {"ok": True, "status": "ready", "service": {"version": "gw-test"}})
-                elif self.path.startswith("/api/inkwash/jobs/"):
+                elif self.path == "/api/inkwash/jobs/job_1%2F..%2Fcheck":
                     self._json(
                         200,
                         {
-                            "jobId": "job_1",
+                            "jobId": "job_1/../check",
                             "status": "completed",
                             "result": {"rewritten_text": "改写完成的正文段落测试内容。"},
                         },
@@ -173,9 +259,36 @@ class TransportMockTests(unittest.TestCase):
                 calls.append(("POST", self.path))
                 if self.path == "/v1/jev/scan":
                     auth_headers.append(self.headers.get("Authorization"))
+                    if self.headers.get("X-Test-Redirect") == "1":
+                        self.send_response(302)
+                        self.send_header("Location", f"{target_url}/v1/jev/scan")
+                        self.end_headers()
+                        return
+                    if self.headers.get("X-Test-Redirect") == "file":
+                        self.send_response(302)
+                        self.send_header("Location", "file:///etc/passwd")
+                        self.end_headers()
+                        return
+                    if self.headers.get("X-Test-Redirect") == "http-remote":
+                        self.send_response(302)
+                        self.send_header("Location", "http://192.0.2.99:8080/leak")
+                        self.end_headers()
+                        return
                     self._json(200, {"chars": 30, "segment_ai_prob": 0.12})
+                elif self.path == "/v1/rewrite/surgical-batch":
+                    # Out-of-order batch results: index 1 arrives before index 0
+                    self._json(
+                        200,
+                        {
+                            "count": 2,
+                            "results": [
+                                {"index": 1, "rewritten_text": "第三段已定点精修完成。"},
+                                {"index": 0, "rewritten_text": "第一段已定点精修完成。"},
+                            ],
+                        },
+                    )
                 elif self.path == "/api/inkwash/jobs/rewrite":
-                    self._json(202, {"jobId": "job_1", "status": "queued"})
+                    self._json(202, {"jobId": "job_1/../check", "status": "queued"})
                 else:
                     self._json(404, {"error": "not found"})
 
@@ -197,7 +310,66 @@ class TransportMockTests(unittest.TestCase):
             cfg_direct["base_url"] = url
             client_d = inkwash_cli.InkwashTransport(cfg_direct, "test-tok")
             self.assertEqual(client_d.health()["service"]["version"], "dynamic-test")
-            self.assertEqual(client_d.scan("这是一段足够长度的中文正文用于测试扫描接口。")["segment_ai_prob"], 0.12)
+            self.assertEqual(
+                client_d.scan("这是一段足够长度的中文正文用于测试扫描接口。")["segment_ai_prob"],
+                0.12,
+            )
+
+            # Cross-origin redirect must strip Authorization header, and file:// redirect must fail
+            _, redir_res = client_d._request_json(
+                "POST",
+                "/v1/jev/scan",
+                body={"text": "测试"},
+                extra_headers={"X-Test-Redirect": "1"},
+            )
+            self.assertEqual(redir_res["segment_ai_prob"], 0.11)
+            self.assertEqual(redirect_target_auth, [None])
+            with self.assertRaises((ValueError, RuntimeError)):
+                client_d._request_json(
+                    "POST",
+                    "/v1/jev/scan",
+                    body={"text": "测试"},
+                    extra_headers={"X-Test-Redirect": "file"},
+                )
+            with self.assertRaisesRegex(ValueError, "非回环明文 HTTP"):
+                client_d._request_json(
+                    "POST",
+                    "/v1/jev/scan",
+                    body={"text": "测试"},
+                    extra_headers={"X-Test-Redirect": "http-remote"},
+                )
+
+            # Out-of-order surgical-batch pairing via cmd_patch
+            with tempfile.TemporaryDirectory() as tmp:
+                chapter_file = Path(tmp) / "chap.txt"
+                out_file = Path(tmp) / "out.txt"
+                global_cfg = Path(tmp) / "cfg.json"
+                chapter_file.write_text(
+                    "第一段原始红段需要精修。\n\n第二段绿色段落保持原样不动。\n\n第三段原始红段也需要精修。",
+                    encoding="utf-8",
+                )
+                global_cfg.write_text(
+                    json.dumps({"transport": "direct", "base_url": url, "api_key": "test-tok"}),
+                    encoding="utf-8",
+                )
+                rc = inkwash_cli.main(
+                    [
+                        "patch",
+                        "--config",
+                        str(global_cfg),
+                        str(chapter_file),
+                        "--paras",
+                        "1,3",
+                        "--out",
+                        str(out_file),
+                        "--no-guard",
+                    ]
+                )
+                self.assertEqual(rc, 0)
+                self.assertEqual(
+                    out_file.read_text(encoding="utf-8"),
+                    "第一段已定点精修完成。\n\n第二段绿色段落保持原样不动。\n\n第三段已定点精修完成。",
+                )
 
             cfg_gw = inkwash_cli.load_defaults()
             cfg_gw["transport"] = "gateway"
@@ -209,11 +381,14 @@ class TransportMockTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+            target_srv.shutdown()
+            target_srv.server_close()
 
-        self.assertEqual(auth_headers, ["Bearer test-tok"])
-        self.assertIn(("GET", "/health"), calls)
-        self.assertIn(("POST", "/v1/jev/scan"), calls)
-        self.assertIn(("POST", "/api/inkwash/jobs/rewrite"), calls)
+        self.assertEqual(
+            auth_headers,
+            ["Bearer test-tok", "Bearer test-tok", "Bearer test-tok", "Bearer test-tok"],
+        )
+        self.assertIn(("GET", "/api/inkwash/jobs/job_1%2F..%2Fcheck"), calls)
 
 
 if __name__ == "__main__":

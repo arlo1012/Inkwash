@@ -13,11 +13,14 @@
     "start:lan": "pnpm --parallel --filter @inkwash/gateway --filter @inkwash/web run preview",
     "dev:gateway": "pnpm --filter @inkwash/gateway dev",
     "dev:web": "pnpm --filter @inkwash/web dev",
+    "docker:prod:up": "docker compose up -d --build",
+    "docker:dev:up": "docker compose -f compose.dev.yaml up -d --build",
+    "docker:dev:down": "docker compose -f compose.dev.yaml down",
     "build": "pnpm --filter @inkwash/core build && pnpm --filter @inkwash/gateway build && pnpm --filter @inkwash/web build",
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
     "format:check": "prettier --check .",
-    "test": "pnpm --filter @inkwash/core test && pnpm --filter @inkwash/gateway test"
+    "test": "pnpm --filter @inkwash/core test && pnpm --filter @inkwash/gateway test && vitest run apps/web && python3 -m unittest discover -s skills/inkwash/tests -p 'test_*.py'"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.2",

@@ -13,7 +13,7 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 18381
-      TRUST_PROXY: ${TRUST_PROXY:-loopback,172.18.0.0/16,172.28.0.0/24}
+      TRUST_PROXY: ${TRUST_PROXY:-loopback,172.28.0.1,172.28.0.254}
       INKWASH_API_KEY_FILE: ${INKWASH_API_KEY_FILE:+/run/secrets/inkwash_api_key}
       HTTP_PROXY: ${GATEWAY_HTTP_PROXY:-}
       HTTPS_PROXY: ${GATEWAY_HTTP_PROXY:-}
@@ -21,6 +21,8 @@ services:
       https_proxy: ${GATEWAY_HTTP_PROXY:-}
       NO_PROXY: ${GATEWAY_NO_PROXY:-localhost,127.0.0.1,postgres,172.18.0.0/16,172.28.0.0/24}
       no_proxy: ${GATEWAY_NO_PROXY:-localhost,127.0.0.1,postgres,172.18.0.0/16,172.28.0.0/24}
+    volumes:
+      - '${INKWASH_API_KEY_FILE:-./deploy/empty-secret}:/run/secrets/inkwash_api_key:ro'
     extra_hosts:
       - 'host.docker.internal:host-gateway'
     ports:
@@ -28,8 +30,6 @@ services:
     networks:
       - default
       - app-network
-    secrets:
-      - inkwash_api_key
     healthcheck:
       test:
         [
@@ -54,7 +54,7 @@ services:
       default:
         ipv4_address: ${INKWASH_PROXY_IP:-172.28.0.254}
     ports:
-      - '${WEB_PORT:-18380}:80'
+      - '${WEB_BIND:-127.0.0.1}:${WEB_PORT:-18380}:8080'
     depends_on:
       gateway:
         condition: service_healthy
@@ -66,8 +66,3 @@ networks:
         - subnet: ${INKWASH_PROXY_SUBNET:-172.28.0.0/24}
   app-network:
     external: true
-
-secrets:
-  inkwash_api_key:
-    # With an inline key the gateway receives no file path; Compose still requires a mount source.
-    file: ${INKWASH_API_KEY_FILE:-./deploy/empty-secret}

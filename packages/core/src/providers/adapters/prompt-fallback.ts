@@ -1,7 +1,11 @@
 import type { LlmMessage, LlmStreamEvent, LlmStreamRequest, LlmToolSpec } from '../types.js';
 import { streamOpenAiChat } from './openai-chat.js';
 
-const TOOL_BLOCK_RE = /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gu;
+const TOOL_BLOCK_RE = /(?<![`“「'])<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gu;
+
+export function escapeToolCallEnvelopes(text: string): string {
+  return text.replace(/<(\/?)tool_call\s*>/giu, '<$1tool_call_escaped>');
+}
 
 function buildFallbackToolGuide(tools?: LlmToolSpec[]): string {
   if (!tools?.length) return '';
@@ -35,14 +39,19 @@ function flattenMessagesForFallback(messages: LlmMessage[], tools?: LlmToolSpec[
     if (msg.role === 'tool') {
       flattened.push({
         role: 'user',
-        content: `[工具 ${msg.toolName ?? 'tool'} 执行结果]\n${msg.content}`,
+        content: `[工具 ${msg.toolName ?? 'tool'} 执行结果]\n${escapeToolCallEnvelopes(msg.content)}`,
       });
       continue;
     }
     if (msg.role === 'assistant' && msg.toolCalls?.length) {
       const blocks = msg.toolCalls
         .map((c) => {
-          const parsedArgs: unknown = JSON.parse(c.argumentsJson || '{}');
+          let parsedArgs: unknown = {};
+          try {
+            parsedArgs = JSON.parse(c.argumentsJson || '{}');
+          } catch {
+            parsedArgs = { raw: c.argumentsJson };
+          }
           return `<tool_call>${JSON.stringify({ name: c.name, arguments: parsedArgs })}</tool_call>`;
         })
         .join('\n');

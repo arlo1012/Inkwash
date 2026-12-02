@@ -614,11 +614,15 @@
 .inkwash-project-row:hover .inkwash-nav-row-actions button,
 .inkwash-project-row:focus-within .inkwash-nav-row-actions button,
 .inkwash-project-row[data-menu-open='true'] .inkwash-nav-row-actions button,
-.inkwash-project-row:has(.inkwash-nav-row-actions [aria-expanded='true']) .inkwash-nav-row-actions button,
+.inkwash-project-row:has(.inkwash-nav-row-actions [aria-expanded='true'])
+  .inkwash-nav-row-actions
+  button,
 .inkwash-group-header:hover .inkwash-nav-row-actions button,
 .inkwash-group-header:focus-within .inkwash-nav-row-actions button,
 .inkwash-group-header[data-menu-open='true'] .inkwash-nav-row-actions button,
-.inkwash-group-header:has(.inkwash-nav-row-actions [aria-expanded='true']) .inkwash-nav-row-actions button {
+.inkwash-group-header:has(.inkwash-nav-row-actions [aria-expanded='true'])
+  .inkwash-nav-row-actions
+  button {
   opacity: 1;
 }
 

@@ -10,8 +10,12 @@ COPY apps/web/src ./apps/web/src
 COPY apps/web/public ./apps/web/public
 RUN pnpm --filter @inkwash/core build && pnpm --filter @inkwash/web build
 
-FROM nginx:1.27-alpine AS runtime
+FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
 ENV INKWASH_CSP_CONNECT_SRC="" NGINX_ENVSUBST_FILTER="^INKWASH_CSP_CONNECT_SRC$"
+USER root
+COPY deploy/15-validate-csp.sh /docker-entrypoint.d/15-validate-csp.sh
+RUN chmod 0755 /docker-entrypoint.d/15-validate-csp.sh
+USER 101
 COPY deploy/nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
-EXPOSE 80
+EXPOSE 8080

@@ -83,9 +83,5 @@
     "mechanical_pacing": "逐拍播报/机械节奏",
     "semantic_repetition": "换说法重复强调"
   },
-  "macro_bloat_categories": [
-    "scene_padding",
-    "redundant_explanation",
-    "semantic_repetition"
-  ]
+  "macro_bloat_categories": ["scene_padding", "redundant_explanation", "semantic_repetition"]
 }

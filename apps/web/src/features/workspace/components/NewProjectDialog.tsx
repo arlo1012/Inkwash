@@ -17,11 +17,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
-import {
-  normalizeExtensions,
-  type DiskSyncWriteMode,
-  type ProjectSourceType,
-} from '@inkwash/core';
+import { normalizeExtensions, type DiskSyncWriteMode, type ProjectSourceType } from '@inkwash/core';
 import {
   getFsCapabilities,
   pickLocalDirectory,

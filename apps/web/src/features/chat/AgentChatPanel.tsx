@@ -39,6 +39,7 @@ export interface AgentChatPanelProps {
   turns: ChatTurn[];
   /** Every conversation for the open document. */
   book: ChatBook;
+  hasActiveDocument?: boolean;
   isRunning: boolean;
   isBusy: boolean;
   policy: InkwashPolicyConfig;
@@ -126,13 +127,14 @@ const AgentChatPanelInner = memo(function AgentChatPanelInner(props: AgentChatPa
     onOpenPolicySettings,
     onInspectRevisionDiff,
   } = props;
+  const hasActiveDocument = props.hasActiveDocument ?? true;
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   const runtime = useInkwashChatRuntime({
     turns,
     book,
     isRunning,
-    isSendDisabled: isRunning,
+    isSendDisabled: isRunning || !hasActiveDocument,
     onSend: onSendMessage,
     onRerun: props.onRerun,
     onCancel: onStop,
@@ -203,11 +205,13 @@ const AgentChatPanelInner = memo(function AgentChatPanelInner(props: AgentChatPa
                 components={components}
                 autoFocus={false}
                 placeholder={
-                  hasContext
-                    ? `对 ${contextLabel} 提出要求…`
-                    : isBusy && !isRunning
-                      ? '引擎任务进行中…'
-                      : '输入优化要求，或点上方快捷指令（Enter 发送，Shift+Enter 换行）'
+                  !hasActiveDocument
+                    ? '请先从左侧选择或打开一个文稿…'
+                    : hasContext
+                      ? `对 ${contextLabel} 提出要求…`
+                      : isBusy && !isRunning
+                        ? '引擎任务进行中…'
+                        : '输入优化要求，或点上方快捷指令（Enter 发送，Shift+Enter 换行）'
                 }
               />
             )}
@@ -231,9 +235,10 @@ const FooterExtra: FC<{ get: () => SlotState }> = ({ get }) => {
   useAuiState((s) => s.thread.isRunning);
   const { props, hasContext, contextLabel } = get();
   const { pendingApproval, isRunning, isBusy, contextNums, policy } = props;
+  const hasActiveDocument = props.hasActiveDocument ?? true;
 
   const submit = (prompt: string) => {
-    if (isRunning) return;
+    if (isRunning || !hasActiveDocument) return;
     props.onDraftChange('');
     props.onSendMessage(prompt);
   };
@@ -243,7 +248,8 @@ const FooterExtra: FC<{ get: () => SlotState }> = ({ get }) => {
         {
           label: '精修所选',
           icon: WandSparklesIcon,
-          prompt: '请针对所选段落去除异味并自然润色：保留情节、人物、专名与数字，只改表达，改完后复检。',
+          prompt:
+            '请针对所选段落去除异味并自然润色：保留情节、人物、专名与数字，只改表达，改完后复检。',
         },
         {
           label: '解释问题',
@@ -305,7 +311,7 @@ const FooterExtra: FC<{ get: () => SlotState }> = ({ get }) => {
             variant="outline"
             size="xs"
             className="tw:rounded-full tw:px-2.5"
-            disabled={isRunning || (isBusy && !hasContext)}
+            disabled={!hasActiveDocument || isRunning || (isBusy && !hasContext)}
             onClick={() => submit(a.prompt)}
           >
             <a.icon />

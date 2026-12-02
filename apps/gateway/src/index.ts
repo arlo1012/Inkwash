@@ -1,13 +1,14 @@
 import { loadGatewayConfig } from './config.js';
 import { buildGatewayApp } from './app.js';
-import { createDefaultOAuthRegistry } from './security/oauth/index.js';
 
 async function main(): Promise<void> {
   const config = loadGatewayConfig(process.env);
-  const oauthRegistry = createDefaultOAuthRegistry(config);
-  const app = await buildGatewayApp({ config, oauthRegistry });
+  const app = await buildGatewayApp({ config });
 
+  let shuttingDown = false;
   const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     app.log.info({ signal }, 'Shutting down gateway gracefully');
     try {
       await app.close();
@@ -26,12 +27,17 @@ async function main(): Promise<void> {
     {
       host: config.host,
       port: config.port,
-      authRequired: config.authRequired,
-      enabledOAuthProviders: oauthRegistry.listEnabled().map((p) => p.meta.id),
-      engineConfigured: Boolean(config.inkwash.apiKey),
+      nodeEnv: config.nodeEnv,
+      databaseConfigured: Boolean(config.databaseUrl),
     },
     'Inkwash Gateway listening',
   );
 }
 
-void main();
+main().catch((err: unknown) => {
+  console.error(
+    'Failed to start Inkwash Gateway:',
+    err instanceof Error ? err.message : String(err),
+  );
+  process.exit(1);
+});

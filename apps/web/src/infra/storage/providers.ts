@@ -4,25 +4,39 @@ import {
   ProviderProfileSchema,
   type ProviderProfile,
 } from '@inkwash/core';
-import { z } from 'zod';
 
 const PROFILES_STORAGE_KEY = 'inkwash:llm-profiles:v1';
 const ACTIVE_PROFILE_KEY = 'inkwash:active-llm-profile:v1';
 const SESSION_KEYS_STORAGE_KEY = 'inkwash:llm-session-keys:v1';
 
+const LEGACY_PROFILES_STORAGE_KEY = 'deai-studio:llm-profiles:v1';
+const LEGACY_ACTIVE_PROFILE_KEY = 'deai-studio:active-llm-profile:v1';
+const LEGACY_SESSION_KEYS_STORAGE_KEY = 'deai-studio:llm-session-keys:v1';
+
 function migrateLegacyProviderStorage(): void {
   try {
-    if (!window.localStorage.getItem(PROFILES_STORAGE_KEY)) {
-      const legacy = window.localStorage.getItem('deai-studio:llm-profiles:v1');
-      if (legacy) window.localStorage.setItem(PROFILES_STORAGE_KEY, legacy);
+    const legacyProfiles = window.localStorage.getItem(LEGACY_PROFILES_STORAGE_KEY);
+    if (legacyProfiles && !window.localStorage.getItem(PROFILES_STORAGE_KEY)) {
+      window.localStorage.setItem(PROFILES_STORAGE_KEY, legacyProfiles);
     }
-    if (!window.localStorage.getItem(ACTIVE_PROFILE_KEY)) {
-      const legacyActive = window.localStorage.getItem('deai-studio:active-llm-profile:v1');
-      if (legacyActive) window.localStorage.setItem(ACTIVE_PROFILE_KEY, legacyActive);
+    if (legacyProfiles !== null) {
+      window.localStorage.removeItem(LEGACY_PROFILES_STORAGE_KEY);
     }
-    if (!window.sessionStorage.getItem(SESSION_KEYS_STORAGE_KEY)) {
-      const legacySess = window.sessionStorage.getItem('deai-studio:llm-session-keys:v1');
-      if (legacySess) window.sessionStorage.setItem(SESSION_KEYS_STORAGE_KEY, legacySess);
+
+    const legacyActive = window.localStorage.getItem(LEGACY_ACTIVE_PROFILE_KEY);
+    if (legacyActive && !window.localStorage.getItem(ACTIVE_PROFILE_KEY)) {
+      window.localStorage.setItem(ACTIVE_PROFILE_KEY, legacyActive);
+    }
+    if (legacyActive !== null) {
+      window.localStorage.removeItem(LEGACY_ACTIVE_PROFILE_KEY);
+    }
+
+    const legacySess = window.sessionStorage.getItem(LEGACY_SESSION_KEYS_STORAGE_KEY);
+    if (legacySess && !window.sessionStorage.getItem(SESSION_KEYS_STORAGE_KEY)) {
+      window.sessionStorage.setItem(SESSION_KEYS_STORAGE_KEY, legacySess);
+    }
+    if (legacySess !== null) {
+      window.sessionStorage.removeItem(LEGACY_SESSION_KEYS_STORAGE_KEY);
     }
   } catch {
     // Ignore storage access failures
@@ -31,7 +45,23 @@ function migrateLegacyProviderStorage(): void {
 
 /** G15: header values that carry credentials follow the profile's key storage policy. */
 export function isSensitiveHeaderName(name: string): boolean {
-  return /auth|token|key|secret|cookie|session|password|bearer/i.test(name);
+  return /auth|token|key|secret|cookie|session|password|bearer|credential|signature|sig|apim|subscription|access|private|jwt|oauth|ticket|csrf|xsrf/i.test(
+    name,
+  );
+}
+
+/**
+ * Creates a browser-side provider profile from a preset, defaulting `keyStorage` to `'session'`
+ * so API keys and sensitive custom headers are not persisted to `localStorage` unless opted in.
+ */
+export function createBrowserProviderProfile(
+  presetId: string,
+  id: string = createId('llm'),
+): ProviderProfile {
+  return {
+    ...createProfileFromPreset(presetId, id),
+    keyStorage: 'session',
+  };
 }
 
 const HEADER_KEY_SEP = '::hdr::';
@@ -77,21 +107,32 @@ export function loadProviderProfiles(): {
   try {
     const raw = window.localStorage.getItem(PROFILES_STORAGE_KEY);
     if (raw) {
-      const parsed = z.array(ProviderProfileSchema).safeParse(JSON.parse(raw));
-      if (parsed.success) {
-        profiles = parsed.data.map((p) =>
-          p.keyStorage === 'session'
-            ? {
-                ...p,
-                apiKey: sessionKeys[p.id] ?? '',
-                customHeaders: p.customHeaders.map((h) =>
-                  isSensitiveHeaderName(h.name)
-                    ? { ...h, value: sessionKeys[`${p.id}${HEADER_KEY_SEP}${h.name}`] ?? '' }
-                    : h,
-                ),
-              }
-            : p,
-        );
+      const rawArray: unknown = JSON.parse(raw);
+      if (Array.isArray(rawArray)) {
+        const loaded: ProviderProfile[] = [];
+        for (const entry of rawArray as unknown[]) {
+          const withDefaultStorage: unknown =
+            entry && typeof entry === 'object' && !Array.isArray(entry)
+              ? { keyStorage: 'session', ...(entry as Record<string, unknown>) }
+              : entry;
+          const parsed = ProviderProfileSchema.safeParse(withDefaultStorage);
+          if (!parsed.success) continue;
+          const p = parsed.data;
+          loaded.push(
+            p.keyStorage === 'session'
+              ? {
+                  ...p,
+                  apiKey: sessionKeys[p.id] ?? '',
+                  customHeaders: p.customHeaders.map((h) =>
+                    isSensitiveHeaderName(h.name)
+                      ? { ...h, value: sessionKeys[`${p.id}${HEADER_KEY_SEP}${h.name}`] ?? '' }
+                      : h,
+                  ),
+                }
+              : p,
+          );
+        }
+        profiles = loaded;
       }
     }
   } catch {
@@ -99,16 +140,17 @@ export function loadProviderProfiles(): {
   }
 
   if (profiles.length === 0) {
-    const defaultCpa = createProfileFromPreset('custom-proxy', createId('llm'));
-    const host = window.location.hostname;
-    if (host && host !== 'localhost' && host !== '127.0.0.1') {
-      defaultCpa.baseUrl = `${window.location.protocol}//${host}:8317/v1`;
-    }
+    const defaultCpa = createBrowserProviderProfile('custom-proxy');
     profiles = [defaultCpa];
     saveProviderProfiles(profiles, defaultCpa.id);
   }
 
-  const savedActive = window.localStorage.getItem(ACTIVE_PROFILE_KEY);
+  let savedActive: string | null = null;
+  try {
+    savedActive = window.localStorage.getItem(ACTIVE_PROFILE_KEY);
+  } catch {
+    savedActive = null;
+  }
   const activeProfileId = profiles.some((p) => p.id === savedActive)
     ? savedActive!
     : profiles[0]!.id;
@@ -117,46 +159,67 @@ export function loadProviderProfiles(): {
 }
 
 export function saveProviderProfiles(profiles: ProviderProfile[], activeProfileId: string): void {
-  const sessionKeys: StoredSessionKeys = {};
-  const persisted = profiles.map((p) => {
-    const valid = ProviderProfileSchema.parse(p);
+  const sessionKeys = readSessionKeyMap();
+  const nextSessionKeys: StoredSessionKeys = {};
+  const persisted: ProviderProfile[] = [];
+
+  for (const p of profiles) {
+    const parsed = ProviderProfileSchema.safeParse(p);
+    if (!parsed.success) {
+      // Preserve existing session keys for temporarily invalid in-flight draft profiles
+      if (p.id && sessionKeys[p.id]) {
+        nextSessionKeys[p.id] = sessionKeys[p.id]!;
+      }
+      continue;
+    }
+    const valid = parsed.data;
     if (valid.keyStorage === 'session') {
-      if (valid.apiKey) sessionKeys[valid.id] = valid.apiKey;
-      return {
+      if (valid.apiKey) nextSessionKeys[valid.id] = valid.apiKey;
+      persisted.push({
         ...valid,
         apiKey: '',
         customHeaders: valid.customHeaders.map((h) => {
           if (!isSensitiveHeaderName(h.name)) return h;
-          if (h.value) sessionKeys[`${valid.id}${HEADER_KEY_SEP}${h.name}`] = h.value;
+          if (h.value) nextSessionKeys[`${valid.id}${HEADER_KEY_SEP}${h.name}`] = h.value;
           return { ...h, value: '' };
         }),
-      };
+      });
+    } else {
+      persisted.push(valid);
     }
-    return valid;
-  });
+  }
 
-  writeSessionKeyMap(sessionKeys);
+  writeSessionKeyMap(nextSessionKeys);
   try {
-    window.localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(persisted));
+    if (persisted.length > 0 || profiles.length === 0) {
+      window.localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(persisted));
+    }
     window.localStorage.setItem(ACTIVE_PROFILE_KEY, activeProfileId);
   } catch {
     // Ignore storage quota errors
   }
 }
 
-export function clearAllLocalCredentials(): void {
+export function clearAllLocalCredentials(): {
+  profiles: ProviderProfile[];
+  activeProfileId: string;
+} {
   try {
     window.sessionStorage.removeItem(SESSION_KEYS_STORAGE_KEY);
-    const { profiles, activeProfileId } = loadProviderProfiles();
-    const stripped = profiles.map((p) => ({
-      ...p,
-      apiKey: '',
-      customHeaders: p.customHeaders.map((h) =>
-        isSensitiveHeaderName(h.name) ? { ...h, value: '' } : h,
-      ),
-    }));
-    saveProviderProfiles(stripped, activeProfileId);
+    window.sessionStorage.removeItem(LEGACY_SESSION_KEYS_STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_PROFILES_STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_ACTIVE_PROFILE_KEY);
   } catch {
-    // Ignore
+    // Ignore storage access failures
   }
+  const { profiles, activeProfileId } = loadProviderProfiles();
+  const stripped = profiles.map((p) => ({
+    ...p,
+    apiKey: '',
+    customHeaders: p.customHeaders.map((h) =>
+      isSensitiveHeaderName(h.name) ? { ...h, value: '' } : h,
+    ),
+  }));
+  saveProviderProfiles(stripped, activeProfileId);
+  return { profiles: stripped, activeProfileId };
 }

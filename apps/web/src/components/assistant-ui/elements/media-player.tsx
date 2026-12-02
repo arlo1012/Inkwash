@@ -295,13 +295,13 @@ export function VideoPlayer({
   );
   const ratioClassName =
     ratio === "1:1"
-      ? "aspect-square"
+      ? "tw:aspect-square"
       : ratio === "4:3"
-        ? "aspect-[4/3]"
+        ? "tw:aspect-[4/3]"
         : ratio === "16:9"
-          ? "aspect-video"
+          ? "tw:aspect-video"
           : ratio === "9:16"
-            ? "aspect-[9/16]"
+            ? "tw:aspect-[9/16]"
             : undefined;
 
   return (

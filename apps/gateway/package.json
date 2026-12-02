@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch --conditions=development --env-file-if-exists=../../.env src/index.ts",
+    "dev": "NODE_ENV=development HOST=127.0.0.1 PORT=18391 AUTH_REQUIRED=false PUBLIC_BASE_URL=http://127.0.0.1:18390 ALLOWED_ORIGINS=http://127.0.0.1:18390,http://localhost:18390,http://127.0.0.1:18390 tsx watch --conditions=development --env-file-if-exists=../../.env.local --env-file-if-exists=../../.env src/index.ts",
     "build": "tsc -p tsconfig.build.json",
-    "start": "node --use-env-proxy --env-file-if-exists=../../.env dist/index.js",
+    "start": "NODE_ENV=production node --use-env-proxy --env-file-if-exists=../../.env dist/index.js",
     "preview": "pnpm run start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

@@ -1,5 +1,7 @@
+import { randomBytes } from 'node:crypto';
 import { Pool, type PoolClient } from 'pg';
 import type {
+  AccountOverview,
   AdminModelUpsert,
   AdminOverview,
   AdminUserItem,
@@ -11,22 +13,39 @@ import type {
   CreditsPolicySettings,
   CreditsSummary,
   ModelAuthMode,
+  SensitiveWordCategory,
+  SensitiveWordCreate,
+  SensitiveWordImport,
+  SensitiveWordItem,
+  SensitiveWordPolicy,
+  SensitiveWordSeverity,
+  SensitiveWordStats,
+  SensitiveWordUpdate,
   UserRole,
   UserStatus,
 } from '@inkwash/core';
-import { CreditsPolicySettingsSchema } from '@inkwash/core';
+import { CreditsPolicySettingsSchema, SensitiveWordPolicySchema } from '@inkwash/core';
 import type { GatewayConfig } from '../config.js';
 import { runMigrationsAndSeed } from './migrations.js';
 import {
   computeCheckinReward,
   getShanghaiDateString,
   getYesterdayDateString,
+  normalizeSensitiveWord,
   RepositoryError,
+  StoredSystemConfigSchema,
+  type ActiveSensitiveWordEntry,
   type CallLogFilter,
   type CallLogInput,
+  type CallSettlementSpec,
   type DbModelRecord,
   type GatewayRepository,
   type PagedResult,
+  type RuntimeSecretsRecord,
+  type SensitiveWordFilter,
+  type SensitiveWordsFingerprint,
+  type SettledCallResult,
+  type StoredSystemConfig,
   type UserFilter,
   type UserRecord,
 } from './repository.js';
@@ -171,15 +190,15 @@ export class PostgresGatewayRepository implements GatewayRepository {
     const parsed = CreditsPolicySettingsSchema.safeParse(res.rows[0]?.value);
     if (parsed.success) return parsed.data;
     return {
-      billingEnabled: true,
+      billingEnabled: this.config.billingDefaults.billingEnabled,
       signupBonusCredits: this.config.billingDefaults.signupBonusCredits,
       dailyCheckinCredits: this.config.billingDefaults.dailyCheckinCredits,
-      dailyCheckinStreakBonus: 10,
-      dailyCheckinMaxCredits: Math.max(this.config.billingDefaults.dailyCheckinCredits, 100),
+      dailyCheckinStreakBonus: this.config.billingDefaults.dailyCheckinStreakBonus,
+      dailyCheckinMaxCredits: this.config.billingDefaults.dailyCheckinMaxCredits,
     };
   }
 
-  async ensureUser(user: AuthUser, isEnvAdmin: boolean): Promise<UserRecord> {
+  async ensureUser(user: AuthUser, _isEnvAdmin: boolean): Promise<UserRecord> {
     return this.withTx(async (client) => {
       const existingRes = await client.query<PgUserRow>(
         'SELECT * FROM users WHERE id = $1 FOR UPDATE',
@@ -189,7 +208,7 @@ export class PostgresGatewayRepository implements GatewayRepository {
       if (!existing) {
         const policy = await this.readPolicy(client);
         const initialCredits = policy.signupBonusCredits;
-        const role: UserRole = isEnvAdmin ? 'admin' : 'user';
+        const role: UserRole = 'user';
         const insertRes = await client.query<PgUserRow>(
           `INSERT INTO users (
             id, provider, name, username, email, avatar_url, role, status,
@@ -217,7 +236,7 @@ export class PostgresGatewayRepository implements GatewayRepository {
         return mapUserRow(insertRes.rows[0]!);
       }
 
-      const nextRole: UserRole = isEnvAdmin ? 'admin' : (existing.role === 'admin' ? 'admin' : 'user');
+      const nextRole: UserRole = existing.role === 'admin' ? 'admin' : 'user';
       const updateRes = await client.query<PgUserRow>(
         `UPDATE users
          SET provider = $2,
@@ -258,7 +277,9 @@ export class PostgresGatewayRepository implements GatewayRepository {
     if (filter.query?.trim()) {
       params.push(`%${filter.query.trim()}%`);
       const idx = params.length;
-      conditions.push(`(u.id ILIKE $${idx} OR u.name ILIKE $${idx} OR u.email ILIKE $${idx} OR u.username ILIKE $${idx})`);
+      conditions.push(
+        `(u.id ILIKE $${idx} OR u.name ILIKE $${idx} OR u.email ILIKE $${idx} OR u.username ILIKE $${idx})`,
+      );
     }
     if (filter.role) {
       params.push(filter.role);
@@ -447,6 +468,157 @@ export class PostgresGatewayRepository implements GatewayRepository {
     });
   }
 
+  async reserveCredits(
+    userId: string,
+    credits: number,
+    _reservationId: string,
+    _note: string,
+  ): Promise<{ reserved: number; balanceAfter: number }> {
+    const safeCredits = Math.max(0, Math.floor(credits));
+    return this.withTx(async (client) => {
+      const userRes = await client.query<{ credit_balance: number; status: string }>(
+        'SELECT credit_balance, status FROM users WHERE id = $1 FOR UPDATE',
+        [userId],
+      );
+      const row = userRes.rows[0];
+      if (!row) throw new RepositoryError('用户不存在', 404, 'USER_NOT_FOUND');
+      if (row.status === 'disabled') {
+        throw new RepositoryError('当前账号已被禁用，请联系管理员', 403, 'ACCOUNT_DISABLED');
+      }
+      const current = Number(row.credit_balance);
+      if (current < safeCredits) {
+        throw new RepositoryError(
+          `积分不足：预计至少需要 ${safeCredits} 积分，当前余额 ${current} 积分`,
+          402,
+          'INSUFFICIENT_CREDITS',
+          { requiredCredits: safeCredits, balance: current },
+        );
+      }
+      if (safeCredits === 0) return { reserved: 0, balanceAfter: current };
+      const nextBalance = current - safeCredits;
+      await client.query(
+        `UPDATE users
+         SET credit_balance = $2,
+             total_credits_spent = total_credits_spent + $3,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [userId, nextBalance, safeCredits],
+      );
+      return { reserved: safeCredits, balanceAfter: nextBalance };
+    });
+  }
+
+  async settleReservedCall(
+    entry: CallLogInput,
+    settlement?: CallSettlementSpec,
+  ): Promise<SettledCallResult> {
+    const insertCallLog = async (
+      runner: PoolClient | Pool,
+      creditsCharged: number,
+    ): Promise<number> => {
+      const res = await runner.query<{ id: string }>(
+        `INSERT INTO call_logs (
+          request_id, user_id, model_id, model_name, operation, status, http_status,
+          error_code, input_chars, output_chars, input_tokens, output_tokens, total_tokens,
+          token_source, credits_charged, queue_wait_ms, elapsed_ms, upstream_version, client_ip
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+        RETURNING id`,
+        [
+          entry.requestId,
+          entry.userId,
+          entry.modelId,
+          entry.modelName,
+          entry.operation,
+          entry.status,
+          entry.httpStatus,
+          entry.errorCode,
+          entry.inputChars,
+          entry.outputChars,
+          entry.inputTokens,
+          entry.outputTokens,
+          entry.totalTokens,
+          entry.tokenSource,
+          creditsCharged,
+          entry.queueWaitMs,
+          entry.elapsedMs,
+          entry.upstreamVersion,
+          entry.clientIp,
+        ],
+      );
+      return Number(res.rows[0]!.id);
+    };
+
+    if (!settlement) {
+      const logId = await insertCallLog(this.pool, entry.creditsCharged);
+      return { logId, creditsCharged: entry.creditsCharged, balanceAfter: null };
+    }
+
+    return this.withTx(async (client) => {
+      const safeReserved = Math.max(0, Math.floor(settlement.reservedCredits));
+      const safeDesired = Math.max(0, Math.floor(settlement.desiredCredits));
+      const userRes = await client.query<{
+        credit_balance: number;
+        total_credits_spent: number;
+      }>('SELECT credit_balance, total_credits_spent FROM users WHERE id = $1 FOR UPDATE', [
+        settlement.userId,
+      ]);
+      const userRow = userRes.rows[0];
+      if (!userRow) {
+        const logId = await insertCallLog(client, 0);
+        return { logId, creditsCharged: 0, balanceAfter: null };
+      }
+
+      const currentBalance = Number(userRow.credit_balance);
+      const currentSpent = Number(userRow.total_credits_spent);
+      let actualCharged: number;
+      let nextBalance: number;
+      let nextSpent: number;
+
+      if (safeDesired <= safeReserved) {
+        const refund = safeReserved - safeDesired;
+        actualCharged = safeDesired;
+        nextBalance = currentBalance + refund;
+        nextSpent = Math.max(0, currentSpent - refund);
+        if (refund > 0) {
+          await client.query(
+            `UPDATE users
+             SET credit_balance = $2,
+                 total_credits_spent = $3,
+                 updated_at = NOW()
+             WHERE id = $1`,
+            [settlement.userId, nextBalance, nextSpent],
+          );
+        }
+      } else {
+        const extraNeeded = safeDesired - safeReserved;
+        const extraCharged = Math.min(currentBalance, extraNeeded);
+        actualCharged = safeReserved + extraCharged;
+        nextBalance = currentBalance - extraCharged;
+        nextSpent = currentSpent + extraCharged;
+        if (extraCharged > 0) {
+          await client.query(
+            `UPDATE users
+             SET credit_balance = $2,
+                 total_credits_spent = $3,
+                 updated_at = NOW()
+             WHERE id = $1`,
+            [settlement.userId, nextBalance, nextSpent],
+          );
+        }
+      }
+
+      const logId = await insertCallLog(client, actualCharged);
+      if (actualCharged > 0) {
+        await client.query(
+          `INSERT INTO credit_ledger (user_id, delta, balance_after, kind, ref_type, ref_id, note)
+           VALUES ($1, $2, $3, 'usage_charge', 'call_log', $4, $5)`,
+          [settlement.userId, -actualCharged, nextBalance, String(logId), settlement.note],
+        );
+      }
+      return { logId, creditsCharged: actualCharged, balanceAfter: nextBalance };
+    });
+  }
+
   async chargeUsage(
     userId: string,
     credits: number,
@@ -517,11 +689,7 @@ export class PostgresGatewayRepository implements GatewayRepository {
     });
   }
 
-  async listLedger(
-    userId: string,
-    limit = 30,
-    offset = 0,
-  ): Promise<PagedResult<CreditLedgerItem>> {
+  async listLedger(userId: string, limit = 30, offset = 0): Promise<PagedResult<CreditLedgerItem>> {
     const safeLimit = Math.min(100, Math.max(1, limit));
     const safeOffset = Math.max(0, offset);
     const countRes = await this.pool.query<{ count: string }>(
@@ -690,13 +858,22 @@ export class PostgresGatewayRepository implements GatewayRepository {
     };
   }
 
-  async getAdminOverview(): Promise<AdminOverview> {
+  private async aggregateCallLogs(userId?: string): Promise<{
+    callsToday: number;
+    totalCalls: number;
+    totalTokens: number;
+    totalCreditsSpent: number;
+    successRate: number;
+    byModel: AdminOverview['byModel'];
+    byOperation: AdminOverview['byOperation'];
+  }> {
     const today = getShanghaiDateString();
-    const [usersRes, activeRes, logsAggRes, byModelRes, byOpRes] = await Promise.all([
-      this.pool.query<{ total_users: string }>('SELECT COUNT(*) AS total_users FROM users'),
-      this.pool.query<{ active_24h: string }>(
-        `SELECT COUNT(*) AS active_24h FROM users WHERE last_login_at >= NOW() - INTERVAL '24 hours'`,
-      ),
+    const userClause = userId ? 'WHERE user_id = $2' : '';
+    const aggParams = userId ? [today, userId] : [today];
+    const breakWhere = userId ? 'WHERE user_id = $1' : '';
+    const breakParams = userId ? [userId] : [];
+
+    const [logsAggRes, byModelRes, byOpRes] = await Promise.all([
       this.pool.query<{
         total_calls: string;
         calls_today: string;
@@ -710,8 +887,9 @@ export class PostgresGatewayRepository implements GatewayRepository {
            COUNT(*) FILTER (WHERE status = 'ok') AS ok_calls,
            COALESCE(SUM(total_tokens), 0) AS total_tokens,
            COALESCE(SUM(credits_charged), 0) AS total_credits
-         FROM call_logs`,
-        [today],
+         FROM call_logs
+         ${userClause}`,
+        aggParams,
       ),
       this.pool.query<{
         model_id: string;
@@ -722,13 +900,15 @@ export class PostgresGatewayRepository implements GatewayRepository {
       }>(
         `SELECT
            COALESCE(model_id, 'default') AS model_id,
-           COALESCE(MAX(model_name), COALESCE(model_id, '默认模型')) AS model_name,
+           COALESCE(MAX(model_name), MAX(model_id), '默认模型') AS model_name,
            COUNT(*) AS calls,
            COALESCE(SUM(total_tokens), 0) AS total_tokens,
            COALESCE(SUM(credits_charged), 0) AS credits_charged
          FROM call_logs
+         ${breakWhere}
          GROUP BY COALESCE(model_id, 'default')
          ORDER BY calls DESC`,
+        breakParams,
       ),
       this.pool.query<{
         operation: string;
@@ -742,8 +922,10 @@ export class PostgresGatewayRepository implements GatewayRepository {
            COALESCE(SUM(total_tokens), 0) AS total_tokens,
            COALESCE(SUM(credits_charged), 0) AS credits_charged
          FROM call_logs
+         ${breakWhere}
          GROUP BY operation
          ORDER BY calls DESC`,
+        breakParams,
       ),
     ]);
 
@@ -752,8 +934,6 @@ export class PostgresGatewayRepository implements GatewayRepository {
     const okCalls = Number(agg?.ok_calls ?? '0');
 
     return {
-      totalUsers: Number(usersRes.rows[0]?.total_users ?? '0'),
-      activeUsers24h: Number(activeRes.rows[0]?.active_24h ?? '0'),
       callsToday: Number(agg?.calls_today ?? '0'),
       totalCalls,
       totalTokens: Number(agg?.total_tokens ?? '0'),
@@ -772,6 +952,34 @@ export class PostgresGatewayRepository implements GatewayRepository {
         totalTokens: Number(r.total_tokens),
         creditsCharged: Number(r.credits_charged),
       })),
+    };
+  }
+
+  async getAdminOverview(): Promise<AdminOverview> {
+    const [usersRes, activeRes, callStats] = await Promise.all([
+      this.pool.query<{ total_users: string }>('SELECT COUNT(*) AS total_users FROM users'),
+      this.pool.query<{ active_24h: string }>(
+        `SELECT COUNT(*) AS active_24h FROM users WHERE last_login_at >= NOW() - INTERVAL '24 hours'`,
+      ),
+      this.aggregateCallLogs(),
+    ]);
+
+    return {
+      totalUsers: Number(usersRes.rows[0]?.total_users ?? '0'),
+      activeUsers24h: Number(activeRes.rows[0]?.active_24h ?? '0'),
+      ...callStats,
+    };
+  }
+
+  async getAccountOverview(userId: string): Promise<AccountOverview | null> {
+    const [credits, callStats] = await Promise.all([
+      this.getAccountSummary(userId),
+      this.aggregateCallLogs(userId),
+    ]);
+    if (!credits) return null;
+    return {
+      credits,
+      ...callStats,
     };
   }
 
@@ -840,15 +1048,20 @@ export class PostgresGatewayRepository implements GatewayRepository {
 
       const nextIsDefault = input.isDefault || (otherEnabledCount === 0 && input.enabled);
 
+      const normalizedUpstreamUrl = input.upstreamBaseUrl.replace(/\/+$/, '');
+      const upstreamChanged = Boolean(
+        existing && existing.upstream_base_url !== normalizedUpstreamUrl,
+      );
+
       let nextEncrypted = existing?.api_key_encrypted ?? null;
-      if (input.clearInlineApiKey) {
+      if (input.clearInlineApiKey || (upstreamChanged && encryptedInlineKey === undefined)) {
         nextEncrypted = null;
       } else if (encryptedInlineKey !== undefined) {
         nextEncrypted = encryptedInlineKey;
       }
 
       const nextApiKeyRef =
-        input.authMode === 'file' ? (input.apiKeyRef?.trim() || existing?.api_key_ref || null) : null;
+        input.authMode === 'file' ? input.apiKeyRef?.trim() || existing?.api_key_ref || null : null;
 
       if (!existing) {
         const insertRes = await client.query<PgModelRow>(
@@ -973,9 +1186,7 @@ export class PostgresGatewayRepository implements GatewayRepository {
     return this.readPolicy(this.pool);
   }
 
-  async updateCreditsPolicy(
-    patch: Partial<CreditsPolicySettings>,
-  ): Promise<CreditsPolicySettings> {
+  async updateCreditsPolicy(patch: Partial<CreditsPolicySettings>): Promise<CreditsPolicySettings> {
     return this.withTx(async (client) => {
       const current = await this.readPolicy(client);
       const next = CreditsPolicySettingsSchema.parse({ ...current, ...patch });
@@ -985,6 +1196,396 @@ export class PostgresGatewayRepository implements GatewayRepository {
       await client.query(
         `INSERT INTO system_settings (key, value, updated_at)
          VALUES ('credits_policy', $1::jsonb, NOW())
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+        [JSON.stringify(next)],
+      );
+      return next;
+    });
+  }
+
+  async getExistingRuntimeSecrets(): Promise<RuntimeSecretsRecord | null> {
+    const res = await this.pool.query<{ value: unknown }>(
+      `SELECT value FROM system_settings WHERE key = 'runtime_secrets'`,
+    );
+    const val = res.rows[0]?.value as { sessionSecret?: unknown } | undefined;
+    if (typeof val?.sessionSecret === 'string' && val.sessionSecret.length >= 32) {
+      return { sessionSecret: val.sessionSecret };
+    }
+    return null;
+  }
+
+  async getOrInitRuntimeSecrets(seedSecret?: string): Promise<RuntimeSecretsRecord> {
+    const candidate =
+      seedSecret && seedSecret.length >= 32 ? seedSecret : randomBytes(32).toString('hex');
+    await this.pool.query(
+      `INSERT INTO system_settings (key, value)
+       VALUES ('runtime_secrets', $1::jsonb)
+       ON CONFLICT (key) DO NOTHING`,
+      [JSON.stringify({ sessionSecret: candidate })],
+    );
+    const existing = await this.getExistingRuntimeSecrets();
+    if (existing) return existing;
+    const regenerated = candidate;
+    await this.pool.query(
+      `INSERT INTO system_settings (key, value, updated_at)
+       VALUES ('runtime_secrets', $1::jsonb, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+      [JSON.stringify({ sessionSecret: regenerated })],
+    );
+    return { sessionSecret: regenerated };
+  }
+
+  async getStoredSystemConfig(): Promise<StoredSystemConfig | null> {
+    const res = await this.pool.query<{ value: unknown }>(
+      `SELECT value FROM system_settings WHERE key = 'system_config'`,
+    );
+    const raw = res.rows[0]?.value;
+    if (!raw || typeof raw !== 'object') return null;
+    const parsed = StoredSystemConfigSchema.safeParse(raw);
+    if (!parsed.success) return null;
+    return parsed.data;
+  }
+
+  async saveStoredSystemConfig(value: StoredSystemConfig): Promise<StoredSystemConfig> {
+    await this.pool.query(
+      `INSERT INTO system_settings (key, value, updated_at)
+       VALUES ('system_config', $1::jsonb, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+      [JSON.stringify(value)],
+    );
+    return value;
+  }
+
+  private mapSensitiveWordRow(row: {
+    id: string | number;
+    word: string;
+    category: string;
+    severity: string;
+    source: string;
+    enabled: boolean;
+    note: string;
+    created_at: Date | string;
+    updated_at: Date | string;
+  }): SensitiveWordItem {
+    return {
+      id: Number(row.id),
+      word: row.word,
+      category: row.category as SensitiveWordCategory,
+      severity: row.severity as SensitiveWordSeverity,
+      source: row.source,
+      enabled: Boolean(row.enabled),
+      note: row.note ?? '',
+      createdAt: toIso(row.created_at),
+      updatedAt: toIso(row.updated_at),
+    };
+  }
+
+  async listSensitiveWords(
+    filter: SensitiveWordFilter = {},
+  ): Promise<PagedResult<SensitiveWordItem>> {
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    let idx = 1;
+
+    if (filter.query?.trim()) {
+      const q = `%${filter.query.trim().toLowerCase()}%`;
+      conditions.push(`(LOWER(word) LIKE $${idx} OR LOWER(note) LIKE $${idx})`);
+      params.push(q);
+      idx += 1;
+    }
+    if (filter.category) {
+      conditions.push(`category = $${idx}`);
+      params.push(filter.category);
+      idx += 1;
+    }
+    if (filter.severity) {
+      conditions.push(`severity = $${idx}`);
+      params.push(filter.severity);
+      idx += 1;
+    }
+    if (filter.enabled !== undefined) {
+      conditions.push(`enabled = $${idx}`);
+      params.push(filter.enabled);
+      idx += 1;
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const limit = Math.min(100, Math.max(1, filter.limit ?? 30));
+    const offset = Math.max(0, filter.offset ?? 0);
+
+    const [countRes, rowsRes] = await Promise.all([
+      this.pool.query<{ total: string }>(
+        `SELECT COUNT(*) AS total FROM sensitive_words ${whereClause}`,
+        params,
+      ),
+      this.pool.query<{
+        id: string;
+        word: string;
+        category: string;
+        severity: string;
+        source: string;
+        enabled: boolean;
+        note: string;
+        created_at: Date | string;
+        updated_at: Date | string;
+      }>(
+        `SELECT id, word, category, severity, source, enabled, note, created_at, updated_at
+         FROM sensitive_words
+         ${whereClause}
+         ORDER BY updated_at DESC, id DESC
+         LIMIT $${idx} OFFSET $${idx + 1}`,
+        [...params, limit, offset],
+      ),
+    ]);
+
+    return {
+      total: Number(countRes.rows[0]?.total ?? '0'),
+      items: rowsRes.rows.map((r) => this.mapSensitiveWordRow(r)),
+    };
+  }
+
+  async getSensitiveWordStats(): Promise<Omit<SensitiveWordStats, 'cache'>> {
+    const [aggRes, catRes] = await Promise.all([
+      this.pool.query<{ total: string; enabled: string }>(
+        `SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE enabled) AS enabled FROM sensitive_words`,
+      ),
+      this.pool.query<{ category: string; total: string; enabled: string }>(
+        `SELECT category, COUNT(*) AS total, COUNT(*) FILTER (WHERE enabled) AS enabled
+         FROM sensitive_words
+         GROUP BY category
+         ORDER BY total DESC`,
+      ),
+    ]);
+
+    return {
+      totalWords: Number(aggRes.rows[0]?.total ?? '0'),
+      enabledWords: Number(aggRes.rows[0]?.enabled ?? '0'),
+      byCategory: catRes.rows.map((r) => ({
+        category: r.category,
+        total: Number(r.total),
+        enabled: Number(r.enabled),
+      })),
+    };
+  }
+
+  async listActiveSensitiveWords(): Promise<ActiveSensitiveWordEntry[]> {
+    const res = await this.pool.query<{
+      word: string;
+      word_normalized: string;
+      category: string;
+      severity: string;
+    }>(
+      `SELECT word, word_normalized, category, severity
+       FROM sensitive_words
+       WHERE enabled = true`,
+    );
+    return res.rows.map((r) => ({
+      word: r.word,
+      wordNormalized: r.word_normalized,
+      category: r.category as SensitiveWordCategory,
+      severity: r.severity as SensitiveWordSeverity,
+    }));
+  }
+
+  async getSensitiveWordsFingerprint(): Promise<SensitiveWordsFingerprint> {
+    const res = await this.pool.query<{ count: string; max_updated: Date | string | null }>(
+      `SELECT COUNT(*) AS count, MAX(updated_at) AS max_updated FROM sensitive_words`,
+    );
+    const row = res.rows[0];
+    return {
+      count: Number(row?.count ?? '0'),
+      maxUpdatedAt: row?.max_updated ? toIso(row.max_updated) : null,
+    };
+  }
+
+  async createSensitiveWord(
+    input: SensitiveWordCreate & { source?: string },
+  ): Promise<SensitiveWordItem> {
+    const word = input.word.trim();
+    const normalized = normalizeSensitiveWord(word);
+    if ([...normalized].length < 2) {
+      throw new RepositoryError('敏感词规范化后长度至少需要 2 个字符', 400, 'VALIDATION_ERROR');
+    }
+    try {
+      const res = await this.pool.query<{
+        id: string;
+        word: string;
+        category: string;
+        severity: string;
+        source: string;
+        enabled: boolean;
+        note: string;
+        created_at: Date | string;
+        updated_at: Date | string;
+      }>(
+        `INSERT INTO sensitive_words (word, word_normalized, category, severity, source, enabled, note)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id, word, category, severity, source, enabled, note, created_at, updated_at`,
+        [
+          word,
+          normalized,
+          input.category,
+          input.severity,
+          input.source?.trim() || 'manual',
+          input.enabled,
+          input.note ?? '',
+        ],
+      );
+      return this.mapSensitiveWordRow(res.rows[0]!);
+    } catch (err) {
+      if ((err as { code?: string })?.code === '23505') {
+        throw new RepositoryError(`敏感词「${word}」已存在`, 409, 'DUPLICATE_WORD');
+      }
+      throw err;
+    }
+  }
+
+  async bulkImportSensitiveWords(
+    input: SensitiveWordImport,
+  ): Promise<{ inserted: number; skipped: number; total: number }> {
+    const deduped = new Map<string, string>();
+    for (const raw of input.words) {
+      const word = raw.trim();
+      const norm = normalizeSensitiveWord(word);
+      if ([...norm].length < 2 || [...word].length > 64) continue;
+      if (!deduped.has(norm)) {
+        deduped.set(norm, word);
+      }
+    }
+
+    const entries = [...deduped.entries()];
+    if (entries.length === 0) {
+      return { inserted: 0, skipped: input.words.length, total: input.words.length };
+    }
+
+    let inserted = 0;
+    const chunkSize = 500;
+    await this.withTx(async (client) => {
+      for (let i = 0; i < entries.length; i += chunkSize) {
+        const chunk = entries.slice(i, i + chunkSize);
+        const valuesSql: string[] = [];
+        const params: unknown[] = [];
+        let p = 1;
+        for (const [norm, word] of chunk) {
+          valuesSql.push(`($${p}, $${p + 1}, $${p + 2}, $${p + 3}, $${p + 4}, true, '')`);
+          params.push(word, norm, input.category, input.severity, input.source);
+          p += 5;
+        }
+        const res = await client.query(
+          `INSERT INTO sensitive_words (word, word_normalized, category, severity, source, enabled, note)
+           VALUES ${valuesSql.join(', ')}
+           ON CONFLICT (word_normalized) DO NOTHING`,
+          params,
+        );
+        inserted += res.rowCount ?? 0;
+      }
+    });
+
+    return {
+      inserted,
+      skipped: Math.max(0, input.words.length - inserted),
+      total: input.words.length,
+    };
+  }
+
+  async updateSensitiveWord(id: number, patch: SensitiveWordUpdate): Promise<SensitiveWordItem> {
+    const existingRes = await this.pool.query<{
+      id: string;
+      word: string;
+      word_normalized: string;
+      category: string;
+      severity: string;
+      source: string;
+      enabled: boolean;
+      note: string;
+    }>(`SELECT * FROM sensitive_words WHERE id = $1`, [id]);
+    const existing = existingRes.rows[0];
+    if (!existing) {
+      throw new RepositoryError('敏感词不存在', 404, 'WORD_NOT_FOUND');
+    }
+
+    const nextWord = patch.word !== undefined ? patch.word.trim() : existing.word;
+    const nextNorm =
+      patch.word !== undefined ? normalizeSensitiveWord(nextWord) : existing.word_normalized;
+    if ([...nextNorm].length < 2) {
+      throw new RepositoryError('敏感词规范化后长度至少需要 2 个字符', 400, 'VALIDATION_ERROR');
+    }
+
+    try {
+      const res = await this.pool.query<{
+        id: string;
+        word: string;
+        category: string;
+        severity: string;
+        source: string;
+        enabled: boolean;
+        note: string;
+        created_at: Date | string;
+        updated_at: Date | string;
+      }>(
+        `UPDATE sensitive_words SET
+           word = $2,
+           word_normalized = $3,
+           category = $4,
+           severity = $5,
+           enabled = $6,
+           note = $7,
+           updated_at = NOW()
+         WHERE id = $1
+         RETURNING id, word, category, severity, source, enabled, note, created_at, updated_at`,
+        [
+          id,
+          nextWord,
+          nextNorm,
+          patch.category ?? existing.category,
+          patch.severity ?? existing.severity,
+          patch.enabled ?? existing.enabled,
+          patch.note ?? existing.note,
+        ],
+      );
+      return this.mapSensitiveWordRow(res.rows[0]!);
+    } catch (err) {
+      if ((err as { code?: string })?.code === '23505') {
+        throw new RepositoryError(`敏感词「${nextWord}」已存在`, 409, 'DUPLICATE_WORD');
+      }
+      throw err;
+    }
+  }
+
+  async deleteSensitiveWord(id: number): Promise<void> {
+    const res = await this.pool.query(`DELETE FROM sensitive_words WHERE id = $1`, [id]);
+    if ((res.rowCount ?? 0) === 0) {
+      throw new RepositoryError('敏感词不存在', 404, 'WORD_NOT_FOUND');
+    }
+  }
+
+  async getSensitiveWordPolicy(): Promise<SensitiveWordPolicy> {
+    const res = await this.pool.query<{ value: unknown }>(
+      `SELECT value FROM system_settings WHERE key = 'sensitive_words_policy'`,
+    );
+    const raw = res.rows[0]?.value;
+    if (!raw || typeof raw !== 'object') {
+      return SensitiveWordPolicySchema.parse({});
+    }
+    return SensitiveWordPolicySchema.parse(raw);
+  }
+
+  async updateSensitiveWordPolicy(
+    patch: Partial<SensitiveWordPolicy>,
+  ): Promise<SensitiveWordPolicy> {
+    return this.withTx(async (client) => {
+      const curRes = await client.query<{ value: unknown }>(
+        `SELECT value FROM system_settings WHERE key = 'sensitive_words_policy'`,
+      );
+      const curRaw = curRes.rows[0]?.value;
+      const cur =
+        curRaw && typeof curRaw === 'object'
+          ? SensitiveWordPolicySchema.parse(curRaw)
+          : SensitiveWordPolicySchema.parse({});
+      const next = SensitiveWordPolicySchema.parse({ ...cur, ...patch });
+      await client.query(
+        `INSERT INTO system_settings (key, value, updated_at)
+         VALUES ('sensitive_words_policy', $1::jsonb, NOW())
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
         [JSON.stringify(next)],
       );

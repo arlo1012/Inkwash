@@ -2,8 +2,6 @@ import type { Pool } from 'pg';
 import type { CreditsPolicySettings } from '@inkwash/core';
 import type { GatewayConfig } from '../config.js';
 
-const SECONDARY_FALLBACK_URL = 'https://engine.example.com';
-
 export async function runMigrationsAndSeed(pool: Pool, config: GatewayConfig): Promise<void> {
   const client = await pool.connect();
   try {
@@ -122,12 +120,44 @@ export async function runMigrationsAndSeed(pool: Pool, config: GatewayConfig): P
       );
     `);
 
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS sensitive_words (
+        id BIGSERIAL PRIMARY KEY,
+        word TEXT NOT NULL,
+        word_normalized TEXT NOT NULL UNIQUE,
+        category TEXT NOT NULL DEFAULT 'general',
+        severity TEXT NOT NULL DEFAULT 'block',
+        source TEXT NOT NULL DEFAULT 'manual',
+        enabled BOOLEAN NOT NULL DEFAULT true,
+        note TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_sensitive_words_enabled_cat ON sensitive_words(enabled, category);
+      CREATE INDEX IF NOT EXISTS idx_sensitive_words_updated ON sensitive_words(updated_at DESC);
+    `);
+
+    await client.query(
+      `INSERT INTO system_settings (key, value)
+       VALUES ('sensitive_words_policy', $1::jsonb)
+       ON CONFLICT (key) DO NOTHING`,
+      [
+        JSON.stringify({
+          enabled: true,
+          enforceOnScan: true,
+          enforceOnRewrite: true,
+          action: 'block',
+          ignoreSpaces: true,
+        }),
+      ],
+    );
+
     const defaultPolicy: CreditsPolicySettings = {
-      billingEnabled: true,
+      billingEnabled: config.billingDefaults.billingEnabled,
       signupBonusCredits: config.billingDefaults.signupBonusCredits,
       dailyCheckinCredits: config.billingDefaults.dailyCheckinCredits,
-      dailyCheckinStreakBonus: 10,
-      dailyCheckinMaxCredits: Math.max(config.billingDefaults.dailyCheckinCredits, 100),
+      dailyCheckinStreakBonus: config.billingDefaults.dailyCheckinStreakBonus,
+      dailyCheckinMaxCredits: config.billingDefaults.dailyCheckinMaxCredits,
     };
 
     await client.query(
@@ -136,42 +166,58 @@ export async function runMigrationsAndSeed(pool: Pool, config: GatewayConfig): P
       [JSON.stringify(defaultPolicy)],
     );
 
-    const modelCountRes = await client.query<{ count: string }>('SELECT COUNT(*) AS count FROM models');
+    const modelCountRes = await client.query<{ count: string }>(
+      'SELECT COUNT(*) AS count FROM models',
+    );
     const modelCount = Number(modelCountRes.rows[0]?.count ?? '0');
 
-    if (modelCount === 0 && config.inkwash.upstreamBaseUrl) {
-      await client.query(
-        `INSERT INTO models (
-          id, name, description, upstream_base_url, auth_mode, enabled, is_default,
-          sort_order, supports_scan, supports_surgical, supports_rewrite,
-          scan_credits_per_1k_tokens, input_credits_per_1k_tokens, output_credits_per_1k_tokens,
-          min_charge_credits, max_concurrency, scan_timeout_ms, surgical_timeout_ms, rewrite_timeout_ms
-        ) VALUES ($1, $2, $3, $4, 'default', true, true, 10, true, true, true, 1, 2, 6, 1, $5, $6, $7, $8)`,
-        [
-          'v1',
-          'Inkwash v1 (主力版)',
-          'Inkwash 推理与检测引擎',
-          config.inkwash.upstreamBaseUrl,
-          config.inkwash.globalMaxConcurrent,
-          config.inkwash.scanTimeoutMs,
-          config.inkwash.surgicalTimeoutMs,
-          config.inkwash.rewriteTimeoutMs,
-        ],
-      );
-
-      if (config.inkwash.upstreamBaseUrl !== SECONDARY_FALLBACK_URL) {
+    if (modelCount === 0) {
+      if (config.inkwash.seedModels.length > 0) {
+        for (const seed of config.inkwash.seedModels) {
+          await client.query(
+            `INSERT INTO models (
+              id, name, description, upstream_base_url, auth_mode, api_key_ref, enabled, is_default,
+              sort_order, supports_scan, supports_surgical, supports_rewrite,
+              scan_credits_per_1k_tokens, input_credits_per_1k_tokens, output_credits_per_1k_tokens,
+              min_charge_credits, max_concurrency, scan_timeout_ms, surgical_timeout_ms, rewrite_timeout_ms
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+            ON CONFLICT (id) DO NOTHING`,
+            [
+              seed.id,
+              seed.name,
+              seed.description,
+              seed.upstreamBaseUrl.replace(/\/+$/, ''),
+              seed.authMode,
+              seed.authMode === 'file' ? (seed.apiKeyRef ?? null) : null,
+              seed.enabled,
+              seed.isDefault,
+              seed.sortOrder,
+              seed.supportsScan,
+              seed.supportsSurgical,
+              seed.supportsRewrite,
+              seed.scanCreditsPer1kTokens,
+              seed.inputCreditsPer1kTokens,
+              seed.outputCreditsPer1kTokens,
+              seed.minChargeCredits,
+              seed.maxConcurrency,
+              seed.scanTimeoutMs,
+              seed.surgicalTimeoutMs,
+              seed.rewriteTimeoutMs,
+            ],
+          );
+        }
+      } else if (config.inkwash.upstreamBaseUrl) {
         await client.query(
           `INSERT INTO models (
             id, name, description, upstream_base_url, auth_mode, enabled, is_default,
             sort_order, supports_scan, supports_surgical, supports_rewrite,
             scan_credits_per_1k_tokens, input_credits_per_1k_tokens, output_credits_per_1k_tokens,
             min_charge_credits, max_concurrency, scan_timeout_ms, surgical_timeout_ms, rewrite_timeout_ms
-          ) VALUES ($1, $2, $3, $4, 'default', false, false, 20, true, true, true, 1, 2, 6, 1, $5, $6, $7, $8)`,
+          ) VALUES ($1, $2, '', $3, 'default', true, true, 10, true, true, true, 1, 2, 6, 1, $4, $5, $6, $7)`,
           [
-            'v2',
-            'Inkwash v2 (实验备用)',
-            'V5 实验服务节点，默认禁用，可在后台启用或切换路由',
-            SECONDARY_FALLBACK_URL,
+            config.inkwash.defaultModelId,
+            config.inkwash.defaultModelName,
+            config.inkwash.upstreamBaseUrl,
             config.inkwash.globalMaxConcurrent,
             config.inkwash.scanTimeoutMs,
             config.inkwash.surgicalTimeoutMs,

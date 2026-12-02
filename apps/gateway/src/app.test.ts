@@ -96,7 +96,9 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and Inkwash re
     const redirectLocation = new URL(String(loginRes.headers.location));
     expect(redirectLocation.origin).toBe('https://connect.linux.do');
     const stateParam = redirectLocation.searchParams.get('state')!;
-    const stateCookie = loginRes.cookies.find((c) => c.name.startsWith('__Host-inkwash_oauth_state_'));
+    const stateCookie = loginRes.cookies.find((c) =>
+      c.name.startsWith('__Host-inkwash_oauth_state_'),
+    );
     expect(stateCookie?.httpOnly).toBe(true);
     expect(stateCookie?.secure).toBe(true);
 
@@ -131,9 +133,9 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and Inkwash re
     });
     expect(logoutRes.statusCode).toBe(200);
     expect(logoutRes.headers['clear-site-data']).toBeUndefined();
-    expect(logoutRes.cookies.find((cookie) => cookie.name === '__Host-inkwash_session')?.value).toBe(
-      '',
-    );
+    expect(
+      logoutRes.cookies.find((cookie) => cookie.name === '__Host-inkwash_session')?.value,
+    ).toBe('');
     await app.close();
   });
 
@@ -300,7 +302,9 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and Inkwash re
       );
     }) as unknown as typeof fetch;
 
-    const config = loadGatewayConfig(baseTestEnv({ AUTH_REQUIRED: 'false' }));
+    const config = loadGatewayConfig(
+      baseTestEnv({ AUTH_REQUIRED: 'false', DEFAULT_BILLING_ENABLED: 'false' }),
+    );
     const app = await buildGatewayApp({ config, inkwashFetch, logger: false });
 
     const scanRes = await app.inject({
@@ -360,9 +364,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and Inkwash re
     await disabledApp.close();
 
     const inkwashFetch = vi.fn(() =>
-      Promise.resolve(
-        new Response(JSON.stringify({ ok: true, status: 'ready' }), { status: 200 }),
-      ),
+      Promise.resolve(new Response(JSON.stringify({ ok: true, status: 'ready' }), { status: 200 })),
     ) as unknown as typeof fetch;
 
     const mockOAuthFetch = vi.fn((input: string | URL) => {
@@ -395,7 +397,12 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and Inkwash re
         AUTH_ALLOWED_USERS: 'linuxdo:allowed_only,someone@example.com',
       }),
     );
-    const app = await buildGatewayApp({ config, inkwashFetch, oauthFetch: mockOAuthFetch, logger: false });
+    const app = await buildGatewayApp({
+      config,
+      inkwashFetch,
+      oauthFetch: mockOAuthFetch,
+      logger: false,
+    });
 
     const caps = (await app.inject({ method: 'GET', url: '/api/capabilities' })).json<{
       passcodeEnabled: boolean;
@@ -417,7 +424,9 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and Inkwash re
       payload: { passcode: 'owner-secret-token-42' },
     });
     expect(okPasscode.statusCode).toBe(200);
-    expect(okPasscode.json<{ user: { id: string; provider: string; name: string } }>().user).toEqual({
+    expect(
+      okPasscode.json<{ user: { id: string; provider: string; name: string } }>().user,
+    ).toEqual({
       id: 'passcode:owner',
       provider: 'passcode',
       name: '站长',
@@ -449,7 +458,9 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and Inkwash re
       cookies: { [stateCookie.name]: stateCookie.value },
     });
     expect(rejectedCb.statusCode).toBe(302);
-    expect(rejectedCb.headers.location).toBe('https://studio.example.com/?authError=user_not_allowed');
+    expect(rejectedCb.headers.location).toBe(
+      'https://studio.example.com/?authError=user_not_allowed',
+    );
     expect(rejectedCb.cookies.find((c) => c.name === '__Host-inkwash_session')).toBeUndefined();
 
     await app.close();

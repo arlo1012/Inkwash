@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowPathIcon, CheckCircleIcon } from '@heroicons/react/24/outline';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading } from '@astryxdesign/core/Text';
@@ -23,6 +23,33 @@ const ALL_WIRE_FORMATS: WireFormat[] = [
   'google-gemini',
   'prompt-fallback',
 ];
+
+export function validateProviderName(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return '供应商名称不能为空';
+  if (trimmed.length > 80) return '供应商名称不能超过 80 个字符';
+  return null;
+}
+
+export function validateProviderBaseUrl(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return '请填写 Base URL';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return 'Base URL 必须以 http:// 或 https:// 开头';
+    }
+    return null;
+  } catch {
+    return '请输入合法的 http(s):// URL';
+  }
+}
+
+export function validateProviderModel(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return '模型 ID 不能为空';
+  return null;
+}
 
 export interface ProviderProfileFormProps {
   profile: ProviderProfile;
@@ -58,6 +85,27 @@ export function ProviderProfileForm({
   actionIcons,
 }: ProviderProfileFormProps) {
   const [showKey, setShowKey] = useState(false);
+  const [nameDraft, setNameDraft] = useState(profile.name);
+  const [baseUrlDraft, setBaseUrlDraft] = useState(profile.baseUrl);
+  const [modelDraft, setModelDraft] = useState(profile.model);
+
+  useEffect(() => {
+    setNameDraft(profile.name);
+  }, [profile.id, profile.name]);
+
+  useEffect(() => {
+    setBaseUrlDraft(profile.baseUrl);
+  }, [profile.id, profile.baseUrl]);
+
+  useEffect(() => {
+    setModelDraft(profile.model);
+  }, [profile.id, profile.model]);
+
+  const nameError = validateProviderName(nameDraft);
+  const baseUrlError = validateProviderBaseUrl(baseUrlDraft);
+  const modelError = validateProviderModel(modelDraft);
+  const hasDraftErrors = Boolean(nameError || baseUrlError || modelError);
+
   const presetInfo = findProviderPreset(profile.presetId);
 
   return (
@@ -65,7 +113,7 @@ export function ProviderProfileForm({
       <VStack gap={3} hAlign="stretch">
         <HStack gap={2} vAlign="center" hAlign="between" style={{ flexWrap: 'wrap' }}>
           <HStack gap={1.5} vAlign="center" style={{ flexWrap: 'wrap' }}>
-            <Heading level={4}>{profile.name || '未命名供应商'}</Heading>
+            <Heading level={4}>{nameDraft.trim() || profile.name || '未命名供应商'}</Heading>
             {isActive && <Badge variant="success" label="当前默认" />}
           </HStack>
 
@@ -105,8 +153,15 @@ export function ProviderProfileForm({
           <div style={{ flex: 1, minWidth: 200 }}>
             <TextInput
               label="供应商名称"
-              value={profile.name}
-              onChange={(v) => onUpdate({ name: v })}
+              value={nameDraft}
+              status={nameError ? { type: 'error', message: nameError } : undefined}
+              statusVariant="detached"
+              onChange={(v) => {
+                setNameDraft(v);
+                if (!validateProviderName(v)) {
+                  onUpdate({ name: v.trim() });
+                }
+              }}
             />
           </div>
           <div style={{ flex: 1, minWidth: 220 }}>
@@ -132,12 +187,21 @@ export function ProviderProfileForm({
           <TextInput
             label="Base URL（例如反代地址或官方 API 根路径）"
             placeholder="https://your-api-endpoint.example/v1"
-            value={profile.baseUrl}
-            onChange={(v) => onUpdate({ baseUrl: v })}
+            value={baseUrlDraft}
+            status={baseUrlError ? { type: 'error', message: baseUrlError } : undefined}
+            statusVariant="detached"
+            onChange={(v) => {
+              setBaseUrlDraft(v);
+              if (!validateProviderBaseUrl(v)) {
+                onUpdate({ baseUrl: v.trim() });
+              }
+            }}
           />
           <span className="inkwash-meta-text">
             请求端点：
-            <span className="inkwash-mono">{WIRE_FORMAT_META[profile.wireFormat].endpointHint}</span>
+            <span className="inkwash-mono">
+              {WIRE_FORMAT_META[profile.wireFormat].endpointHint}
+            </span>
           </span>
         </VStack>
 
@@ -148,6 +212,7 @@ export function ProviderProfileForm({
               type={showKey ? 'text' : 'password'}
               placeholder="sk-...（本机免密服务可留空）"
               value={profile.apiKey}
+              autoComplete="off"
               onChange={(v) => onUpdate({ apiKey: v })}
             />
           </div>
@@ -177,8 +242,15 @@ export function ProviderProfileForm({
           <div style={{ flex: 1, minWidth: 200 }}>
             <TextInput
               label="模型 ID（可直接手填或从右侧选择）"
-              value={profile.model}
-              onChange={(v) => onUpdate({ model: v })}
+              value={modelDraft}
+              status={modelError ? { type: 'error', message: modelError } : undefined}
+              statusVariant="detached"
+              onChange={(v) => {
+                setModelDraft(v);
+                if (!validateProviderModel(v)) {
+                  onUpdate({ model: v.trim() });
+                }
+              }}
             />
           </div>
           {profile.availableModels.length > 0 && (
@@ -197,7 +269,10 @@ export function ProviderProfileForm({
                   description: m.id,
                 }))}
                 onChange={(v) => {
-                  if (v) onUpdate({ model: v });
+                  if (v) {
+                    setModelDraft(v);
+                    onUpdate({ model: v });
+                  }
                 }}
               />
             </div>
@@ -206,6 +281,7 @@ export function ProviderProfileForm({
             label="拉取模型"
             variant="secondary"
             isLoading={isFetchingModels}
+            isDisabled={Boolean(baseUrlError)}
             icon={<Icon icon={ArrowPathIcon} size="sm" />}
             onClick={onFetchModels}
           />
@@ -213,6 +289,7 @@ export function ProviderProfileForm({
             label="测试连通"
             variant="secondary"
             isLoading={isTesting}
+            isDisabled={hasDraftErrors}
             icon={<Icon icon={CheckCircleIcon} size="sm" />}
             onClick={onTestConnection}
           />

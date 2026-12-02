@@ -17,6 +17,8 @@ const allowedHosts: true | string[] =
           .filter(Boolean)
       : [];
 
+const defaultHost = (process.env.VITE_HOST ?? '').trim() || '127.0.0.1';
+
 export default defineConfig({
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
@@ -33,19 +35,19 @@ export default defineConfig({
     tailwindcss(),
   ],
   server: {
-    host: '0.0.0.0',
-    port: 18380,
+    host: defaultHost,
+    port: 18390,
     strictPort: true,
     allowedHosts,
     proxy: {
       '/api': {
-        target: process.env.GATEWAY_PROXY_TARGET ?? 'http://127.0.0.1:18381',
+        target: process.env.GATEWAY_PROXY_TARGET ?? 'http://127.0.0.1:18391',
         changeOrigin: false,
       },
     },
   },
   preview: {
-    host: '0.0.0.0',
+    host: defaultHost,
     port: 18380,
     strictPort: true,
     allowedHosts,

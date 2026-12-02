@@ -234,7 +234,12 @@ export function evaluateRewriteEffectiveness(params: {
     };
   }
 
-  const shallowCopy = typeof similarity === 'number' && similarity >= 0.86 && segAfter >= 0.5;
+  const shallowCopy =
+    typeof similarity === 'number' &&
+    similarity >= 0.86 &&
+    segAfter >= 0.5 &&
+    segBefore !== null &&
+    (segDrop === null || segDrop < 0.15);
   const noMeaningfulDrop =
     segAfter >= 0.7 &&
     (segDrop === null || segDrop < 0.15) &&

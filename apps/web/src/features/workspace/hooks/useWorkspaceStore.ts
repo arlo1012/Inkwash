@@ -151,7 +151,9 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     afterManualEdit: true,
     afterEnginePatch: true,
   });
-  const [selectedInkwashModelId, setSelectedInkwashModelId] = useState<string | undefined>(undefined);
+  const [selectedInkwashModelId, setSelectedInkwashModelId] = useState<string | undefined>(
+    undefined,
+  );
 
   const [notice, setNotice] = useState<StoreNotice | null>(null);
   const noticeSeq = useRef(0);

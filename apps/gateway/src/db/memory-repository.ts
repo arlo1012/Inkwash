@@ -1,4 +1,6 @@
+import { randomBytes } from 'node:crypto';
 import type {
+  AccountOverview,
   AdminModelUpsert,
   AdminOverview,
   AdminUserItem,
@@ -8,74 +10,133 @@ import type {
   CreditLedgerItem,
   CreditsPolicySettings,
   CreditsSummary,
+  SensitiveWordCreate,
+  SensitiveWordImport,
+  SensitiveWordItem,
+  SensitiveWordPolicy,
+  SensitiveWordStats,
+  SensitiveWordUpdate,
   UserRole,
   UserStatus,
 } from '@inkwash/core';
-import { CreditsPolicySettingsSchema } from '@inkwash/core';
+import { CreditsPolicySettingsSchema, SensitiveWordPolicySchema } from '@inkwash/core';
 import type { GatewayConfig } from '../config.js';
 import {
   computeCheckinReward,
   getShanghaiDateString,
   getYesterdayDateString,
+  normalizeSensitiveWord,
   RepositoryError,
+  StoredSystemConfigSchema,
+  type ActiveSensitiveWordEntry,
   type CallLogFilter,
   type CallLogInput,
+  type CallSettlementSpec,
   type DbModelRecord,
   type GatewayRepository,
   type PagedResult,
+  type RuntimeSecretsRecord,
+  type SensitiveWordFilter,
+  type SensitiveWordsFingerprint,
+  type SettledCallResult,
+  type StoredSystemConfig,
   type UserFilter,
   type UserRecord,
 } from './repository.js';
+
+interface StoredSensitiveWordRecord extends SensitiveWordItem {
+  wordNormalized: string;
+}
 
 export class MemoryGatewayRepository implements GatewayRepository {
   private readonly users = new Map<string, UserRecord>();
   private readonly models = new Map<string, DbModelRecord>();
   private readonly ledger: CreditLedgerItem[] = [];
-  private readonly checkins = new Map<string, { date: string; streak: number; credits: number }[]>();
+  private readonly checkins = new Map<
+    string,
+    { date: string; streak: number; credits: number }[]
+  >();
   private readonly logs: CallLogItem[] = [];
+  private readonly sensitiveWords = new Map<number, StoredSensitiveWordRecord>();
   private policy: CreditsPolicySettings;
+  private sensitiveWordPolicy: SensitiveWordPolicy = SensitiveWordPolicySchema.parse({});
+  private runtimeSecrets: RuntimeSecretsRecord | null = null;
+  private storedSystemConfig: StoredSystemConfig | null = null;
   private ledgerSeq = 1;
   private logSeq = 1;
+  private wordSeq = 1;
 
   constructor(private readonly config: GatewayConfig) {
     this.policy = {
-      billingEnabled: true,
+      billingEnabled: config.billingDefaults.billingEnabled,
       signupBonusCredits: config.billingDefaults.signupBonusCredits,
       dailyCheckinCredits: config.billingDefaults.dailyCheckinCredits,
-      dailyCheckinStreakBonus: 10,
-      dailyCheckinMaxCredits: Math.max(config.billingDefaults.dailyCheckinCredits, 100),
+      dailyCheckinStreakBonus: config.billingDefaults.dailyCheckinStreakBonus,
+      dailyCheckinMaxCredits: config.billingDefaults.dailyCheckinMaxCredits,
     };
   }
 
   init(): Promise<void> {
-    if (this.models.size === 0 && this.config.inkwash.upstreamBaseUrl) {
+    if (this.models.size === 0) {
       const now = new Date().toISOString();
-      this.models.set('v1', {
-        id: 'v1',
-        name: 'Inkwash v1 (主力版)',
-        description: '默认配置上游服务',
-        upstreamBaseUrl: this.config.inkwash.upstreamBaseUrl,
-        authMode: 'default',
-        apiKeyRef: null,
-        apiKeyEncrypted: null,
-        hasInlineApiKey: false,
-        enabled: true,
-        isDefault: true,
-        sortOrder: 10,
-        supportsScan: true,
-        supportsSurgical: true,
-        supportsRewrite: true,
-        scanCreditsPer1kTokens: 1,
-        inputCreditsPer1kTokens: 2,
-        outputCreditsPer1kTokens: 6,
-        minChargeCredits: 1,
-        maxConcurrency: this.config.inkwash.globalMaxConcurrent,
-        scanTimeoutMs: this.config.inkwash.scanTimeoutMs,
-        surgicalTimeoutMs: this.config.inkwash.surgicalTimeoutMs,
-        rewriteTimeoutMs: this.config.inkwash.rewriteTimeoutMs,
-        createdAt: now,
-        updatedAt: now,
-      });
+      if (this.config.inkwash.seedModels.length > 0) {
+        for (const seed of this.config.inkwash.seedModels) {
+          this.models.set(seed.id, {
+            id: seed.id,
+            name: seed.name,
+            description: seed.description,
+            upstreamBaseUrl: seed.upstreamBaseUrl.replace(/\/+$/, ''),
+            authMode: seed.authMode,
+            apiKeyRef: seed.authMode === 'file' ? (seed.apiKeyRef ?? null) : null,
+            apiKeyEncrypted: null,
+            hasInlineApiKey: false,
+            enabled: seed.enabled,
+            isDefault: seed.isDefault,
+            sortOrder: seed.sortOrder,
+            supportsScan: seed.supportsScan,
+            supportsSurgical: seed.supportsSurgical,
+            supportsRewrite: seed.supportsRewrite,
+            scanCreditsPer1kTokens: seed.scanCreditsPer1kTokens,
+            inputCreditsPer1kTokens: seed.inputCreditsPer1kTokens,
+            outputCreditsPer1kTokens: seed.outputCreditsPer1kTokens,
+            minChargeCredits: seed.minChargeCredits,
+            maxConcurrency: seed.maxConcurrency,
+            scanTimeoutMs: seed.scanTimeoutMs,
+            surgicalTimeoutMs: seed.surgicalTimeoutMs,
+            rewriteTimeoutMs: seed.rewriteTimeoutMs,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      } else if (this.config.inkwash.upstreamBaseUrl) {
+        const modelId = this.config.inkwash.defaultModelId;
+        this.models.set(modelId, {
+          id: modelId,
+          name: this.config.inkwash.defaultModelName,
+          description: '',
+          upstreamBaseUrl: this.config.inkwash.upstreamBaseUrl,
+          authMode: 'default',
+          apiKeyRef: null,
+          apiKeyEncrypted: null,
+          hasInlineApiKey: false,
+          enabled: true,
+          isDefault: true,
+          sortOrder: 10,
+          supportsScan: true,
+          supportsSurgical: true,
+          supportsRewrite: true,
+          scanCreditsPer1kTokens: 1,
+          inputCreditsPer1kTokens: 2,
+          outputCreditsPer1kTokens: 6,
+          minChargeCredits: 1,
+          maxConcurrency: this.config.inkwash.globalMaxConcurrent,
+          scanTimeoutMs: this.config.inkwash.scanTimeoutMs,
+          surgicalTimeoutMs: this.config.inkwash.surgicalTimeoutMs,
+          rewriteTimeoutMs: this.config.inkwash.rewriteTimeoutMs,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
     }
     return Promise.resolve();
   }
@@ -84,7 +145,7 @@ export class MemoryGatewayRepository implements GatewayRepository {
     return Promise.resolve();
   }
 
-  ensureUser(user: AuthUser, isEnvAdmin: boolean): Promise<UserRecord> {
+  ensureUser(user: AuthUser, _isEnvAdmin: boolean): Promise<UserRecord> {
     const now = new Date().toISOString();
     const existing = this.users.get(user.id);
     if (!existing) {
@@ -96,7 +157,7 @@ export class MemoryGatewayRepository implements GatewayRepository {
         username: user.username ?? null,
         email: user.email ?? null,
         avatarUrl: user.avatarUrl ?? null,
-        role: isEnvAdmin ? 'admin' : 'user',
+        role: 'user',
         status: 'active',
         creditBalance: initial,
         totalCreditsEarned: initial,
@@ -130,7 +191,7 @@ export class MemoryGatewayRepository implements GatewayRepository {
       username: user.username ?? existing.username,
       email: user.email ?? existing.email,
       avatarUrl: user.avatarUrl ?? existing.avatarUrl,
-      role: isEnvAdmin ? 'admin' : existing.role,
+      role: existing.role,
       lastLoginAt: now,
       updatedAt: now,
     };
@@ -182,10 +243,7 @@ export class MemoryGatewayRepository implements GatewayRepository {
     });
   }
 
-  updateUser(
-    userId: string,
-    patch: { role?: UserRole; status?: UserStatus },
-  ): Promise<UserRecord> {
+  updateUser(userId: string, patch: { role?: UserRole; status?: UserStatus }): Promise<UserRecord> {
     const existing = this.users.get(userId);
     if (!existing) {
       return Promise.reject(new RepositoryError('用户不存在', 404, 'USER_NOT_FOUND'));
@@ -278,6 +336,104 @@ export class MemoryGatewayRepository implements GatewayRepository {
     });
   }
 
+  reserveCredits(
+    userId: string,
+    credits: number,
+    _reservationId: string,
+    _note: string,
+  ): Promise<{ reserved: number; balanceAfter: number }> {
+    const user = this.users.get(userId);
+    if (!user) return Promise.reject(new RepositoryError('用户不存在', 404, 'USER_NOT_FOUND'));
+    if (user.status === 'disabled') {
+      return Promise.reject(
+        new RepositoryError('当前账号已被禁用，请联系管理员', 403, 'ACCOUNT_DISABLED'),
+      );
+    }
+    const safeCredits = Math.max(0, Math.floor(credits));
+    if (user.creditBalance < safeCredits) {
+      return Promise.reject(
+        new RepositoryError(
+          `积分不足：预计至少需要 ${safeCredits} 积分，当前余额 ${user.creditBalance} 积分`,
+          402,
+          'INSUFFICIENT_CREDITS',
+          { requiredCredits: safeCredits, balance: user.creditBalance },
+        ),
+      );
+    }
+    if (safeCredits === 0) {
+      return Promise.resolve({ reserved: 0, balanceAfter: user.creditBalance });
+    }
+    const nextBalance = user.creditBalance - safeCredits;
+    this.users.set(userId, {
+      ...user,
+      creditBalance: nextBalance,
+      totalCreditsSpent: user.totalCreditsSpent + safeCredits,
+      updatedAt: new Date().toISOString(),
+    });
+    return Promise.resolve({ reserved: safeCredits, balanceAfter: nextBalance });
+  }
+
+  async settleReservedCall(
+    entry: CallLogInput,
+    settlement?: CallSettlementSpec,
+  ): Promise<SettledCallResult> {
+    if (!settlement) {
+      const logId = await this.recordCallLog(entry);
+      return { logId, creditsCharged: entry.creditsCharged, balanceAfter: null };
+    }
+
+    const user = this.users.get(settlement.userId);
+    if (!user) {
+      const logId = await this.recordCallLog({ ...entry, creditsCharged: 0 });
+      return { logId, creditsCharged: 0, balanceAfter: null };
+    }
+
+    const safeReserved = Math.max(0, Math.floor(settlement.reservedCredits));
+    const safeDesired = Math.max(0, Math.floor(settlement.desiredCredits));
+    let actualCharged: number;
+    let nextBalance: number;
+    let nextSpent: number;
+
+    if (safeDesired <= safeReserved) {
+      const refund = safeReserved - safeDesired;
+      actualCharged = safeDesired;
+      nextBalance = user.creditBalance + refund;
+      nextSpent = Math.max(0, user.totalCreditsSpent - refund);
+    } else {
+      const extraNeeded = safeDesired - safeReserved;
+      const extraCharged = Math.min(user.creditBalance, extraNeeded);
+      actualCharged = safeReserved + extraCharged;
+      nextBalance = user.creditBalance - extraCharged;
+      nextSpent = user.totalCreditsSpent + extraCharged;
+    }
+
+    const now = new Date().toISOString();
+    this.users.set(settlement.userId, {
+      ...user,
+      creditBalance: nextBalance,
+      totalCreditsSpent: nextSpent,
+      updatedAt: now,
+    });
+
+    const logId = await this.recordCallLog({ ...entry, creditsCharged: actualCharged });
+    if (actualCharged > 0) {
+      this.ledger.unshift({
+        id: this.ledgerSeq++,
+        userId: settlement.userId,
+        delta: -actualCharged,
+        balanceAfter: nextBalance,
+        kind: 'usage_charge',
+        refType: 'call_log',
+        refId: String(logId),
+        note: settlement.note,
+        actorUserId: null,
+        createdAt: now,
+      });
+    }
+
+    return { logId, creditsCharged: actualCharged, balanceAfter: nextBalance };
+  }
+
   chargeUsage(
     userId: string,
     credits: number,
@@ -347,11 +503,7 @@ export class MemoryGatewayRepository implements GatewayRepository {
     return Promise.resolve({ balanceAfter: nextBalance });
   }
 
-  listLedger(
-    userId: string,
-    limit = 30,
-    offset = 0,
-  ): Promise<PagedResult<CreditLedgerItem>> {
+  listLedger(userId: string, limit = 30, offset = 0): Promise<PagedResult<CreditLedgerItem>> {
     const filtered = this.ledger.filter((item) => item.userId === userId);
     const safeLimit = Math.min(100, Math.max(1, limit));
     const safeOffset = Math.max(0, offset);
@@ -408,23 +560,37 @@ export class MemoryGatewayRepository implements GatewayRepository {
     });
   }
 
-  getAdminOverview(): Promise<AdminOverview> {
-    const nowMs = Date.now();
+  private aggregateLogs(userId?: string): {
+    callsToday: number;
+    totalCalls: number;
+    totalTokens: number;
+    totalCreditsSpent: number;
+    successRate: number;
+    byModel: AdminOverview['byModel'];
+    byOperation: AdminOverview['byOperation'];
+  } {
     const today = getShanghaiDateString();
+    const scopedLogs = userId ? this.logs.filter((l) => l.userId === userId) : this.logs;
     let okCalls = 0;
     let callsToday = 0;
     let totalTokens = 0;
     let totalCreditsSpent = 0;
     const byModelMap = new Map<
       string,
-      { modelId: string; modelName: string; calls: number; totalTokens: number; creditsCharged: number }
+      {
+        modelId: string;
+        modelName: string;
+        calls: number;
+        totalTokens: number;
+        creditsCharged: number;
+      }
     >();
     const byOpMap = new Map<
       string,
       { operation: string; calls: number; totalTokens: number; creditsCharged: number }
     >();
 
-    for (const l of this.logs) {
+    for (const l of scopedLogs) {
       if (l.status === 'ok') okCalls += 1;
       if (getShanghaiDateString(new Date(l.createdAt)) === today) callsToday += 1;
       totalTokens += l.totalTokens;
@@ -455,6 +621,20 @@ export class MemoryGatewayRepository implements GatewayRepository {
       byOpMap.set(l.operation, oEntry);
     }
 
+    return {
+      callsToday,
+      totalCalls: scopedLogs.length,
+      totalTokens,
+      totalCreditsSpent,
+      successRate:
+        scopedLogs.length > 0 ? Math.round((okCalls / scopedLogs.length) * 10000) / 10000 : 1,
+      byModel: [...byModelMap.values()].sort((a, b) => b.calls - a.calls),
+      byOperation: [...byOpMap.values()].sort((a, b) => b.calls - a.calls),
+    };
+  }
+
+  getAdminOverview(): Promise<AdminOverview> {
+    const nowMs = Date.now();
     const activeUsers24h = [...this.users.values()].filter(
       (u) => nowMs - Date.parse(u.lastLoginAt) <= 86_400_000,
     ).length;
@@ -462,15 +642,17 @@ export class MemoryGatewayRepository implements GatewayRepository {
     return Promise.resolve({
       totalUsers: this.users.size,
       activeUsers24h,
-      callsToday,
-      totalCalls: this.logs.length,
-      totalTokens,
-      totalCreditsSpent,
-      successRate:
-        this.logs.length > 0 ? Math.round((okCalls / this.logs.length) * 10000) / 10000 : 1,
-      byModel: [...byModelMap.values()],
-      byOperation: [...byOpMap.values()],
+      ...this.aggregateLogs(),
     });
+  }
+
+  async getAccountOverview(userId: string): Promise<AccountOverview | null> {
+    const credits = await this.getAccountSummary(userId);
+    if (!credits) return null;
+    return {
+      credits,
+      ...this.aggregateLogs(userId),
+    };
   }
 
   listModels(includeDisabled = false): Promise<DbModelRecord[]> {
@@ -525,10 +707,15 @@ export class MemoryGatewayRepository implements GatewayRepository {
       if (nextDef) nextDef.isDefault = true;
     }
 
+    const normalizedUpstreamUrl = input.upstreamBaseUrl.replace(/\/+$/, '');
+    const upstreamChanged = Boolean(existing && existing.upstreamBaseUrl !== normalizedUpstreamUrl);
     const nextIsDefault = input.isDefault || (otherEnabled.length === 0 && input.enabled);
     let nextEncrypted = existing?.apiKeyEncrypted ?? null;
-    if (input.clearInlineApiKey) nextEncrypted = null;
-    else if (encryptedInlineKey !== undefined) nextEncrypted = encryptedInlineKey;
+    if (input.clearInlineApiKey || (upstreamChanged && encryptedInlineKey === undefined)) {
+      nextEncrypted = null;
+    } else if (encryptedInlineKey !== undefined) {
+      nextEncrypted = encryptedInlineKey;
+    }
 
     const now = new Date().toISOString();
     const record: DbModelRecord = {
@@ -538,7 +725,7 @@ export class MemoryGatewayRepository implements GatewayRepository {
       upstreamBaseUrl: input.upstreamBaseUrl.replace(/\/+$/, ''),
       authMode: input.authMode,
       apiKeyRef:
-        input.authMode === 'file' ? (input.apiKeyRef?.trim() || existing?.apiKeyRef || null) : null,
+        input.authMode === 'file' ? input.apiKeyRef?.trim() || existing?.apiKeyRef || null : null,
       apiKeyEncrypted: nextEncrypted,
       hasInlineApiKey: Boolean(nextEncrypted),
       enabled: input.enabled,
@@ -585,14 +772,238 @@ export class MemoryGatewayRepository implements GatewayRepository {
     return Promise.resolve({ ...this.policy });
   }
 
-  updateCreditsPolicy(
-    patch: Partial<CreditsPolicySettings>,
-  ): Promise<CreditsPolicySettings> {
+  updateCreditsPolicy(patch: Partial<CreditsPolicySettings>): Promise<CreditsPolicySettings> {
     const next = CreditsPolicySettingsSchema.parse({ ...this.policy, ...patch });
     if (next.dailyCheckinMaxCredits < next.dailyCheckinCredits) {
       next.dailyCheckinMaxCredits = next.dailyCheckinCredits;
     }
     this.policy = next;
     return Promise.resolve({ ...this.policy });
+  }
+
+  getExistingRuntimeSecrets(): Promise<RuntimeSecretsRecord | null> {
+    return Promise.resolve(this.runtimeSecrets ? { ...this.runtimeSecrets } : null);
+  }
+
+  getOrInitRuntimeSecrets(seedSecret?: string): Promise<RuntimeSecretsRecord> {
+    if (!this.runtimeSecrets) {
+      this.runtimeSecrets = {
+        sessionSecret:
+          seedSecret && seedSecret.length >= 32 ? seedSecret : randomBytes(32).toString('hex'),
+      };
+    }
+    return Promise.resolve({ ...this.runtimeSecrets });
+  }
+
+  getStoredSystemConfig(): Promise<StoredSystemConfig | null> {
+    if (!this.storedSystemConfig) return Promise.resolve(null);
+    const parsed = StoredSystemConfigSchema.safeParse(this.storedSystemConfig);
+    return Promise.resolve(parsed.success ? structuredClone(parsed.data) : null);
+  }
+
+  saveStoredSystemConfig(value: StoredSystemConfig): Promise<StoredSystemConfig> {
+    this.storedSystemConfig = structuredClone(value);
+    return Promise.resolve(structuredClone(this.storedSystemConfig));
+  }
+
+  private toPublicWord(rec: StoredSensitiveWordRecord): SensitiveWordItem {
+    return {
+      id: rec.id,
+      word: rec.word,
+      category: rec.category,
+      severity: rec.severity,
+      source: rec.source,
+      enabled: rec.enabled,
+      note: rec.note,
+      createdAt: rec.createdAt,
+      updatedAt: rec.updatedAt,
+    };
+  }
+
+  listSensitiveWords(filter: SensitiveWordFilter = {}): Promise<PagedResult<SensitiveWordItem>> {
+    const q = filter.query?.trim().toLowerCase() ?? '';
+    const list = [...this.sensitiveWords.values()]
+      .filter((w) => {
+        if (q && !w.word.toLowerCase().includes(q) && !w.note.toLowerCase().includes(q)) {
+          return false;
+        }
+        if (filter.category && w.category !== filter.category) return false;
+        if (filter.severity && w.severity !== filter.severity) return false;
+        if (filter.enabled !== undefined && w.enabled !== filter.enabled) return false;
+        return true;
+      })
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id);
+
+    const offset = Math.max(0, filter.offset ?? 0);
+    const limit = Math.min(100, Math.max(1, filter.limit ?? 30));
+    return Promise.resolve({
+      total: list.length,
+      items: list.slice(offset, offset + limit).map((w) => this.toPublicWord(w)),
+    });
+  }
+
+  getSensitiveWordStats(): Promise<Omit<SensitiveWordStats, 'cache'>> {
+    const byCat = new Map<string, { category: string; total: number; enabled: number }>();
+    let enabledWords = 0;
+    for (const w of this.sensitiveWords.values()) {
+      if (w.enabled) enabledWords += 1;
+      const entry = byCat.get(w.category) ?? { category: w.category, total: 0, enabled: 0 };
+      entry.total += 1;
+      if (w.enabled) entry.enabled += 1;
+      byCat.set(w.category, entry);
+    }
+    return Promise.resolve({
+      totalWords: this.sensitiveWords.size,
+      enabledWords,
+      byCategory: [...byCat.values()].sort((a, b) => b.total - a.total),
+    });
+  }
+
+  listActiveSensitiveWords(): Promise<ActiveSensitiveWordEntry[]> {
+    return Promise.resolve(
+      [...this.sensitiveWords.values()]
+        .filter((w) => w.enabled)
+        .map((w) => ({
+          word: w.word,
+          wordNormalized: w.wordNormalized,
+          category: w.category,
+          severity: w.severity,
+        })),
+    );
+  }
+
+  getSensitiveWordsFingerprint(): Promise<SensitiveWordsFingerprint> {
+    let maxUpdatedAt: string | null = null;
+    for (const w of this.sensitiveWords.values()) {
+      if (!maxUpdatedAt || w.updatedAt > maxUpdatedAt) {
+        maxUpdatedAt = w.updatedAt;
+      }
+    }
+    return Promise.resolve({
+      count: this.sensitiveWords.size,
+      maxUpdatedAt,
+    });
+  }
+
+  createSensitiveWord(
+    input: SensitiveWordCreate & { source?: string },
+  ): Promise<SensitiveWordItem> {
+    const word = input.word.trim();
+    const norm = normalizeSensitiveWord(word);
+    if ([...norm].length < 2) {
+      return Promise.reject(
+        new RepositoryError('敏感词规范化后长度至少需要 2 个字符', 400, 'VALIDATION_ERROR'),
+      );
+    }
+    for (const existing of this.sensitiveWords.values()) {
+      if (existing.wordNormalized === norm) {
+        return Promise.reject(
+          new RepositoryError(`敏感词「${word}」已存在`, 409, 'DUPLICATE_WORD'),
+        );
+      }
+    }
+    const id = this.wordSeq++;
+    const now = new Date().toISOString();
+    const rec: StoredSensitiveWordRecord = {
+      id,
+      word,
+      wordNormalized: norm,
+      category: input.category,
+      severity: input.severity,
+      source: input.source?.trim() || 'manual',
+      enabled: input.enabled,
+      note: input.note ?? '',
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.sensitiveWords.set(id, rec);
+    return Promise.resolve(this.toPublicWord(rec));
+  }
+
+  bulkImportSensitiveWords(
+    input: SensitiveWordImport,
+  ): Promise<{ inserted: number; skipped: number; total: number }> {
+    const existingNorms = new Set([...this.sensitiveWords.values()].map((w) => w.wordNormalized));
+    let inserted = 0;
+    const now = new Date().toISOString();
+    for (const raw of input.words) {
+      const word = raw.trim();
+      const norm = normalizeSensitiveWord(word);
+      if ([...norm].length < 2 || [...word].length > 64) continue;
+      if (existingNorms.has(norm)) continue;
+      existingNorms.add(norm);
+      const id = this.wordSeq++;
+      this.sensitiveWords.set(id, {
+        id,
+        word,
+        wordNormalized: norm,
+        category: input.category,
+        severity: input.severity,
+        source: input.source,
+        enabled: true,
+        note: '',
+        createdAt: now,
+        updatedAt: now,
+      });
+      inserted += 1;
+    }
+    return Promise.resolve({
+      inserted,
+      skipped: Math.max(0, input.words.length - inserted),
+      total: input.words.length,
+    });
+  }
+
+  updateSensitiveWord(id: number, patch: SensitiveWordUpdate): Promise<SensitiveWordItem> {
+    const existing = this.sensitiveWords.get(id);
+    if (!existing) {
+      return Promise.reject(new RepositoryError('敏感词不存在', 404, 'WORD_NOT_FOUND'));
+    }
+    const nextWord = patch.word !== undefined ? patch.word.trim() : existing.word;
+    const nextNorm =
+      patch.word !== undefined ? normalizeSensitiveWord(nextWord) : existing.wordNormalized;
+    if ([...nextNorm].length < 2) {
+      return Promise.reject(
+        new RepositoryError('敏感词规范化后长度至少需要 2 个字符', 400, 'VALIDATION_ERROR'),
+      );
+    }
+    for (const other of this.sensitiveWords.values()) {
+      if (other.id !== id && other.wordNormalized === nextNorm) {
+        return Promise.reject(
+          new RepositoryError(`敏感词「${nextWord}」已存在`, 409, 'DUPLICATE_WORD'),
+        );
+      }
+    }
+    const next: StoredSensitiveWordRecord = {
+      ...existing,
+      word: nextWord,
+      wordNormalized: nextNorm,
+      category: patch.category ?? existing.category,
+      severity: patch.severity ?? existing.severity,
+      enabled: patch.enabled ?? existing.enabled,
+      note: patch.note ?? existing.note,
+      updatedAt: new Date().toISOString(),
+    };
+    this.sensitiveWords.set(id, next);
+    return Promise.resolve(this.toPublicWord(next));
+  }
+
+  deleteSensitiveWord(id: number): Promise<void> {
+    if (!this.sensitiveWords.delete(id)) {
+      return Promise.reject(new RepositoryError('敏感词不存在', 404, 'WORD_NOT_FOUND'));
+    }
+    return Promise.resolve();
+  }
+
+  getSensitiveWordPolicy(): Promise<SensitiveWordPolicy> {
+    return Promise.resolve({ ...this.sensitiveWordPolicy });
+  }
+
+  updateSensitiveWordPolicy(patch: Partial<SensitiveWordPolicy>): Promise<SensitiveWordPolicy> {
+    this.sensitiveWordPolicy = SensitiveWordPolicySchema.parse({
+      ...this.sensitiveWordPolicy,
+      ...patch,
+    });
+    return Promise.resolve({ ...this.sensitiveWordPolicy });
   }
 }

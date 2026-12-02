@@ -15,7 +15,49 @@ const TokenResponseSchema = z.object({
   token_type: z.string().optional(),
 });
 
+const MAX_OAUTH_RESPONSE_BYTES = 512 * 1024;
+
+async function readOAuthBodyBounded(
+  res: Response,
+  label: string,
+  code: 'OAUTH_TOKEN_INVALID' | 'OAUTH_USERINFO_FAILED',
+): Promise<string> {
+  const contentLength = Number(res.headers.get('content-length') ?? '');
+  if (Number.isFinite(contentLength) && contentLength > MAX_OAUTH_RESPONSE_BYTES) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new OAuthFlowError(`${label} 响应体积超出限制，请重试`, code, 502);
+  }
+  if (!res.body || Object.hasOwn(res, 'text')) {
+    const raw = await res.text();
+    if (Buffer.byteLength(raw, 'utf8') > MAX_OAUTH_RESPONSE_BYTES) {
+      throw new OAuthFlowError(`${label} 响应体积超出限制，请重试`, code, 502);
+    }
+    return raw;
+  }
+  const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > MAX_OAUTH_RESPONSE_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          throw new OAuthFlowError(`${label} 响应体积超出限制，请重试`, code, 502);
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 export interface BaseOAuth2Config {
+  enabled?: boolean;
   clientId: string;
   clientSecret: string;
   redirectUri: string;
@@ -52,7 +94,10 @@ export abstract class BaseOAuth2Provider implements OAuthProviderStrategy {
   }
 
   isEnabled(): boolean {
-    return Boolean(this.cfg.clientId.trim() && this.cfg.clientSecret.trim());
+    return (
+      (this.cfg.enabled ?? true) &&
+      Boolean(this.cfg.clientId.trim() && this.cfg.clientSecret.trim())
+    );
   }
 
   toDescriptor(): OAuthProviderDescriptor {
@@ -147,7 +192,7 @@ export abstract class BaseOAuth2Provider implements OAuthProviderStrategy {
       );
     }
 
-    const rawText = await res.text();
+    const rawText = await readOAuthBodyBounded(res, this.meta.label, 'OAUTH_TOKEN_INVALID');
     let payload: unknown;
     try {
       payload = JSON.parse(rawText);
@@ -184,7 +229,16 @@ export abstract class BaseOAuth2Provider implements OAuthProviderStrategy {
         502,
       );
     }
-    return await res.json();
+    const rawText = await readOAuthBodyBounded(res, this.meta.label, 'OAUTH_USERINFO_FAILED');
+    try {
+      return JSON.parse(rawText) as unknown;
+    } catch {
+      throw new OAuthFlowError(
+        `${this.meta.label} 账号信息格式异常，请重试`,
+        'OAUTH_USERINFO_INVALID',
+        502,
+      );
+    }
   }
 
   protected abstract mapUserProfile(raw: unknown): AuthUser;

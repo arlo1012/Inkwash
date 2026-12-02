@@ -7,6 +7,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Divider } from '@astryxdesign/core/Divider';
 import type { ProviderProfile } from '@inkwash/core';
+import { DraftNumberInput } from '../../components/DraftNumberInput';
 import { isSensitiveHeaderName } from '../../infra/storage/providers';
 
 function maskSecret(v: string): string {
@@ -28,34 +29,33 @@ export function ProviderParametersSection({ profile, onUpdate }: ProviderParamet
 
       <HStack gap={2} style={{ flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 120 }}>
-          <TextInput
+          <DraftNumberInput
             label="Temperature (0..2)"
-            value={String(profile.parameters.temperature)}
-            onChange={(v) => {
-              const n = Number(v);
-              if (Number.isFinite(n)) {
-                onUpdate({
-                  parameters: {
-                    ...profile.parameters,
-                    temperature: Math.max(0, Math.min(2, n)),
-                  },
-                });
-              }
-            }}
+            value={profile.parameters.temperature}
+            min={0}
+            max={2}
+            onCommit={(temperature) =>
+              onUpdate({
+                parameters: {
+                  ...profile.parameters,
+                  temperature,
+                },
+              })
+            }
           />
         </div>
         <div style={{ flex: 1, minWidth: 120 }}>
-          <TextInput
+          <DraftNumberInput
             label="Max Tokens"
-            value={String(profile.parameters.maxTokens)}
-            onChange={(v) => {
-              const n = Number.parseInt(v, 10);
-              if (Number.isSafeInteger(n) && n >= 256) {
-                onUpdate({
-                  parameters: { ...profile.parameters, maxTokens: Math.min(65536, n) },
-                });
-              }
-            }}
+            value={profile.parameters.maxTokens}
+            min={256}
+            max={65536}
+            integer
+            onCommit={(maxTokens) =>
+              onUpdate({
+                parameters: { ...profile.parameters, maxTokens },
+              })
+            }
           />
         </div>
         <div style={{ flex: 1, minWidth: 150 }}>
@@ -76,17 +76,17 @@ export function ProviderParametersSection({ profile, onUpdate }: ProviderParamet
           />
         </div>
         <div style={{ flex: 1, minWidth: 140 }}>
-          <TextInput
+          <DraftNumberInput
             label="Thinking Budget"
-            value={String(profile.parameters.thinkingBudget ?? 0)}
-            onChange={(v) => {
-              const n = Number.parseInt(v, 10);
-              if (Number.isSafeInteger(n) && n >= 0) {
-                onUpdate({
-                  parameters: { ...profile.parameters, thinkingBudget: Math.min(32768, n) },
-                });
-              }
-            }}
+            value={profile.parameters.thinkingBudget ?? 0}
+            min={0}
+            max={32768}
+            integer
+            onCommit={(thinkingBudget) =>
+              onUpdate({
+                parameters: { ...profile.parameters, thinkingBudget },
+              })
+            }
           />
         </div>
       </HStack>

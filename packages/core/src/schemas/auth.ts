@@ -27,6 +27,7 @@ const knownAuthErrorMessages = {
   linuxdo_silenced: '当前 Linux.do 账号处于受限状态，无法登录',
   linuxdo_trust_level_low: '当前 Linux.do 账号未达到站点要求的信任等级',
   user_not_allowed: '当前账号不在站点允许访问的白名单内',
+  turnstile_failed: '人机验证未通过，请重新验证后登录',
 } as const;
 
 export const AUTH_ERROR_MESSAGES: Record<string, string> = knownAuthErrorMessages;

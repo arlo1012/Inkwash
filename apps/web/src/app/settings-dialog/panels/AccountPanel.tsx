@@ -10,13 +10,15 @@ import {
 import { Avatar } from '@astryxdesign/core/Avatar';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
+import { Dialog } from '@astryxdesign/core/Dialog';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Table, type TableColumn } from '@astryxdesign/core/Table';
-import { Text } from '@astryxdesign/core/Text';
+import { Heading, Text } from '@astryxdesign/core/Text';
 import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
 import type { CallLogItem, CreditLedgerItem, GatewayCapabilities } from '@inkwash/core';
+import { TurnstileWidget } from '../../../components/TurnstileWidget';
 import {
   fetchAccountLedger,
   fetchAccountLogs,
@@ -69,9 +71,17 @@ export function AccountPanel({
   ].join('、');
 
   const [checkingIn, setCheckingIn] = useState(false);
+  const [checkinTurnstileOpen, setCheckinTurnstileOpen] = useState(false);
+  const [checkinTurnstileReset, setCheckinTurnstileReset] = useState(0);
   const [ledger, setLedger] = useState<CreditLedgerItem[]>([]);
   const [logs, setLogs] = useState<CallLogItem[]>([]);
   const [loadingRecords, setLoadingRecords] = useState(false);
+
+  const turnstileCheckinRequired = Boolean(
+    capabilities.turnstile.enabled &&
+    capabilities.turnstile.protectCheckin &&
+    capabilities.turnstile.siteKey,
+  );
 
   const loadAccountRecords = useCallback(async () => {
     if (!user) {
@@ -98,10 +108,11 @@ export function AccountPanel({
     void loadAccountRecords();
   }, [loadAccountRecords]);
 
-  const handleCheckin = async () => {
+  const submitCheckin = async (turnstileToken?: string) => {
     setCheckingIn(true);
     try {
-      const res = await performDailyCheckin();
+      const res = await performDailyCheckin(turnstileToken);
+      setCheckinTurnstileOpen(false);
       if (res.alreadyCheckedIn) {
         showToast({ body: '今日已完成签到', uniqueID: 'checkin-dup' });
       } else {
@@ -112,6 +123,9 @@ export function AccountPanel({
       }
       await Promise.all([onCapabilitiesRefresh?.(), loadAccountRecords()]);
     } catch (err) {
+      if (turnstileCheckinRequired) {
+        setCheckinTurnstileReset((k) => k + 1);
+      }
       showToast({
         body: err instanceof Error ? err.message : '签到失败，请稍后重试',
         uniqueID: 'checkin-err',
@@ -119,6 +133,14 @@ export function AccountPanel({
     } finally {
       setCheckingIn(false);
     }
+  };
+
+  const handleCheckin = async () => {
+    if (turnstileCheckinRequired) {
+      setCheckinTurnstileOpen(true);
+      return;
+    }
+    await submitCheckin();
   };
 
   const ledgerColumns: TableColumn<CreditLedgerItem>[] = [
@@ -156,7 +178,11 @@ export function AccountPanel({
     {
       key: 'note',
       header: '说明',
-      renderCell: (row) => <Text type="supporting" color="secondary">{row.note || '—'}</Text>,
+      renderCell: (row) => (
+        <Text type="supporting" color="secondary">
+          {row.note || '—'}
+        </Text>
+      ),
     },
   ];
 
@@ -198,7 +224,7 @@ export function AccountPanel({
       renderCell: (row) => (
         <Badge
           variant={row.status === 'ok' ? 'success' : 'warning'}
-          label={row.status === 'ok' ? '成功' : row.errorCode ?? row.status}
+          label={row.status === 'ok' ? '成功' : (row.errorCode ?? row.status)}
         />
       ),
     },
@@ -234,7 +260,9 @@ export function AccountPanel({
             user
               ? (user.email ??
                 user.username ??
-                (user.provider === 'passcode' ? '已通过自用口令门禁验证' : '已完成第三方账号登录验证'))
+                (user.provider === 'passcode'
+                  ? '已通过自用口令门禁验证'
+                  : '已完成第三方账号登录验证'))
               : '登录状态用于管理个人会话与积分额度；你的本地文稿和模型配置与登录状态解耦。'
           }
           control={
@@ -311,7 +339,9 @@ export function AccountPanel({
       )}
 
       {user && (
-        <SettingsCard title={loadingRecords ? '调用记录（加载中…）' : '最近引擎调用记录（仅元数据）'}>
+        <SettingsCard
+          title={loadingRecords ? '调用记录（加载中…）' : '最近引擎调用记录（仅元数据）'}
+        >
           <Table data={logs} columns={logColumns} idKey="id" density="compact" hasHover />
         </SettingsCard>
       )}
@@ -323,6 +353,42 @@ export function AccountPanel({
           description="你的模型供应商配置、API Key、对话记录与所有文稿版本历史均保存在本机浏览器本地存储中，服务端调用日志仅保留字数/Token/耗时等元数据，不留存正文。"
         />
       </SettingsCard>
+
+      {checkinTurnstileOpen && turnstileCheckinRequired && (
+        <Dialog
+          isOpen
+          onOpenChange={(open) => {
+            if (!open && !checkingIn) setCheckinTurnstileOpen(false);
+          }}
+          purpose="form"
+          width={380}
+          padding={5}
+        >
+          <VStack gap={4} align="center">
+            <Heading level={4}>人机安全校验</Heading>
+            <Text type="supporting" color="secondary">
+              请完成 Cloudflare Turnstile 验证后自动领取今日签到积分。
+            </Text>
+            <TurnstileWidget
+              siteKey={capabilities.turnstile.siteKey}
+              action="checkin"
+              resetKey={checkinTurnstileReset}
+              onToken={(token) => {
+                if (token && !checkingIn) {
+                  void submitCheckin(token);
+                }
+              }}
+              onError={(msg) => showToast({ body: msg, uniqueID: 'checkin-ts-err' })}
+            />
+            <Button
+              label="取消"
+              variant="secondary"
+              isDisabled={checkingIn}
+              onClick={() => setCheckinTurnstileOpen(false)}
+            />
+          </VStack>
+        </Dialog>
+      )}
     </VStack>
   );
 }

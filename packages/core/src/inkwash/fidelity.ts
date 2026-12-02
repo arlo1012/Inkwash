@@ -88,7 +88,10 @@ function detectThirdPersonPronounLeak(
   return leaks.length ? { count: allMatches.length, snippets: leaks } : null;
 }
 
-function detectFirstPersonDrop(orig: string, out: string): { before: number; after: number } | null {
+function detectFirstPersonDrop(
+  orig: string,
+  out: string,
+): { before: number; after: number } | null {
   const origFirst = (stripForNarration(orig).match(/我/gu) ?? []).length;
   const outFirst = (stripForNarration(out).match(/我/gu) ?? []).length;
   if (origFirst >= 2 && outFirst === 0) {
