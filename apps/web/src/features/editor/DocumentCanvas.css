@@ -42,19 +42,55 @@
   position: absolute;
   z-index: -1;
   inset: calc(var(--reader-gap) / -2) -10px;
+  border-inline-start: 3px solid transparent;
   background: transparent;
   pointer-events: none;
-  transition: background-color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
 }
 .inkwash-rp[data-active='true']::before,
 .inkwash-rp[data-hover='true']::before {
   background-color: var(--reader-active);
 }
+.inkwash-rp[data-active='true']:where([data-issue='warn'])::before,
+.inkwash-rp[data-hover='true']:where([data-issue='warn'])::before {
+  background-color: var(--reader-active-warn);
+}
+.inkwash-rp[data-active='true']:where([data-issue='hot'])::before,
+.inkwash-rp[data-hover='true']:where([data-issue='hot'])::before {
+  background-color: var(--reader-active-hot);
+}
+.inkwash-rp[data-active='true']:where([data-issue='note'])::before,
+.inkwash-rp[data-hover='true']:where([data-issue='note'])::before {
+  background-color: var(--reader-active-note);
+}
+.inkwash-rp[data-active='true']::before {
+  border-inline-start-color: var(--reader-muted);
+}
+.inkwash-rp[data-active='true']:where([data-issue='warn'])::before {
+  border-inline-start-color: var(--reader-warn-line);
+}
+.inkwash-rp[data-active='true']:where([data-issue='hot'])::before {
+  border-inline-start-color: var(--reader-hot-line);
+}
+.inkwash-rp[data-active='true']:where([data-issue='note'])::before {
+  border-inline-start-color: var(--reader-note-line);
+}
 .inkwash-rp[data-selected='true']::before {
   background-color: var(--reader-sel);
+  border-inline-start-color: var(--reader-sel-strong);
 }
 .inkwash-rp[data-composing='true']::before {
   background-color: var(--reader-note);
+  border-inline-start-color: var(--reader-note-line);
+}
+@media (forced-colors: active) {
+  .inkwash-rp[data-active='true']::before,
+  .inkwash-rp[data-selected='true']::before {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 } /* Left gutter lives in the page's left padding so the text column never moves. */
 .inkwash-rp-gutter {
   position: absolute;

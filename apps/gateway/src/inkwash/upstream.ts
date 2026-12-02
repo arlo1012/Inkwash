@@ -28,6 +28,7 @@ import {
 import type { QueueOptions, SerialTaskQueue } from './task-queue.js';
 
 export const MAX_UPSTREAM_RESPONSE_BYTES = 8 * 1024 * 1024;
+const MAX_SAME_ORIGIN_303_HOPS = 8;
 
 export const RawSurgicalResponseSchema = z.object({
   rewritten_text: z.string(),
@@ -238,11 +239,10 @@ export class InkwashUpstreamClient {
     }
     await this.verifyUpstreamNetworkSafety();
 
-    const url = `${this.config.upstreamBaseUrl}${path}`;
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    const baseUrl = new URL(`${this.config.upstreamBaseUrl}${path}`);
     const apiKey = options.requireAuth ? this.requireApiKey() : null;
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-    if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+    const baseHeaders: Record<string, string> = { Accept: 'application/json' };
+    if (apiKey) baseHeaders.Authorization = `Bearer ${apiKey}`;
 
     const timeoutSignal = AbortSignal.timeout(options.timeoutMs);
     const combinedSignal = options.signal
@@ -253,16 +253,83 @@ export class InkwashUpstreamClient {
     let res: Response;
     let rawText = '';
     try {
-      res = await this.fetchImpl(url, {
-        method: options.method,
-        headers,
-        ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-        redirect: 'error',
-        signal: combinedSignal,
-      });
+      let currentUrl = baseUrl.toString();
+      let currentMethod: 'GET' | 'POST' = options.method;
+      let currentBody = options.body !== undefined ? JSON.stringify(options.body) : undefined;
+      let currentHeaders: Record<string, string> =
+        currentBody !== undefined
+          ? { ...baseHeaders, 'Content-Type': 'application/json' }
+          : { ...baseHeaders };
+
+      let hops = 0;
+      while (true) {
+        res = await this.fetchImpl(currentUrl, {
+          method: currentMethod,
+          headers: currentHeaders,
+          ...(currentBody !== undefined ? { body: currentBody } : {}),
+          redirect: 'manual',
+          signal: combinedSignal,
+        });
+
+        // Upstream web endpoints emit a same-origin HTTP 303 See Other after 150s to extend
+        // long-running inference calls. Follow strictly same-origin 303 hops while blocking
+        // any cross-origin or non-303 redirect to preserve SSRF & credential isolation.
+        if (res.status === 303) {
+          await res.body?.cancel().catch(() => undefined);
+          const location = res.headers.get('location');
+          if (!location || hops >= MAX_SAME_ORIGIN_303_HOPS) {
+            this.logger?.warn(
+              { path, hops, hasLocation: Boolean(location), elapsedMs: Math.round(performance.now() - t0) },
+              'Inkwash upstream 303 redirect limit or missing Location',
+            );
+            throw new UpstreamError('去味服务暂时不可用，请稍后重试', 502, 'SERVICE_UNAVAILABLE');
+          }
+          let nextUrl: URL;
+          try {
+            nextUrl = new URL(location, currentUrl);
+          } catch {
+            throw new UpstreamError('上游服务重定向地址无效', 502, 'UPSTREAM_REDIRECT_BLOCKED');
+          }
+          if (
+            nextUrl.origin !== baseUrl.origin ||
+            nextUrl.username ||
+            nextUrl.password
+          ) {
+            this.logger?.warn(
+              {
+                path,
+                expectedOrigin: baseUrl.origin,
+                redirectOrigin: nextUrl.origin,
+                elapsedMs: Math.round(performance.now() - t0),
+              },
+              'Blocked cross-origin upstream redirect',
+            );
+            throw new UpstreamError('上游服务发生跨源重定向，已拦截', 502, 'UPSTREAM_REDIRECT_BLOCKED');
+          }
+          hops += 1;
+          currentUrl = nextUrl.toString();
+          currentMethod = 'GET';
+          currentBody = undefined;
+          currentHeaders = { ...baseHeaders };
+          continue;
+        }
+
+        if (res.status >= 300 && res.status < 400) {
+          await res.body?.cancel().catch(() => undefined);
+          this.logger?.warn(
+            { path, status: res.status, elapsedMs: Math.round(performance.now() - t0) },
+            'Blocked unsupported upstream redirect',
+          );
+          throw new UpstreamError('上游服务返回了不受支持的重定向', 502, 'UPSTREAM_REDIRECT_BLOCKED');
+        }
+
+        break;
+      }
+
       if (res.ok) rawText = await readResponseTextBounded(res, MAX_UPSTREAM_RESPONSE_BYTES);
       else await res.body?.cancel().catch(() => undefined);
     } catch (err) {
+      if (err instanceof UpstreamError) throw err;
       const elapsedMs = Math.round(performance.now() - t0);
       if (err instanceof ResponseTooLargeError) {
         this.logger?.warn(
@@ -289,8 +356,19 @@ export class InkwashUpstreamClient {
         throw new UpstreamError('服务响应超时，请稍后重试', 504, 'SERVICE_TIMEOUT');
       }
       const rawMsg = err instanceof Error ? err.message : String(err);
+      const rawCause =
+        err instanceof Error && err.cause !== undefined
+          ? err.cause instanceof Error
+            ? `${err.cause.name}: ${err.cause.message}`
+            : String(err.cause)
+          : undefined;
       this.logger?.warn(
-        { path, elapsedMs, err: redactUpstreamText(rawMsg, apiKey) },
+        {
+          path,
+          elapsedMs,
+          err: redactUpstreamText(rawMsg, apiKey),
+          ...(rawCause ? { cause: redactUpstreamText(rawCause, apiKey) } : {}),
+        },
         'Inkwash network failure',
       );
       throw new UpstreamError('去味服务暂时不可用，请稍后重试', 502, 'SERVICE_UNAVAILABLE');
@@ -337,7 +415,7 @@ export class InkwashUpstreamClient {
           const { data } = await this.requestJson('/health', {
             method: 'GET',
             requireAuth: false,
-            timeoutMs: 240_000,
+            timeoutMs: 300_000,
           });
           const serviceObj =
             data && typeof data === 'object' && !Array.isArray(data)

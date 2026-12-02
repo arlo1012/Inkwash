@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   INKWASH_TARGET_LEVELS,
+  GatewayRewriteJobRequestSchema,
   GatewaySurgicalBatchRequestSchema,
   GatewaySurgicalRequestSchema,
 } from '@inkwash/core';
@@ -245,6 +246,80 @@ describe('upstream task boundaries', () => {
       code: 'SERVICE_UNAVAILABLE',
       status: 502,
     });
+  });
+
+  it('follows same-origin 303 See Other redirects (Upstream 150s keepalive) with GET and drops request body', async () => {
+    const calls: Array<{ url: string; method?: string; hasBody: boolean; hasAuth: boolean }> = [];
+    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({
+        url,
+        method: init?.method,
+        hasBody: init?.body !== undefined,
+        hasAuth: Boolean(headers.Authorization),
+      });
+      if (calls.length === 1) {
+        return new Response(null, {
+          status: 303,
+          headers: {
+            location: 'https://upstream.example.test/v1/rewrite?_call_id=fc-123',
+          },
+        });
+      }
+      return Response.json({
+        rewritten_text: '这是经过长耗时 303 重定向后成功返回的整章改写正文。',
+      });
+    });
+
+    const upstream = new InkwashUpstreamClient(
+      upstreamConfig(),
+      new SerialTaskQueue(8),
+      fetchMock,
+    );
+    const res = await upstream.rewrite(
+      'job-303',
+      GatewayRewriteJobRequestSchema.parse({
+        text: '这是一段需要超过 150 秒处理的测试中文小说正文内容。',
+      }),
+    );
+    expect(res.data.rewritten_text).toContain('成功返回');
+    expect(calls).toEqual([
+      {
+        url: 'https://upstream.example.test/v1/rewrite',
+        method: 'POST',
+        hasBody: true,
+        hasAuth: true,
+      },
+      {
+        url: 'https://upstream.example.test/v1/rewrite?_call_id=fc-123',
+        method: 'GET',
+        hasBody: false,
+        hasAuth: true,
+      },
+    ]);
+  });
+
+  it('blocks cross-origin 303 redirects to prevent SSRF and credential leaks', async () => {
+    const fetchMock: typeof fetch = vi.fn(async () =>
+      new Response(null, {
+        status: 303,
+        headers: { location: 'https://evil.example.net/steal' },
+      }),
+    );
+    const upstream = new InkwashUpstreamClient(
+      upstreamConfig(),
+      new SerialTaskQueue(8),
+      fetchMock,
+    );
+    const payload = GatewaySurgicalRequestSchema.parse({
+      text: '这是一段用于检验跨源重定向拦截的中文正文。',
+    });
+    await expect(upstream.surgical('cross-origin-303', payload)).rejects.toMatchObject({
+      code: 'UPSTREAM_REDIRECT_BLOCKED',
+      status: 502,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('keeps INKWASH_TARGET_LEVELS in 1:1 parity with skills/inkwash/config/defaults.json', () => {

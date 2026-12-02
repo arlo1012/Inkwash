@@ -48,9 +48,9 @@ export const AdminModelConfigSchema = PublicModelInfoSchema.extend({
   enabled: z.boolean().default(true),
   sortOrder: z.number().int().min(0).max(10000).default(100),
   maxConcurrency: z.number().int().min(1).max(32).default(1),
-  scanTimeoutMs: z.number().int().min(5000).max(900000).default(210000),
-  surgicalTimeoutMs: z.number().int().min(5000).max(900000).default(240000),
-  rewriteTimeoutMs: z.number().int().min(10000).max(1200000).default(480000),
+  scanTimeoutMs: z.number().int().min(5000).max(900000).default(300000),
+  surgicalTimeoutMs: z.number().int().min(5000).max(900000).default(360000),
+  rewriteTimeoutMs: z.number().int().min(10000).max(1200000).default(600000),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -76,9 +76,9 @@ export const AdminModelUpsertSchema = z.object({
   outputCreditsPer1kTokens: z.number().int().min(0).max(100000).default(6),
   minChargeCredits: z.number().int().min(0).max(100000).default(1),
   maxConcurrency: z.number().int().min(1).max(32).default(1),
-  scanTimeoutMs: z.number().int().min(5000).max(900000).default(210000),
-  surgicalTimeoutMs: z.number().int().min(5000).max(900000).default(240000),
-  rewriteTimeoutMs: z.number().int().min(10000).max(1200000).default(480000),
+  scanTimeoutMs: z.number().int().min(5000).max(900000).default(300000),
+  surgicalTimeoutMs: z.number().int().min(5000).max(900000).default(360000),
+  rewriteTimeoutMs: z.number().int().min(10000).max(1200000).default(600000),
 });
 export type AdminModelUpsert = z.infer<typeof AdminModelUpsertSchema>;
 

@@ -50,9 +50,9 @@ export function emptyModelForm(): ModelFormState {
     outputCreditsPer1kTokens: '',
     minChargeCredits: '',
     maxConcurrency: '1',
-    scanTimeoutMs: '210000',
-    surgicalTimeoutMs: '240000',
-    rewriteTimeoutMs: '480000',
+    scanTimeoutMs: '300000',
+    surgicalTimeoutMs: '360000',
+    rewriteTimeoutMs: '600000',
   };
 }
 
@@ -139,8 +139,8 @@ export function buildModelUpsertPayload(form: ModelFormState): AdminModelUpsert 
     outputCreditsPer1kTokens: outputRate,
     minChargeCredits: minCharge,
     maxConcurrency: concurrency,
-    scanTimeoutMs: Math.max(5000, Number(form.scanTimeoutMs) || 210000),
-    surgicalTimeoutMs: Math.max(5000, Number(form.surgicalTimeoutMs) || 240000),
-    rewriteTimeoutMs: Math.max(10000, Number(form.rewriteTimeoutMs) || 480000),
+    scanTimeoutMs: Math.max(5000, Number(form.scanTimeoutMs) || 300000),
+    surgicalTimeoutMs: Math.max(5000, Number(form.surgicalTimeoutMs) || 360000),
+    rewriteTimeoutMs: Math.max(10000, Number(form.rewriteTimeoutMs) || 600000),
   };
 }

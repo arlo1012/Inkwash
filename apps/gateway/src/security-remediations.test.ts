@@ -204,7 +204,7 @@ describe('Gateway security & reliability remediations (SEC-01..SEC-12, BUG-01, B
         expect(ssrfRes.statusCode).toBe(400);
       }
 
-      // 4. Valid sandboxed file key works and uses redirect: 'error'
+      // 4. Valid sandboxed file key works and uses redirect: 'manual' (strict same-origin 303 only)
       const goodFileModel = await app.inject({
         method: 'POST',
         url: '/api/admin/models',
@@ -232,7 +232,7 @@ describe('Gateway security & reliability remediations (SEC-01..SEC-12, BUG-01, B
       expect(seenCalls[0]).toEqual({
         url: 'https://safe-node.example.org/v1/jev/scan',
         auth: 'Bearer sandboxed-file-key-123',
-        redirect: 'error',
+        redirect: 'manual',
       });
 
       // 5. Changing upstreamBaseUrl on an inline-key model clears existing inlineApiKey

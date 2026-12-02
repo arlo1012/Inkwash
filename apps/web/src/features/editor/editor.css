@@ -6,9 +6,12 @@
   --reader-fg: var(--color-text-primary);
   --reader-muted: var(--color-text-secondary);
   --reader-line: var(--color-border);
-  --reader-sel: rgba(59, 130, 246, 0.1);
-  --reader-sel-strong: rgba(59, 130, 246, 0.55);
-  --reader-active: rgba(15, 23, 42, 0.035);
+  --reader-sel: rgba(59, 130, 246, 0.12);
+  --reader-sel-strong: rgba(59, 130, 246, 0.6);
+  --reader-active: rgba(15, 23, 42, 0.055);
+  --reader-active-warn: rgba(245, 158, 11, 0.14);
+  --reader-active-hot: rgba(239, 68, 68, 0.13);
+  --reader-active-note: rgba(37, 99, 235, 0.11);
   --reader-warn: rgba(245, 158, 11, 0.22);
   --reader-hot: rgba(239, 68, 68, 0.2);
   --reader-warn-line: #d97706;
@@ -19,47 +22,96 @@
   background-color: var(--reader-bg);
   color: var(--reader-fg);
 }
+[data-astryx-scheme='dark'] .inkwash-reader-scroll[data-theme='paper'],
+[data-astryx-scheme='dark'] .inkwash-full-editor-host[data-theme='paper'] {
+  --reader-sel: rgba(96, 165, 250, 0.22);
+  --reader-sel-strong: rgba(96, 165, 250, 0.78);
+  --reader-active: rgba(255, 255, 255, 0.11);
+  --reader-active-warn: rgba(251, 191, 36, 0.2);
+  --reader-active-hot: rgba(248, 113, 113, 0.22);
+  --reader-active-note: rgba(96, 165, 250, 0.22);
+  --reader-warn: rgba(251, 191, 36, 0.24);
+  --reader-hot: rgba(248, 113, 113, 0.24);
+  --reader-warn-line: #fbbf24;
+  --reader-hot-line: #f87171;
+  --reader-note: rgba(96, 165, 250, 0.22);
+  --reader-note-line: #60a5fa;
+}
+@supports (color: light-dark(white, black)) {
+  .inkwash-reader-scroll,
+  .inkwash-full-editor-host {
+    --reader-sel: light-dark(rgba(59, 130, 246, 0.12), rgba(96, 165, 250, 0.22));
+    --reader-sel-strong: light-dark(rgba(59, 130, 246, 0.6), rgba(96, 165, 250, 0.78));
+    --reader-active: light-dark(rgba(15, 23, 42, 0.055), rgba(255, 255, 255, 0.11));
+    --reader-active-warn: light-dark(rgba(245, 158, 11, 0.14), rgba(251, 191, 36, 0.2));
+    --reader-active-hot: light-dark(rgba(239, 68, 68, 0.13), rgba(248, 113, 113, 0.22));
+    --reader-active-note: light-dark(rgba(37, 99, 235, 0.11), rgba(96, 165, 250, 0.22));
+    --reader-warn: light-dark(rgba(245, 158, 11, 0.22), rgba(251, 191, 36, 0.24));
+    --reader-hot: light-dark(rgba(239, 68, 68, 0.2), rgba(248, 113, 113, 0.24));
+    --reader-warn-line: light-dark(#d97706, #fbbf24);
+    --reader-hot-line: light-dark(#dc2626, #f87171);
+    --reader-note: light-dark(rgba(37, 99, 235, 0.14), rgba(96, 165, 250, 0.22));
+    --reader-note-line: light-dark(#2563eb, #60a5fa);
+  }
+}
 .inkwash-reader-scroll[data-theme='white'],
 .inkwash-full-editor-host[data-theme='white'] {
+  color-scheme: light;
   --reader-bg: #ffffff;
   --reader-fg: #1f2328;
   --reader-muted: #6b7280;
   --reader-line: #e5e7eb;
-  --reader-active: rgba(15, 23, 42, 0.035);
+  --reader-active: rgba(15, 23, 42, 0.055);
   --reader-card: #ffffff;
+  background-color: var(--reader-bg);
+  color: var(--reader-fg);
 }
 .inkwash-reader-scroll[data-theme='green'],
 .inkwash-full-editor-host[data-theme='green'] {
+  color-scheme: light;
   --reader-bg: #e6efd6;
   --reader-fg: #263326;
   --reader-muted: #5d6e57;
   --reader-line: #cbd8b9;
-  --reader-active: rgba(38, 51, 38, 0.05);
+  --reader-active: rgba(38, 51, 38, 0.07);
   --reader-card: #eef4e2;
+  background-color: var(--reader-bg);
+  color: var(--reader-fg);
 }
 .inkwash-reader-scroll[data-theme='sepia'],
 .inkwash-full-editor-host[data-theme='sepia'] {
+  color-scheme: light;
   --reader-bg: #f4ecd8;
   --reader-fg: #4a3a2a;
   --reader-muted: #8a7458;
   --reader-line: #e2d5b6;
-  --reader-active: rgba(74, 58, 42, 0.05);
+  --reader-active: rgba(74, 58, 42, 0.07);
   --reader-card: #faf4e4;
+  background-color: var(--reader-bg);
+  color: var(--reader-fg);
 }
 .inkwash-reader-scroll[data-theme='night'],
 .inkwash-full-editor-host[data-theme='night'] {
+  color-scheme: dark;
   --reader-bg: #1b1d21;
   --reader-fg: #cdd1d6;
   --reader-muted: #8b919a;
   --reader-line: #30343b;
-  --reader-sel: rgba(96, 165, 250, 0.16);
-  --reader-sel-strong: rgba(96, 165, 250, 0.7);
-  --reader-active: rgba(255, 255, 255, 0.04);
-  --reader-warn: rgba(245, 158, 11, 0.2);
-  --reader-hot: rgba(248, 113, 113, 0.2);
-  --reader-note: rgba(96, 165, 250, 0.18);
+  --reader-sel: rgba(96, 165, 250, 0.22);
+  --reader-sel-strong: rgba(96, 165, 250, 0.78);
+  --reader-active: rgba(255, 255, 255, 0.11);
+  --reader-active-warn: rgba(251, 191, 36, 0.2);
+  --reader-active-hot: rgba(248, 113, 113, 0.22);
+  --reader-active-note: rgba(96, 165, 250, 0.22);
+  --reader-warn: rgba(251, 191, 36, 0.24);
+  --reader-hot: rgba(248, 113, 113, 0.24);
+  --reader-warn-line: #fbbf24;
+  --reader-hot-line: #f87171;
+  --reader-note: rgba(96, 165, 250, 0.22);
   --reader-note-line: #60a5fa;
   --reader-card: #24272c;
+  background-color: var(--reader-bg);
+  color: var(--reader-fg);
 }
 .inkwash-margin-slot {
   position: absolute;
@@ -187,16 +239,39 @@ button.inkwash-balloon-range:hover .inkwash-balloon-dot,
   background: rgba(37, 99, 235, 0.1);
   color: #1d4ed8;
 }
+@supports (color: light-dark(white, black)) {
+  .inkwash-balloon-tag[data-severity='warn'] {
+    background: light-dark(rgba(217, 119, 6, 0.12), rgba(245, 158, 11, 0.2));
+    color: light-dark(#b45309, #fbbf24);
+  }
+  .inkwash-balloon-tag[data-severity='hot'] {
+    background: light-dark(rgba(220, 38, 38, 0.1), rgba(248, 113, 113, 0.2));
+    color: light-dark(#b91c1c, #fca5a5);
+  }
+  .inkwash-balloon-tag[data-severity='note'] {
+    background: light-dark(rgba(37, 99, 235, 0.1), rgba(96, 165, 250, 0.2));
+    color: light-dark(#1d4ed8, #93c5fd);
+  }
+}
+[data-astryx-scheme='dark']
+  .inkwash-reader-scroll[data-theme='paper']
+  .inkwash-balloon-tag[data-severity='warn'],
 .inkwash-reader-scroll[data-theme='night'] .inkwash-balloon-tag[data-severity='warn'] {
-  background: rgba(245, 158, 11, 0.16);
+  background: rgba(245, 158, 11, 0.2);
   color: #fbbf24;
 }
+[data-astryx-scheme='dark']
+  .inkwash-reader-scroll[data-theme='paper']
+  .inkwash-balloon-tag[data-severity='hot'],
 .inkwash-reader-scroll[data-theme='night'] .inkwash-balloon-tag[data-severity='hot'] {
-  background: rgba(248, 113, 113, 0.16);
+  background: rgba(248, 113, 113, 0.2);
   color: #fca5a5;
 }
+[data-astryx-scheme='dark']
+  .inkwash-reader-scroll[data-theme='paper']
+  .inkwash-balloon-tag[data-severity='note'],
 .inkwash-reader-scroll[data-theme='night'] .inkwash-balloon-tag[data-severity='note'] {
-  background: rgba(96, 165, 250, 0.16);
+  background: rgba(96, 165, 250, 0.2);
   color: #93c5fd;
 }
 .inkwash-balloon:not([data-active='true']) .inkwash-balloon-text {

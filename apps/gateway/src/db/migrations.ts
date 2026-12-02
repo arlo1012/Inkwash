@@ -46,9 +46,9 @@ export async function runMigrationsAndSeed(pool: Pool, config: GatewayConfig): P
         output_credits_per_1k_tokens INTEGER NOT NULL DEFAULT 6,
         min_charge_credits INTEGER NOT NULL DEFAULT 1,
         max_concurrency INTEGER NOT NULL DEFAULT 1,
-        scan_timeout_ms INTEGER NOT NULL DEFAULT 210000,
-        surgical_timeout_ms INTEGER NOT NULL DEFAULT 240000,
-        rewrite_timeout_ms INTEGER NOT NULL DEFAULT 480000,
+        scan_timeout_ms INTEGER NOT NULL DEFAULT 300000,
+        surgical_timeout_ms INTEGER NOT NULL DEFAULT 360000,
+        rewrite_timeout_ms INTEGER NOT NULL DEFAULT 600000,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
@@ -224,6 +224,24 @@ export async function runMigrationsAndSeed(pool: Pool, config: GatewayConfig): P
             config.inkwash.rewriteTimeoutMs,
           ],
         );
+      }
+    } else {
+      const migratedRes = await client.query<{ key: string }>(
+        `INSERT INTO system_settings (key, value)
+         VALUES ('migration_model_timeouts_v2', '{"applied":true}'::jsonb)
+         ON CONFLICT (key) DO NOTHING
+         RETURNING key`,
+      );
+      if (migratedRes.rowCount && migratedRes.rowCount > 0) {
+        await client.query(`
+          UPDATE models
+          SET
+            scan_timeout_ms = CASE WHEN scan_timeout_ms = 210000 THEN 300000 ELSE scan_timeout_ms END,
+            surgical_timeout_ms = CASE WHEN surgical_timeout_ms = 240000 THEN 360000 ELSE surgical_timeout_ms END,
+            rewrite_timeout_ms = CASE WHEN rewrite_timeout_ms = 480000 THEN 600000 ELSE rewrite_timeout_ms END,
+            updated_at = NOW()
+          WHERE scan_timeout_ms = 210000 OR surgical_timeout_ms = 240000 OR rewrite_timeout_ms = 480000
+        `);
       }
     }
 
