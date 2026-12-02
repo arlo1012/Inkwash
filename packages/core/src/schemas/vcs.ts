@@ -10,6 +10,7 @@ import {
 
 export const RevisionActorSchema = z.enum([
   'user',
+  'format',
   'agent-self-fix',
   'agent-trim',
   'agent-verify',

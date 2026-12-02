@@ -9,6 +9,7 @@ import {
   createProjectMeta,
   createWorkspaceProject,
   defaultInkwashPolicy,
+  formatArticleText,
   getHeadRevision,
   getRootRevision,
   mergeKnownEntities,
@@ -43,6 +44,7 @@ import { flattenFilePaths } from '../../../infra/fs/localFs';
 import { loadHiddenDocumentVcs, loadHiddenProjectConfig } from '../../../infra/fs/hiddenWorkspace';
 import type { FsDirectoryHandle, FsFileHandle, StoredHandleBundle } from '../../../infra/fs/types';
 import { migrateLegacyNotes } from '../../editor/legacyNotes';
+import { loadReaderSettings } from '../../reader/readerSettings';
 import {
   moveProjectInGroupMap,
   reorderProjectGroups,
@@ -80,6 +82,8 @@ export interface CommitResult {
   /** Resolves true once the revision is durably stored in IndexedDB. */
   saved: Promise<boolean>;
   forkedBranch?: string;
+  /** True when an additional formatted revision was automatically committed on top. */
+  autoFormatted?: boolean;
 }
 
 class DiskConflictError extends Error {
@@ -104,6 +108,22 @@ function fingerprintLike(stored: string | null | undefined, text: string): strin
   return stored && !stored.startsWith('raw1_')
     ? computeContentFingerprint(text)
     : computeLosslessFingerprint(text);
+}
+
+function appendFormattedRevisionIfNeeded(doc: WorkspaceProject): {
+  doc: WorkspaceProject;
+  formatted: boolean;
+} {
+  if (!loadReaderSettings().autoFormatText) return { doc, formatted: false };
+  const head = getHeadRevision(doc);
+  const formatted = formatArticleText(head.content);
+  if (!formatted || formatted === head.content) return { doc, formatted: false };
+  const next = commitRevision(doc, {
+    content: formatted,
+    actor: 'format',
+    message: '格式化文本',
+  });
+  return { doc: next.project, formatted: true };
 }
 
 export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
@@ -555,6 +575,14 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
         needsSave = !ephemeral;
       }
 
+      if (!ephemeral && Object.keys(resolved.revisions).length === 1) {
+        const autoFormatted = appendFormattedRevisionIfNeeded(resolved);
+        if (autoFormatted.formatted) {
+          resolved = autoFormatted.doc;
+          needsSave = true;
+        }
+      }
+
       resolved = applyEffectiveProjectDefaults(resolved, meta);
       if (isStale()) return;
 
@@ -775,7 +803,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
         sourceType: 'manual',
         defaultPolicy: imported?.policy ?? policy,
       });
-      const doc: WorkspaceProject = imported
+      let doc: WorkspaceProject = imported
         ? { ...imported, id: meta.id, projectId: meta.id, relativePath: null, title: meta.title }
         : createWorkspaceProject({
             id: meta.id,
@@ -785,6 +813,9 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
             initialContent,
             policy,
           });
+      if (!imported) {
+        doc = appendFormattedRevisionIfNeeded(doc).doc;
+      }
       await saveProjectMeta(meta);
       await saveDocumentVcs(doc);
       setProjectMetas((prev) => [meta, ...prev]);
@@ -844,8 +875,9 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
             actor: 'disk-sync',
             message: '重新关联时磁盘内容与历史不同，记录磁盘版本',
           });
+          const withFormat = appendFormattedRevisionIfNeeded(committed.project);
           doc = {
-            ...committed.project,
+            ...withFormat.doc,
             lastSyncedContentHash: computeLosslessFingerprint(params.content),
             lastSyncedAt: new Date().toISOString(),
           };
@@ -862,6 +894,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
           lastSyncedContentHash: computeLosslessFingerprint(params.content),
           lastSyncedAt: new Date().toISOString(),
         });
+        doc = appendFormattedRevisionIfNeeded(doc).doc;
       }
       await saveProjectMeta(meta);
       await saveHandleBundle(bundle);
@@ -1110,17 +1143,43 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     (
       content: string,
       message: string,
-      actor: 'user' | 'hunk-revert' | 'disk-sync' = 'user',
+      actor: 'user' | 'hunk-revert' | 'disk-sync' | 'format' = 'user',
+      options?: { autoFormat?: boolean },
     ): CommitResult | null => {
       const cur = projectRef.current;
       if (!cur) return null;
       const head = getHeadRevision(cur);
       const committed = commitRevision(cur, { content, actor, message });
-      const saved = persistProject(committed.project);
-      setCompareBaseId(head.id);
-      setCompareTargetId(committed.revision.id);
+      let finalProject = committed.project;
+      let finalRevision = committed.revision;
+      let compareBase = head.id;
+      let autoFormatted = false;
+
+      if (options?.autoFormat && actor !== 'format') {
+        const formatted = formatArticleText(content);
+        if (formatted && formatted !== content) {
+          const formattedCommit = commitRevision(finalProject, {
+            content: formatted,
+            actor: 'format',
+            message: '格式化文本',
+          });
+          finalProject = formattedCommit.project;
+          finalRevision = formattedCommit.revision;
+          compareBase = committed.revision.id;
+          autoFormatted = true;
+        }
+      }
+
+      const saved = persistProject(finalProject);
+      setCompareBaseId(compareBase);
+      setCompareTargetId(finalRevision.id);
       const forked = committed.forkedBranch;
-      return { revision: committed.revision, saved, ...(forked ? { forkedBranch: forked } : {}) };
+      return {
+        revision: finalRevision,
+        saved,
+        ...(autoFormatted ? { autoFormatted: true } : {}),
+        ...(forked ? { forkedBranch: forked } : {}),
+      };
     },
     [persistProject],
   );
@@ -1154,15 +1213,21 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       actor: 'disk-sync',
       message: '从本地磁盘拉取外部更新',
     });
+    const withFormat = appendFormattedRevisionIfNeeded(committed.project);
     const synced: WorkspaceProject = {
-      ...committed.project,
+      ...withFormat.doc,
       lastSyncedContentHash: diskHash,
       lastSyncedAt: new Date().toISOString(),
     };
     void persistProject(synced, { skipWriteBack: true });
-    setCompareBaseId(head.id);
-    setCompareTargetId(committed.revision.id);
-    return { changed: true, message: '已从磁盘拉取更新并记录为新版本' };
+    setCompareBaseId(withFormat.formatted ? committed.revision.id : head.id);
+    setCompareTargetId(synced.headRevisionId);
+    return {
+      changed: true,
+      message: withFormat.formatted
+        ? '已从磁盘拉取更新并新增格式化版本'
+        : '已从磁盘拉取更新并记录为新版本',
+    };
   }, [fs, persistProject]);
 
   const pushToDisk = useCallback(

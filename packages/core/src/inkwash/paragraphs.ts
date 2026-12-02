@@ -11,6 +11,86 @@ export interface ParagraphBlock {
   sourceEnd?: number;
 }
 
+const ZERO_WIDTH_RE = /[\u200B-\u200D\u2060\uFEFF]/gu;
+const EDGE_WS_RE = /^[ \t\u00A0\u3000]+|[ \t\u00A0\u3000]+$/gu;
+const TRAILING_WS_RE = /[ \t\u00A0\u3000]+$/gu;
+const INDENTED_LIST_ITEM_RE = /^[ \t]+(?:[-*+]|\d+[.)])\s+/u;
+const FENCE_RE = /^(`{3,}|~{3,})/u;
+const TABLE_LINE_RE = /^\|.*\|$/u;
+
+/**
+ * Normalize raw prose / Markdown text into clean blank-line-separated paragraphs:
+ * - Removes UTF-8 BOM and zero-width characters, normalizes CRLF/CR to LF and NBSP to space.
+ * - Preserves fenced code blocks and Markdown tables intact.
+ * - Strips leading/trailing spaces, tabs, and full-width indentation (`\u3000`) on prose lines
+ *   (keeping nested Markdown list indentation) and joins blocks with `\n\n`.
+ * - Strictly idempotent: `formatArticleText(formatArticleText(x)) === formatArticleText(x)`.
+ */
+export function formatArticleText(rawContent: string): string {
+  if (!rawContent) return '';
+  const normalized = rawContent
+    .replace(ZERO_WIDTH_RE, '')
+    .replace(/\r\n?/gu, '\n')
+    .replace(/\u00A0/gu, ' ');
+
+  const lines = normalized.split('\n');
+  const blocks: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const rawLine = lines[i]!;
+    const trimmed = rawLine.replace(EDGE_WS_RE, '');
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    const fenceMatch = FENCE_RE.exec(trimmed);
+    if (fenceMatch) {
+      const fenceChar = fenceMatch[1]![0]!;
+      const fenceLen = fenceMatch[1]!.length;
+      const codeLines: string[] = [rawLine.replace(TRAILING_WS_RE, '')];
+      i += 1;
+      while (i < lines.length) {
+        const inner = lines[i]!.replace(TRAILING_WS_RE, '');
+        codeLines.push(inner);
+        const innerTrimmed = inner.replace(EDGE_WS_RE, '');
+        i += 1;
+        if (
+          innerTrimmed.startsWith(fenceChar.repeat(fenceLen)) &&
+          innerTrimmed.replace(new RegExp(`^${fenceChar}+`), '').trim() === ''
+        ) {
+          break;
+        }
+      }
+      blocks.push(codeLines.join('\n'));
+      continue;
+    }
+
+    if (TABLE_LINE_RE.test(trimmed)) {
+      const tableLines: string[] = [trimmed];
+      i += 1;
+      while (i < lines.length) {
+        const nextTrimmed = lines[i]!.replace(EDGE_WS_RE, '');
+        if (!nextTrimmed || !TABLE_LINE_RE.test(nextTrimmed)) break;
+        tableLines.push(nextTrimmed);
+        i += 1;
+      }
+      blocks.push(tableLines.join('\n'));
+      continue;
+    }
+
+    if (INDENTED_LIST_ITEM_RE.test(rawLine)) {
+      blocks.push(rawLine.replace(TRAILING_WS_RE, ''));
+    } else {
+      blocks.push(trimmed);
+    }
+    i += 1;
+  }
+
+  return blocks.join('\n\n');
+}
+
 /**
  * Split normalized text into 1-based blank-line-separated paragraphs (or non-empty line blocks
  * when the text uses single newlines without blank lines), preserving exact character offsets

@@ -20,6 +20,9 @@ export interface ReaderSettingsPanelProps {
   settings: ReaderSettings;
   onChange: (patch: Partial<ReaderSettings>) => void;
   onReset: () => void;
+  canFormatNow?: boolean;
+  isFormatDisabled?: boolean;
+  onFormatNow?: () => void;
 }
 
 const THEMES: ReaderTheme[] = ['paper', 'white', 'green', 'sepia', 'night'];
@@ -29,6 +32,9 @@ const ReaderSettingsPanelInner = memo(function ReaderSettingsPanelInner({
   settings,
   onChange,
   onReset,
+  canFormatNow = false,
+  isFormatDisabled = false,
+  onFormatNow,
 }: ReaderSettingsPanelProps) {
   return (
     <VStack gap={3} style={{ width: 300 }}>
@@ -126,6 +132,14 @@ const ReaderSettingsPanelInner = memo(function ReaderSettingsPanelInner({
           value={settings.showNumbers}
           onChange={(v) => onChange({ showNumbers: v })}
         />
+        <Switch
+          label="自动格式化文本"
+          size="sm"
+          labelSpacing="spread"
+          labelPosition="start"
+          value={settings.autoFormatText}
+          onChange={(v) => onChange({ autoFormatText: v })}
+        />
       </VStack>
 
       <div className="inkwash-reader-setting-row">
@@ -157,6 +171,16 @@ const ReaderSettingsPanelInner = memo(function ReaderSettingsPanelInner({
           <SegmentedControlItem value="compact" label="简洁标记" />
         </SegmentedControl>
       </div>
+
+      {onFormatNow && (
+        <Button
+          label={canFormatNow ? '格式化文本' : '当前文本已格式化'}
+          variant="secondary"
+          size="sm"
+          isDisabled={!canFormatNow || isFormatDisabled}
+          onClick={onFormatNow}
+        />
+      )}
 
       <Button label="恢复默认" variant="ghost" size="sm" onClick={onReset} />
     </VStack>

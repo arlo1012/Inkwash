@@ -35,6 +35,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Popover } from '@astryxdesign/core/Popover';
 import {
   computeRoutingRecommendation,
+  formatArticleText,
   INKWASH_TARGET_LEVELS,
   formatParagraphRanges,
   mergeParagraphNumbers,
@@ -59,6 +60,7 @@ export interface ControlledFullDocDraft {
   draftText: string;
   commitMsg: string;
   draftBaseId: string;
+  hasPasted?: boolean;
 }
 
 export interface ArticleWorkspaceProps {
@@ -82,7 +84,12 @@ export interface ArticleWorkspaceProps {
   onToggleInspector: () => void;
   onChangePolicy: (next: InkwashPolicyConfig) => void;
   onOpenPolicySettings: () => void;
-  onSaveEdit: (newContent: string, commitMessage: string) => void;
+  onSaveEdit: (
+    newContent: string,
+    commitMessage: string,
+    options?: { autoFormat?: boolean },
+  ) => void;
+  onFormatText: (formattedContent: string) => void;
   onScanNow: () => void;
   onRewriteViaEngine?: () => void;
 }
@@ -115,6 +122,7 @@ export function ArticleWorkspace({
   onChangePolicy,
   onOpenPolicySettings,
   onSaveEdit,
+  onFormatText,
   onScanNow,
   onRewriteViaEngine,
 }: ArticleWorkspaceProps) {
@@ -236,7 +244,11 @@ export function ArticleWorkspace({
   };
 
   const commitFullDoc = () => {
-    onSaveEdit(draftText, commitMsg.trim() || '全文编辑正文');
+    const shouldAutoFormat =
+      settings.autoFormatText &&
+      Boolean(activeDraft?.hasPasted || revision.content.trim().length === 0);
+    const defaultMsg = activeDraft?.hasPasted ? '粘贴正文' : '全文编辑正文';
+    onSaveEdit(draftText, commitMsg.trim() || defaultMsg, { autoFormat: shouldAutoFormat });
     updateFullDocDraft(null);
   };
 
@@ -259,9 +271,8 @@ export function ArticleWorkspace({
 
   const handleImportFile = async (file: File) => {
     const text = await file.text();
-    const cleaned = text.replace(/\r\n/g, '\n');
-    if (!cleaned.trim()) return;
-    onSaveEdit(cleaned, `导入文件：${file.name}`);
+    if (!text.trim()) return;
+    onSaveEdit(text, `导入文件：${file.name}`, { autoFormat: settings.autoFormatText });
     review.clearSelection();
     updateFullDocDraft(null);
   };
@@ -319,6 +330,65 @@ export function ArticleWorkspace({
   };
 
   const isEmptyDoc = paragraphs.length === 0 && !isFullDocEdit;
+
+  const currentFormatTarget = isFullDocEdit ? draftText : revision.content;
+  const formattedCurrentText = useMemo(
+    () => formatArticleText(currentFormatTarget),
+    [currentFormatTarget],
+  );
+  const canFormatNow = Boolean(
+    formattedCurrentText && formattedCurrentText !== currentFormatTarget,
+  );
+  const handleFormatNow = useCallback(() => {
+    if (!formattedCurrentText || formattedCurrentText === currentFormatTarget) {
+      showToast({ body: '当前文本已是标准格式', uniqueID: 'format-noop' });
+      return;
+    }
+    if (isFullDocEdit) {
+      updateFullDocDraft((prev) => ({
+        isEditing: true,
+        draftText: formattedCurrentText,
+        commitMsg: prev?.commitMsg ?? '',
+        draftBaseId: prev?.draftBaseId ?? revision.id,
+        hasPasted: prev?.hasPasted,
+      }));
+      showToast({ body: '已格式化编辑中的文本', uniqueID: 'format-draft' });
+      return;
+    }
+    onFormatText(formattedCurrentText);
+  }, [
+    currentFormatTarget,
+    formattedCurrentText,
+    isFullDocEdit,
+    onFormatText,
+    revision.id,
+    showToast,
+    updateFullDocDraft,
+  ]);
+
+  useEffect(() => {
+    if (!isEmptyDoc || isBusy) return;
+    const handleWindowPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable ||
+          target.closest('[role="dialog"]'))
+      ) {
+        return;
+      }
+      const pasted = e.clipboardData?.getData('text/plain') ?? '';
+      if (!pasted.trim()) return;
+      e.preventDefault();
+      onSaveEdit(pasted, '粘贴正文', { autoFormat: settings.autoFormatText });
+      review.clearSelection();
+    };
+    window.addEventListener('paste', handleWindowPaste);
+    return () => window.removeEventListener('paste', handleWindowPaste);
+  }, [isBusy, isEmptyDoc, onSaveEdit, review, settings.autoFormatText]);
   const effectiveFilter: ReviewFilter =
     filter === 'resolved' && built.resolvedNotes.length === 0 ? 'all' : filter;
   const marginItems: ReviewItem[] = useMemo(() => {
@@ -456,14 +526,21 @@ export function ArticleWorkspace({
               placement="below"
               alignment="end"
               content={
-                <ReaderSettingsPanel settings={settings} onChange={update} onReset={reset} />
+                <ReaderSettingsPanel
+                  settings={settings}
+                  onChange={update}
+                  onReset={reset}
+                  canFormatNow={canFormatNow}
+                  isFormatDisabled={isBusy}
+                  onFormatNow={handleFormatNow}
+                />
               }
             >
               <Button
                 label="Aa"
                 variant="ghost"
                 size="sm"
-                tooltip="阅读设置：字体、字号、行距、版心、背景"
+                tooltip="阅读设置：字体、字号、行距、版心、背景、格式化文本"
               />
             </Popover>
             {!isEmptyDoc && (
@@ -751,6 +828,7 @@ export function ArticleWorkspace({
                 draftText: nextText,
                 commitMsg: prev?.commitMsg ?? '',
                 draftBaseId: prev?.draftBaseId ?? revision.id,
+                hasPasted: prev?.hasPasted,
               }))
             }
             onChangeCommitMessage={(nextMsg) =>
@@ -759,6 +837,16 @@ export function ArticleWorkspace({
                 draftText: prev?.draftText ?? revision.content,
                 commitMsg: nextMsg,
                 draftBaseId: prev?.draftBaseId ?? revision.id,
+                hasPasted: prev?.hasPasted,
+              }))
+            }
+            onPasteDetected={() =>
+              updateFullDocDraft((prev) => ({
+                isEditing: true,
+                draftText: prev?.draftText ?? revision.content,
+                commitMsg: prev?.commitMsg ?? '',
+                draftBaseId: prev?.draftBaseId ?? revision.id,
+                hasPasted: true,
               }))
             }
             onCancel={() => leaveFullDocEdit()}

@@ -13,6 +13,7 @@ import {
   type WorkspaceProject,
 } from '@inkwash/core';
 import { buildReview, type BuiltReview, type ReviewItem } from './annotations';
+import { loadReaderSettings } from '../reader/readerSettings';
 
 export interface AskAgentRequest {
   nums: number[];
@@ -26,7 +27,11 @@ export interface UseArticleReviewStateParams {
   revision: RevisionNode | null;
   windowThreshold: number;
   isLocked: boolean;
-  onSaveEdit: (newContent: string, commitMessage: string) => void;
+  onSaveEdit: (
+    newContent: string,
+    commitMessage: string,
+    options?: { autoFormat?: boolean },
+  ) => void;
   onMutateNotes: (mutate: (notes: DocumentNote[]) => DocumentNote[]) => void;
   onAskAgent: (req: AskAgentRequest) => void;
   onPatchViaEngine: (ranges: ParagraphRange[]) => void;
@@ -37,6 +42,7 @@ export interface EditingState {
   to: number;
   draft: string;
   original: string;
+  hasPasted?: boolean;
 }
 
 export interface ComposeState {
@@ -75,6 +81,7 @@ export interface ArticleReviewController {
   editing: EditingState | null;
   startEdit: (from: number, to?: number) => void;
   setEditDraft: (val: string) => void;
+  markEditPasted: () => void;
   saveEdit: () => void;
   cancelEdit: () => void;
   // notes
@@ -311,6 +318,10 @@ export function useArticleReviewState({
     setEditing((prev) => (prev ? { ...prev, draft: val } : prev));
   }, []);
 
+  const markEditPasted = useCallback(() => {
+    setEditing((prev) => (prev && !prev.hasPasted ? { ...prev, hasPasted: true } : prev));
+  }, []);
+
   const saveEdit = useCallback(() => {
     if (!editing || !revision) return;
     const next = editing.draft.replace(/\r\n/g, '\n').trim();
@@ -323,7 +334,9 @@ export function useArticleReviewState({
     ]);
     const label =
       editing.from === editing.to ? `第 ${editing.from} 段` : `第 ${editing.from}–${editing.to} 段`;
-    onSaveEdit(content, `手动修改${label}`);
+    onSaveEdit(content, `手动修改${label}`, {
+      autoFormat: Boolean(editing.hasPasted && loadReaderSettings().autoFormatText),
+    });
     setEditing(null);
   }, [editing, onSaveEdit, revision]);
 
@@ -463,6 +476,7 @@ export function useArticleReviewState({
     editing,
     startEdit,
     setEditDraft,
+    markEditPasted,
     saveEdit,
     cancelEdit,
     compose,

@@ -238,15 +238,19 @@ export default function ShellSideNavWorkbench({
   );
 
   const handleCommitEdit = useCallback(
-    (content: string, msg: string) => {
-      const res = store.commitUserEdit(content, msg, 'user');
+    (content: string, msg: string, options?: { autoFormat?: boolean }) => {
+      const res = store.commitUserEdit(content, msg, 'user', options);
       if (!res) return;
       // W07: only report success after the write is durable.
       void res.saved.then((ok) => {
         if (!ok) return;
         const savedLabel = res.forkedBranch
-          ? `已保存到新分支「${res.forkedBranch}」`
-          : '已保存为新版本';
+          ? res.autoFormatted
+            ? `已保存到新分支「${res.forkedBranch}」并新增格式化版本`
+            : `已保存到新分支「${res.forkedBranch}」`
+          : res.autoFormatted
+            ? '已保存并新增格式化版本'
+            : '已保存为新版本';
         if (store.autoRescan.afterManualEdit) {
           rescanAfterChange(savedLabel);
           return;
@@ -255,6 +259,21 @@ export default function ShellSideNavWorkbench({
       });
     },
     [rescanAfterChange, showToast, store],
+  );
+
+  const handleFormatText = useCallback(
+    (formattedContent: string) => {
+      const res = store.commitUserEdit(formattedContent, '格式化文本', 'format');
+      if (!res) return;
+      void res.saved.then((ok) => {
+        if (!ok) return;
+        const label = res.forkedBranch
+          ? `已在新分支「${res.forkedBranch}」新增格式化版本`
+          : '已新增格式化版本';
+        showToast({ body: label, uniqueID: 'format-text' });
+      });
+    },
+    [showToast, store],
   );
 
   const handlePatchSelectedViaEngine = useCallback(
@@ -756,6 +775,7 @@ export default function ShellSideNavWorkbench({
                   }
                   onOpenPolicySettings={() => openSettings('policy')}
                   onSaveEdit={handleCommitEdit}
+                  onFormatText={handleFormatText}
                   onScanNow={handleScanNow}
                   onRewriteViaEngine={handleRewriteViaEngine}
                 />

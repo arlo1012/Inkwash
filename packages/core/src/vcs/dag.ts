@@ -167,8 +167,11 @@ export function commitRevision(
     attempt?: number;
   },
 ): { project: WorkspaceProject; revision: RevisionNode; forkedBranch?: string } {
-  const now = new Date().toISOString();
   const parent = getHeadRevision(project);
+  const parentMs = Date.parse(parent.createdAt);
+  const now = new Date(
+    Number.isFinite(parentMs) ? Math.max(Date.now(), parentMs + 1) : Date.now(),
+  ).toISOString();
   const activeBranch = project.branches.find((branch) => branch.name === project.currentBranch);
   if (!activeBranch) {
     throw new Error(`当前分支不存在：${project.currentBranch}`);

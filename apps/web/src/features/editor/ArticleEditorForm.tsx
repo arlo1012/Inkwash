@@ -16,6 +16,7 @@ export interface ArticleEditorFormProps {
   initialScrollRatio?: number;
   onChangeDraft: (val: string) => void;
   onChangeCommitMessage: (val: string) => void;
+  onPasteDetected?: () => void;
   onCancel: () => void;
   onSave: () => void;
 }
@@ -31,6 +32,7 @@ export function ArticleEditorForm({
   initialScrollRatio = 0,
   onChangeDraft,
   onChangeCommitMessage,
+  onPasteDetected,
   onCancel,
   onSave,
 }: ArticleEditorFormProps) {
@@ -58,6 +60,7 @@ export function ArticleEditorForm({
             placeholder="粘贴或输入待优化的中文文章（以空行分段）…"
             value={draftText}
             onChange={(e) => onChangeDraft(e.target.value)}
+            onPaste={() => onPasteDetected?.()}
             onKeyDown={(e) => {
               if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
                 e.preventDefault();

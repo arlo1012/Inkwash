@@ -15,6 +15,7 @@ export interface ReaderSettings {
   contentWidth: number; // px (max text column width)
   theme: ReaderTheme;
   showNumbers: boolean;
+  autoFormatText: boolean; // auto-add formatted version on paste or opening project text
   heat: ReaderHeatMode;
   margin: ReaderMarginMode;
 }
@@ -28,6 +29,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   contentWidth: 680,
   theme: 'paper',
   showNumbers: true,
+  autoFormatText: true,
   heat: 'active',
   margin: 'auto',
 };
@@ -75,6 +77,7 @@ export function normalizeReaderSettings(raw: unknown): ReaderSettings {
     contentWidth: clamp(r.contentWidth, 480, 1100, d.contentWidth),
     theme: pick(r.theme, ['paper', 'white', 'green', 'sepia', 'night'] as const, d.theme),
     showNumbers: typeof r.showNumbers === 'boolean' ? r.showNumbers : d.showNumbers,
+    autoFormatText: typeof r.autoFormatText === 'boolean' ? r.autoFormatText : d.autoFormatText,
     heat: pick(r.heat, ['all', 'active', 'off'] as const, d.heat),
     margin: pick(
       r.margin === 'show' ? 'full' : r.margin === 'hide' ? 'compact' : r.margin,
@@ -84,7 +87,7 @@ export function normalizeReaderSettings(raw: unknown): ReaderSettings {
   };
 }
 
-function loadSettings(): ReaderSettings {
+export function loadReaderSettings(): ReaderSettings {
   try {
     let raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
@@ -98,7 +101,7 @@ function loadSettings(): ReaderSettings {
 }
 
 export function useReaderSettings() {
-  const [settings, setSettings] = useState<ReaderSettings>(loadSettings);
+  const [settings, setSettings] = useState<ReaderSettings>(loadReaderSettings);
 
   const update = useCallback((patch: Partial<ReaderSettings>) => {
     setSettings((prev) => {

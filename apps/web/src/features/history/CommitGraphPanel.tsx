@@ -50,6 +50,7 @@ const ACTOR_LABELS: Record<
   { label: string; variant: 'neutral' | 'info' | 'success' | 'warning' | 'purple' | 'blue' }
 > = {
   user: { label: '手工编辑', variant: 'neutral' },
+  format: { label: '格式化', variant: 'info' },
   'agent-self-fix': { label: '助手改写', variant: 'blue' },
   'agent-trim': { label: '结构精简', variant: 'purple' },
   'agent-verify': { label: '硬伤修复', variant: 'success' },

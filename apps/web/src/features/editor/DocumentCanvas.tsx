@@ -62,11 +62,13 @@ function paraNumOf(node: Node | null): number | null {
 function InlineRangeEditor({
   value,
   onChange,
+  onPasteDetected,
   onSave,
   onCancel,
 }: {
   value: string;
   onChange: (v: string) => void;
+  onPasteDetected: () => void;
   onSave: () => void;
   onCancel: () => void;
 }) {
@@ -89,6 +91,7 @@ function InlineRangeEditor({
       aria-label="编辑段落"
       value={value}
       onChange={(e) => onChange(e.target.value)}
+      onPaste={onPasteDetected}
       onKeyDown={(e) => {
         if ((e.metaKey || e.ctrlKey) && (e.key === 'Enter' || e.key.toLowerCase() === 's')) {
           e.preventDefault();
@@ -443,6 +446,7 @@ export function DocumentCanvas({
       review.startEdit(n);
     },
     setEditDraft: (v: string) => review.setEditDraft(v),
+    markEditPasted: () => review.markEditPasted(),
     saveEdit: () => review.saveEdit(),
     cancelEdit: () => review.cancelEdit(),
   };
@@ -456,6 +460,7 @@ export function DocumentCanvas({
       textClick: (e, n) => rowLogicRef.current.textClick(e, n),
       textDoubleClick: (e, n) => rowLogicRef.current.textDoubleClick(e, n),
       setEditDraft: (v) => rowLogicRef.current.setEditDraft(v),
+      markEditPasted: () => rowLogicRef.current.markEditPasted(),
       saveEdit: () => rowLogicRef.current.saveEdit(),
       cancelEdit: () => rowLogicRef.current.cancelEdit(),
     }),
@@ -595,6 +600,7 @@ interface RowActions {
   textClick: (e: ReactMouseEvent, n: number) => void;
   textDoubleClick: (e: ReactMouseEvent, n: number) => void;
   setEditDraft: (v: string) => void;
+  markEditPasted: () => void;
   saveEdit: () => void;
   cancelEdit: () => void;
 }
@@ -669,6 +675,7 @@ const ParagraphRow = memo(function ParagraphRow({
           <InlineRangeEditor
             value={editDraft}
             onChange={actions.setEditDraft}
+            onPasteDetected={actions.markEditPasted}
             onSave={actions.saveEdit}
             onCancel={actions.cancelEdit}
           />
