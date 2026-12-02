@@ -267,7 +267,7 @@ export function InkwashPolicyPanel({
         <SettingsRow
           icon={PencilSquareIcon}
           title="手动编辑保存后重新检测"
-          description="双击改段、多段编辑或全文编辑保存为新版本后，自动对新版本重新检测，热力图与页边问题随之刷新。"
+          description="双击改段、多段编辑或全文编辑保存后自动重新检测（默认关闭，避免顺手修改保存时频繁触发检测与扣费）。"
           control={
             <Switch
               label="手动编辑保存后重新检测"

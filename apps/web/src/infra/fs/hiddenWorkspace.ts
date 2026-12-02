@@ -2,6 +2,7 @@ import {
   ChatTurnSchema,
   HiddenWorkspaceConfigSchema,
   hiddenDocStorageId,
+  migrateLegacyPolicyDefaults,
   WorkspaceProjectSchema,
   type HiddenWorkspaceConfig,
   type WorkspaceProject,
@@ -57,7 +58,12 @@ export async function loadHiddenProjectConfig(
     try {
       const raw = await readJsonFromDir(rootDir, [candidate, 'project.json']);
       const parsed = HiddenWorkspaceConfigSchema.safeParse(raw);
-      if (parsed.success) return parsed.data;
+      if (parsed.success) {
+        const migrated = migrateLegacyPolicyDefaults(parsed.data.defaultPolicy);
+        return migrated.changed
+          ? { ...parsed.data, defaultPolicy: migrated.policy }
+          : parsed.data;
+      }
     } catch {
       // Try next candidate
     }
@@ -98,7 +104,8 @@ export async function loadHiddenDocumentVcs(
         ).catch(() => undefined);
         return null;
       }
-      return parsed.data;
+      const migrated = migrateLegacyPolicyDefaults(parsed.data.policy);
+      return migrated.changed ? { ...parsed.data, policy: migrated.policy } : parsed.data;
     } catch {
       // Try next candidate
     }

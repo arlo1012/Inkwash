@@ -28,6 +28,11 @@ import {
 } from '../../../infra/api/gateway';
 import { loadDocumentVcsDetailed } from '../../../infra/storage/db';
 
+export interface EnginePatchSegment extends ParagraphRange {
+  repairNotes?: string;
+  sourceReference?: string;
+}
+
 export interface InkwashActionResult {
   ok: boolean;
   summary: string;
@@ -244,7 +249,7 @@ export function useInkwashActions(params: {
 
   const executeEnginePatch = useCallback(
     async (
-      ranges: ParagraphRange[],
+      ranges: EnginePatchSegment[],
       options?: {
         docId?: string;
         aggressive?: boolean;
@@ -257,12 +262,32 @@ export function useInkwashActions(params: {
       const proj = await resolveProject(options?.docId);
       const head = getHeadRevision(proj);
       const blocks = parseParagraphs(head.content);
+      const metaByRangeKey = new Map<string, { repairNotes?: string; sourceReference?: string }>();
+      for (const r of ranges) {
+        const key = `${r.from}:${r.to ?? r.from}`;
+        if (!metaByRangeKey.has(key)) {
+          metaByRangeKey.set(key, {
+            ...(r.repairNotes ? { repairNotes: r.repairNotes } : {}),
+            ...(r.sourceReference ? { sourceReference: r.sourceReference } : {}),
+          });
+        }
+      }
       const normalizedRanges = normalizeNonOverlappingRanges(ranges, blocks.length);
       const docId = proj.id;
       const policy = proj.policy;
       const knownEntities = proj.knownEntities;
+      const isPostAssistantEdit =
+        head.actor === 'agent-verify' ||
+        head.actor === 'agent-self-fix' ||
+        head.actor === 'agent-trim';
 
-      const items: Array<{ text: string; prev_context: string }> = [];
+      const items: Array<{
+        text: string;
+        prev_context: string;
+        repair_notes?: string;
+        source_reference?: string;
+      }> = [];
+      let autoSourceRefCount = 0;
       for (const range of normalizedRanges) {
         const segText = blocks
           .slice(range.from - 1, range.to)
@@ -281,7 +306,20 @@ export function useInkwashActions(params: {
                 .join('\n\n')
                 .slice(-policy.prevContextChars)
             : '';
-        items.push({ text: segText, prev_context: prevSlice });
+        const meta = metaByRangeKey.get(`${range.from}:${range.to}`);
+        const explicitSourceRef = meta?.sourceReference?.trim().slice(0, 4000);
+        const resolvedSourceRef =
+          explicitSourceRef || (isPostAssistantEdit ? segText.slice(0, 4000) : undefined);
+        if (!explicitSourceRef && resolvedSourceRef) {
+          autoSourceRefCount += 1;
+        }
+        const resolvedRepairNotes = meta?.repairNotes?.trim().slice(0, 800) || undefined;
+        items.push({
+          text: segText,
+          prev_context: prevSlice,
+          ...(resolvedSourceRef ? { source_reference: resolvedSourceRef } : {}),
+          ...(resolvedRepairNotes ? { repair_notes: resolvedRepairNotes } : {}),
+        });
       }
 
       return track('patch', async () => {
@@ -409,7 +447,7 @@ export function useInkwashActions(params: {
           }
 
           const notes = [
-            `局部精修完成（${patches.length}/${normalizedRanges.length} 个选区：${rangeText}；其余段落逐字未动）。`,
+            `局部精修完成（${patches.length}/${normalizedRanges.length} 个选区：${rangeText}；其余段落逐字未动${autoSourceRefCount > 0 ? `；已自动附带 ${autoSourceRefCount} 处 source_reference 保真锁死` : ''}）。`,
             ...(forkedBranch
               ? [
                   `注意：精修期间正文已有新版本，结果已保存到分支「${forkedBranch}」，当前正文未改变。`,
@@ -422,7 +460,9 @@ export function useInkwashActions(params: {
             ...(fidelityDiff.summaryLines.length
               ? [`保真差分雷达：${fidelityDiff.summaryLines.join('；')}`]
               : ['保真差分雷达：未发现硬伤告警。']),
-            '请仅核查修改段事实与对白归属，随后补一次 scan_article 确认全窗达标。',
+            isPostAssistantEdit
+              ? '已完成助手修对事实后的单轮定点洗味（已自动透传 source_reference 锁死事实）。如无明显残余硬伤请直接向用户汇报停机，严禁再次循环调用 run_inkwash_patch；若确有 2–8 字极小硬伤，仅用 replace_snippets 原地修正即停机。'
+              : '请仅核查修改段客观硬伤（数字/时间/专名/极性/说话人归属）：只要事实无误严禁润色绿段；极小硬伤优先用 replace_snippets 原地替换即收工，切勿与 run_inkwash_patch 交替循环补刀。',
           ].join('\n');
 
           return {
@@ -499,6 +539,7 @@ export function useInkwashActions(params: {
               surgical_max_rounds: policy.surgicalMaxRounds,
               surgical_best_of: policy.surgicalBestOf,
               surgical_max_blocks: policy.surgicalMaxBlocks,
+              surgical_sliding_window: true,
               max_elapsed_sec: policy.maxElapsedSec,
               coalesce_micro_paragraphs: policy.coalesceMicroParagraphs,
               return_jev_scores: true,

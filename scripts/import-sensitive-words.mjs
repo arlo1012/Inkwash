@@ -7,7 +7,7 @@
  *
  * Usage:
  *   node --use-env-proxy scripts/import-sensitive-words.mjs --target both
- *   node --use-env-proxy scripts/import-sensitive-words.mjs --target dev
+ *   node --use-env-proxy scripts/import-sensitive-words.mjs --target dev --include-broad
  *   node --use-env-proxy scripts/import-sensitive-words.mjs --db-url postgresql://...
  */
 import crypto from 'node:crypto';
@@ -53,18 +53,48 @@ const CATEGORY_FILES = [
   },
   { category: 'porn', severity: 'block', files: ['色情词库.txt', '色情类型.txt'] },
   { category: 'ads', severity: 'warn', files: ['广告类型.txt'] },
-  {
-    category: 'general',
-    severity: 'block',
-    files: [
-      '民生词库.txt',
-      '补充词库.txt',
-      '其他词库.txt',
-      '网易前端过滤敏感词库.txt',
-      'GFW补充词库.txt',
-    ],
-  },
 ];
+
+// Broad forum/comment-section lexicons contain everyday Chinese words (e.g. 时间, 人民币, 垃圾)
+// and are excluded by default unless --include-broad is passed explicitly.
+const BROAD_GENERAL_GROUP = {
+  category: 'general',
+  severity: 'block',
+  files: [
+    '民生词库.txt',
+    '补充词库.txt',
+    '其他词库.txt',
+    '网易前端过滤敏感词库.txt',
+    'GFW补充词库.txt',
+  ],
+};
+
+// Known normal fiction/historical/medical 3-char terms present in core lists.
+const NOVEL_SAFE_EXCLUSIONS = new Set([
+  '解放军',
+  '国民党',
+  '钓鱼岛',
+  '伊斯兰',
+  '穆斯林',
+  '阿拉伯',
+  '公开信',
+  '讨说法',
+  '八九年',
+  '咖啡因',
+  '兴奋剂',
+  '推背图',
+  '阿芙蓉',
+  '地西泮',
+  '电击枪',
+  '电警棒',
+  '代血浆',
+  '买别墅',
+  '玩女人',
+  '受贿罪',
+  '贪财物',
+  '自动辞',
+  '撤职。',
+]);
 
 function computeGitBlobSha1(buf) {
   return crypto.createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex');
@@ -111,6 +141,7 @@ function parseCliArgs(argv) {
   let target = 'both';
   let explicitUrl = '';
   let ref = PINNED_COMMIT_SHA;
+  let includeBroad = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--target') {
@@ -122,6 +153,8 @@ function parseCliArgs(argv) {
     } else if (arg === '--ref') {
       if (!argv[i + 1]) throw new Error('Missing value for --ref (expected 40-char commit SHA)');
       ref = argv[++i];
+    } else if (arg === '--include-broad') {
+      includeBroad = true;
     } else {
       throw new Error(`Unknown CLI argument: ${arg}`);
     }
@@ -132,7 +165,7 @@ function parseCliArgs(argv) {
   if (!/^[0-9a-f]{40}$/i.test(ref)) {
     throw new Error(`--ref must be an immutable 40-char commit SHA, got "${ref}"`);
   }
-  return { target, explicitUrl, ref: ref.toLowerCase() };
+  return { target, explicitUrl, ref: ref.toLowerCase(), includeBroad };
 }
 
 async function readBoundedBuffer(res, maxBytes, label) {
@@ -150,12 +183,14 @@ async function readBoundedBuffer(res, maxBytes, label) {
   return Buffer.concat(chunks, total);
 }
 
-async function fetchLexiconEntries(ref) {
+async function fetchLexiconEntries(ref, options = {}) {
+  const { includeBroad = false } = options;
+  const groups = includeBroad ? [...CATEGORY_FILES, BROAD_GENERAL_GROUP] : CATEGORY_FILES;
   const lexiconBase = `https://raw.githubusercontent.com/konsheng/Sensitive-lexicon/${ref}/Vocabulary`;
   const deduped = new Map();
   const perCategoryFetched = {};
 
-  for (const group of CATEGORY_FILES) {
+  for (const group of groups) {
     perCategoryFetched[group.category] = 0;
     for (const fileName of group.files) {
       const url = `${lexiconBase}/${encodeURIComponent(fileName)}`;
@@ -179,12 +214,15 @@ async function fetchLexiconEntries(ref) {
         const norm = normalizeWord(word);
         const cpLen = [...norm].length;
         if (cpLen < 2 || [...word].length > 64 || isPureNoise(norm)) continue;
+        if (!includeBroad && NOVEL_SAFE_EXCLUSIONS.has(norm)) continue;
+        const entrySeverity =
+          group.severity === 'block' ? (cpLen >= 3 ? 'block' : 'warn') : group.severity;
         if (!deduped.has(norm)) {
           deduped.set(norm, {
             word,
             norm,
             category: group.category,
-            severity: group.severity,
+            severity: entrySeverity,
             source: `github:Sensitive-lexicon@${ref.slice(0, 12)}/${fileName}`,
           });
           perCategoryFetched[group.category] += 1;
@@ -263,7 +301,7 @@ async function importIntoDatabase(label, connectionString, entries) {
 }
 
 async function main() {
-  const { target, explicitUrl, ref } = parseCliArgs(process.argv.slice(2));
+  const { target, explicitUrl, ref, includeBroad } = parseCliArgs(process.argv.slice(2));
   const envMap = readEnvFile(path.join(ROOT, '.env'));
 
   const targets = [];
@@ -292,7 +330,9 @@ async function main() {
     throw new Error('No target databases resolved for import');
   }
 
-  const { lexiconBase, entries, perCategoryFetched } = await fetchLexiconEntries(ref);
+  const { lexiconBase, entries, perCategoryFetched } = await fetchLexiconEntries(ref, {
+    includeBroad,
+  });
   const results = [];
   for (const t of targets) {
     results.push(await importIntoDatabase(t.label, t.url, entries));

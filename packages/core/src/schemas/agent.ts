@@ -7,6 +7,7 @@ export type AgentExecutionMode = z.infer<typeof AgentExecutionModeSchema>;
 export const AgentToolNameSchema = z.enum([
   'get_article_state',
   'scan_article',
+  'replace_snippets',
   'patch_paragraphs',
   'replace_article',
   'run_inkwash_rewrite',
@@ -26,6 +27,20 @@ export const ScanArticleArgsSchema = z.object({
   reason: z.string().max(160).optional(),
 });
 export type ScanArticleArgs = z.infer<typeof ScanArticleArgsSchema>;
+
+export const SnippetEditItemSchema = z.object({
+  paragraph: z.number().int().min(1),
+  oldText: z.string().min(1, '待替换片段 oldText 不能为空'),
+  newText: z.string(),
+});
+export type SnippetEditItem = z.infer<typeof SnippetEditItemSchema>;
+
+export const ReplaceSnippetsArgsSchema = z.object({
+  edits: z.array(SnippetEditItemSchema).min(1).max(40),
+  summary: z.string().min(1).max(200),
+  kind: z.enum(['verify-fix', 'self-fix', 'trim']).default('verify-fix'),
+});
+export type ReplaceSnippetsArgs = z.infer<typeof ReplaceSnippetsArgsSchema>;
 
 export const ParagraphPatchItemSchema = z
   .object({
@@ -69,8 +84,16 @@ export const RunInkwashRewriteArgsSchema = z.object({
 });
 export type RunInkwashRewriteArgs = z.infer<typeof RunInkwashRewriteArgsSchema>;
 
+export const RunInkwashPatchSegmentSchema = ParagraphRangeSchema.and(
+  z.object({
+    repairNotes: z.string().max(800).optional(),
+    sourceReference: z.string().max(4000).optional(),
+  }),
+);
+export type RunInkwashPatchSegment = z.infer<typeof RunInkwashPatchSegmentSchema>;
+
 export const RunInkwashPatchArgsSchema = z.object({
-  segments: z.array(ParagraphRangeSchema).min(1).max(12),
+  segments: z.array(RunInkwashPatchSegmentSchema).min(1).max(12),
   aggressive: z.boolean().default(true),
   bestOf: z.number().int().min(1).max(4).optional(),
   reason: z.string().max(200).optional(),

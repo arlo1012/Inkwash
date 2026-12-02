@@ -31,6 +31,22 @@ function buildPreview(
   } catch {
     return [{ label: '参数', note: call.argsJson }];
   }
+  if (call.name === 'replace_snippets' && Array.isArray(args.edits)) {
+    return (
+      args.edits as Array<{ paragraph?: number; oldText?: string; newText?: string }>
+    ).map((edit, idx) => {
+      const paragraph = Number(edit.paragraph ?? 0);
+      const newText = String(edit.newText ?? '');
+      return {
+        label: paragraph > 0 ? `第 ${paragraph} 段 · 替换 #${idx + 1}` : `替换 #${idx + 1}`,
+        before: String(edit.oldText ?? ''),
+        after: newText === '' ? '（删除该片段）' : newText,
+        ...(idx === 0 && typeof args.summary === 'string' && args.summary.trim()
+          ? { note: args.summary.trim() }
+          : {}),
+      };
+    });
+  }
   if (call.name === 'patch_paragraphs' && Array.isArray(args.patches)) {
     return (args.patches as Array<{ from?: number; to?: number; newText?: string }>).map((p) => {
       const from = Number(p.from ?? 0);
@@ -52,12 +68,27 @@ function buildPreview(
     ];
   }
   if (call.name === 'run_inkwash_patch' && Array.isArray(args.segments)) {
-    return (args.segments as Array<{ from?: number; to?: number }>).map((s) => {
+    return (
+      args.segments as Array<{
+        from?: number;
+        to?: number;
+        repairNotes?: string;
+        sourceReference?: string;
+      }>
+    ).map((s) => {
       const from = Number(s.from ?? 0);
       const to = Number(s.to ?? s.from ?? 0);
+      const noteParts: string[] = [];
+      if (typeof s.repairNotes === 'string' && s.repairNotes.trim()) {
+        noteParts.push(`保真要点：${s.repairNotes.trim()}`);
+      }
+      if (typeof s.sourceReference === 'string' && s.sourceReference.trim()) {
+        noteParts.push(`已附带保真参考（${s.sourceReference.trim().length} 字）`);
+      }
       return {
         label: from === to ? `第 ${from} 段` : `第 ${from}–${to} 段`,
         before: getOriginalText(from, to),
+        ...(noteParts.length ? { note: noteParts.join('；') } : {}),
       };
     });
   }

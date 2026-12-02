@@ -11,6 +11,7 @@ import {
   GetArticleStateArgsSchema,
   PatchParagraphsArgsSchema,
   ReplaceArticleArgsSchema,
+  ReplaceSnippetsArgsSchema,
   RunInkwashPatchArgsSchema,
   RunInkwashRewriteArgsSchema,
   ScanArticleArgsSchema,
@@ -52,6 +53,10 @@ export interface AgentToolExecutor {
     args: ReturnType<typeof PatchParagraphsArgsSchema.parse>,
     ctx: AgentToolContext,
   ) => Promise<ToolExecutionOutcome>;
+  replace_snippets: (
+    args: ReturnType<typeof ReplaceSnippetsArgsSchema.parse>,
+    ctx: AgentToolContext,
+  ) => Promise<ToolExecutionOutcome>;
   replace_article: (
     args: ReturnType<typeof ReplaceArticleArgsSchema.parse>,
     ctx: AgentToolContext,
@@ -90,6 +95,7 @@ export interface AgentRunOptions {
 
 const MUTATING_OR_GPU_TOOLS = new Set<AgentToolName>([
   'patch_paragraphs',
+  'replace_snippets',
   'replace_article',
   'run_inkwash_rewrite',
   'run_inkwash_patch',
@@ -110,6 +116,8 @@ function parseAndValidateArgs(name: AgentToolName, rawJson: string): unknown {
       return ScanArticleArgsSchema.parse(raw);
     case 'patch_paragraphs':
       return PatchParagraphsArgsSchema.parse(raw);
+    case 'replace_snippets':
+      return ReplaceSnippetsArgsSchema.parse(raw);
     case 'replace_article':
       return ReplaceArticleArgsSchema.parse(raw);
     case 'run_inkwash_rewrite':
@@ -126,14 +134,19 @@ function scopeRejection(
 ): string | null {
   if (!scope) return null;
   if (name === 'replace_article' || name === 'run_inkwash_rewrite') {
-    return '本轮仅允许修改所选段落，已拒绝全文修改。请使用 patch_paragraphs 或 run_inkwash_patch。';
+    return '本轮仅允许修改所选段落，已拒绝全文修改。请使用 replace_snippets、patch_paragraphs 或 run_inkwash_patch。';
   }
-  const ranges =
+  const ranges: Array<{ from: number; to?: number }> =
     name === 'patch_paragraphs'
       ? (args as ReturnType<typeof PatchParagraphsArgsSchema.parse>).patches
-      : name === 'run_inkwash_patch'
-        ? (args as ReturnType<typeof RunInkwashPatchArgsSchema.parse>).segments
-        : [];
+      : name === 'replace_snippets'
+        ? (args as ReturnType<typeof ReplaceSnippetsArgsSchema.parse>).edits.map((edit) => ({
+            from: edit.paragraph,
+            to: edit.paragraph,
+          }))
+        : name === 'run_inkwash_patch'
+          ? (args as ReturnType<typeof RunInkwashPatchArgsSchema.parse>).segments
+          : [];
   const allowed = new Set(scope.allowedParagraphs);
   for (const range of ranges) {
     const to = range.to ?? range.from;
@@ -344,7 +357,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
           role: 'tool',
           toolCallId: rawCall.id,
           toolName,
-          content: record.error + '。请仅使用 patch_paragraphs 自行修改问题段落并复扫。',
+          content: record.error + '。请仅使用 replace_snippets 或 patch_paragraphs 自行修改问题段落并复扫。',
         });
         continue;
       }
@@ -443,6 +456,12 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
           case 'patch_paragraphs':
             outcome = await executor.patch_paragraphs(
               validatedArgs as ReturnType<typeof PatchParagraphsArgsSchema.parse>,
+              toolContext,
+            );
+            break;
+          case 'replace_snippets':
+            outcome = await executor.replace_snippets(
+              validatedArgs as ReturnType<typeof ReplaceSnippetsArgsSchema.parse>,
               toolContext,
             );
             break;

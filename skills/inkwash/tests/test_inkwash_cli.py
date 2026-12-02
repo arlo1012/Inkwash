@@ -164,9 +164,15 @@ class AlignmentRoutingAndFidelityTests(unittest.TestCase):
         aligned = inkwash_cli.align_scan_response(content, raw, cfg)
         self.assertEqual(aligned["windows"][0]["paragraphs"], [2])
 
-        r0 = inkwash_cli.compute_routing(aligned, cfg, attempt=0)
+        # Default mode is engine-auto -> goes straight to engine_direct
+        r_default = inkwash_cli.compute_routing(aligned, cfg, attempt=0)
+        self.assertEqual(r_default["route"], "engine_direct")
+
+        # Explicit llm-first mode -> llm_self_fix until max_llm_attempts, then engine_direct
+        llm_cfg = {**cfg, "inkwash_mode": "llm-first"}
+        r0 = inkwash_cli.compute_routing(aligned, llm_cfg, attempt=0)
         self.assertEqual(r0["route"], "llm_self_fix")
-        r2 = inkwash_cli.compute_routing(aligned, cfg, attempt=2)
+        r2 = inkwash_cli.compute_routing(aligned, llm_cfg, attempt=2)
         self.assertEqual(r2["route"], "engine_direct")
 
     def test_fidelity_compound_wo_new_redlines_and_localized_audit_effectiveness(self) -> None:
@@ -213,6 +219,7 @@ class TransportMockTests(unittest.TestCase):
     def test_direct_gateway_index_batch_pairing_and_cross_origin_redirect_strip(self) -> None:
         calls: list[tuple[str, str]] = []
         auth_headers: list[str | None] = []
+        batch_bodies: list[dict] = []
         redirect_target_auth: list[str | None] = []
 
         class RedirectTargetHandler(BaseHTTPRequestHandler):
@@ -276,6 +283,9 @@ class TransportMockTests(unittest.TestCase):
                         return
                     self._json(200, {"chars": 30, "segment_ai_prob": 0.12})
                 elif self.path == "/v1/rewrite/surgical-batch":
+                    length = int(self.headers.get("Content-Length") or "0")
+                    raw_body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+                    batch_bodies.append(json.loads(raw_body))
                     # Out-of-order batch results: index 1 arrives before index 0
                     self._json(
                         200,
@@ -360,6 +370,9 @@ class TransportMockTests(unittest.TestCase):
                         str(chapter_file),
                         "--paras",
                         "1,3",
+                        "--lock-facts",
+                        "--repair-notes",
+                        "锁定时间与人名",
                         "--out",
                         str(out_file),
                         "--no-guard",
@@ -370,6 +383,46 @@ class TransportMockTests(unittest.TestCase):
                     out_file.read_text(encoding="utf-8"),
                     "第一段已定点精修完成。\n\n第二段绿色段落保持原样不动。\n\n第三段已定点精修完成。",
                 )
+                self.assertEqual(len(batch_bodies), 1)
+                sent_items = batch_bodies[0]["items"]
+                self.assertEqual(sent_items[0]["source_reference"], "第一段原始红段需要精修。")
+                self.assertEqual(sent_items[1]["source_reference"], "第三段原始红段也需要精修。")
+                self.assertEqual(sent_items[0]["repair_notes"], "锁定时间与人名")
+
+                # CLI replace-snippets end-to-end with soft revert warning (never hard-rejects)
+                fixed_file = Path(tmp) / "fixed.txt"
+                pre_engine_file = Path(tmp) / "pre_engine.txt"
+                pre_engine_file.write_text(
+                    "第一段原始红段需要精修，包含连续十六个以上原始AI句式片段用来测试软提醒。\n\n第二段绿色段落保持原样不动。",
+                    encoding="utf-8",
+                )
+                rc_snip = inkwash_cli.main(
+                    [
+                        "replace-snippets",
+                        str(out_file),
+                        "--edits",
+                        json.dumps(
+                            [
+                                {
+                                    "paragraph": 1,
+                                    "oldText": "第一段已定点精修完成。",
+                                    "newText": "第一段原始红段需要精修，包含连续十六个以上原始AI句式片段用来测试软提醒。",
+                                }
+                            ],
+                            ensure_ascii=False,
+                        ),
+                        "--orig",
+                        str(pre_engine_file),
+                        "--out",
+                        str(fixed_file),
+                    ]
+                )
+                self.assertEqual(rc_snip, 0)
+                self.assertIn(
+                    "包含连续十六个以上原始AI句式片段用来测试软提醒",
+                    fixed_file.read_text(encoding="utf-8"),
+                )
+                self.assertIn("第二段绿色段落保持原样不动。", fixed_file.read_text(encoding="utf-8"))
 
             cfg_gw = inkwash_cli.load_defaults()
             cfg_gw["transport"] = "gateway"

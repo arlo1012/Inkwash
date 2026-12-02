@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   alignScanResponse,
+  applySnippetEdits,
   computeFidelityDiff,
   computeRoutingRecommendation,
   computeTextSimilarity,
   defaultInkwashPolicy,
+  detectAiOriginalRevert,
   detectDegeneration,
   evaluateRewriteEffectiveness,
+  GatewaySurgicalBatchRequestSchema,
+  GatewaySurgicalRequestSchema,
   hasSpeakerRegression,
+  migrateLegacyPolicyDefaults,
+  resetPolicyToRecommended,
   spliceParagraphPatches,
 } from '../index.js';
 
@@ -159,7 +165,7 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
     expect(rec.suggestedParagraphs).toEqual([{ from: 4, to: 5 }]);
   });
 
-  it('routes high macro bloat ratio to llm_trim_then_engine in engine-auto mode', () => {
+  it('routes high macro bloat ratio directly to engine_direct in engine-auto mode without hijacking to assistant', () => {
     const rec = computeRoutingRecommendation({
       summary: {
         chars: 2000,
@@ -197,7 +203,43 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
       },
       policy: defaultInkwashPolicy('all-green', 'engine-auto'),
     });
-    expect(rec.route).toBe('llm_trim_then_engine');
+    expect(rec.route).toBe('engine_direct');
+    expect(rec.macroBloatParagraphs).toEqual([{ from: 2 }]);
+  });
+
+  it('migrates legacy v1 policy defaults to recommended sweet spot while preserving user mode and custom configs', () => {
+    const legacy = {
+      ...defaultInkwashPolicy('balanced', 'engine-auto'),
+      chunkChars: 1200,
+      temperature: 0.62,
+      surgicalThreshold: 0.28,
+      surgicalMaxRounds: 2,
+      surgicalBestOf: 3,
+      surgicalMaxBlocks: 12,
+      maxElapsedSec: 240,
+      coalesceMicroParagraphs: true,
+    };
+    const migrated = migrateLegacyPolicyDefaults(legacy);
+    expect(migrated.changed).toBe(true);
+    expect(migrated.policy.chunkChars).toBe(750);
+    expect(migrated.policy.coalesceMicroParagraphs).toBe(false);
+    expect(migrated.policy.temperature).toBe(0.72);
+    expect(migrated.policy.surgicalThreshold).toBe(0.35);
+    expect(migrated.policy.surgicalMaxRounds).toBe(4);
+    expect(migrated.policy.surgicalBestOf).toBe(4);
+    expect(migrated.policy.surgicalMaxBlocks).toBe(16);
+    expect(migrated.policy.maxElapsedSec).toBe(300);
+    expect(migrated.policy.inkwashMode).toBe('engine-auto');
+    // Running again is a no-op
+    expect(migrateLegacyPolicyDefaults(migrated.policy).changed).toBe(false);
+
+    // Explicitly customized policy is left untouched
+    const custom = { ...defaultInkwashPolicy('balanced', 'llm-first'), chunkChars: 900 };
+    expect(migrateLegacyPolicyDefaults(custom).changed).toBe(false);
+
+    const reset = resetPolicyToRecommended(custom);
+    expect(reset.chunkChars).toBe(750);
+    expect(reset.inkwashMode).toBe('llm-first');
   });
 
   it('detects degeneration, pronoun leak, time shift, coarse slang, missing entities, and shallow copy', () => {
@@ -313,5 +355,107 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
     expect(evaluateRewriteEffectiveness({ fidelityDiff: dropFid, similarity: 0.6 }).effective).toBe(
       false,
     );
+  });
+
+  it('applies exact snippet edits without rigid length caps and emits soft AI-revert warnings only', () => {
+    const preEngine =
+      '晚上23:45，赵铭在女客酒里下了药，陈默推门进来，心里其实天塌了但不想死。\n\n' +
+      '他低头看了看那份编号恒泰2026的解约协议，空气静了一瞬，他没有立刻签字。';
+    const postEngine =
+      '深夜，他妈的赵铭进屋闹事，陈默推门进来，心里天塌了，他也不想要命了。\n\n' +
+      '他盯着那份解约协议，手指发僵，半晌没动笔。';
+
+    // Tiny word-level fixes + empty-string deletion of fabricated profanity keep rest byte-identical
+    const tiny = applySnippetEdits(postEngine, [
+      { paragraph: 1, oldText: '他妈的', newText: '' },
+      { paragraph: 1, oldText: '他也不想要命了', newText: '但不想死' },
+      { paragraph: 1, oldText: '深夜', newText: '23:45' },
+    ]);
+    expect(tiny.appliedCount).toBe(3);
+    expect(tiny.touchedParagraphs).toEqual([1]);
+    expect(tiny.content).toBe(
+      '23:45，赵铭进屋闹事，陈默推门进来，心里天塌了，但不想死。\n\n' +
+        '他盯着那份解约协议，手指发僵，半晌没动笔。',
+    );
+
+    // Small factual tweaks must NOT falsely trigger the soft AI-revert detector
+    const tinyRevert = detectAiOriginalRevert({
+      currentContent: postEngine,
+      nextContent: tiny.content,
+      preEngineContent: preEngine,
+      touchedParagraphs: tiny.touchedParagraphs,
+    });
+    expect(tinyRevert.revertedParagraphs).toEqual([]);
+    expect(tinyRevert.warnings).toEqual([]);
+
+    // Multi-clause factual restoration is allowed (NO rigid char cap), and soft warning fires on verbatim AI paste
+    const longPaste = applySnippetEdits(postEngine, [
+      {
+        paragraph: 2,
+        oldText: '他盯着那份解约协议，手指发僵，半晌没动笔。',
+        newText:
+          '他低头看了看那份编号恒泰2026的解约协议，空气静了一瞬，他没有立刻签字，决定明天一早再去核账。',
+      },
+    ]);
+    expect(longPaste.touchedParagraphs).toEqual([2]);
+    const revertWarn = detectAiOriginalRevert({
+      currentContent: postEngine,
+      nextContent: longPaste.content,
+      preEngineContent: preEngine,
+      touchedParagraphs: longPaste.touchedParagraphs,
+    });
+    expect(revertWarn.revertedParagraphs).toEqual([2]);
+    expect(revertWarn.warnings[0]).toContain('run_inkwash_patch');
+
+    // Ambiguous or missing matches fail with clear errors
+    expect(() =>
+      applySnippetEdits('他说好，他又说好。', [{ paragraph: 1, oldText: '说好', newText: '答应' }]),
+    ).toThrow(/多处相同片段/);
+    expect(() =>
+      applySnippetEdits('他说好。', [{ paragraph: 1, oldText: '不存在', newText: '答应' }]),
+    ).toThrow(/未找到精确匹配/);
+    expect(() =>
+      applySnippetEdits('只剩这一句', [{ paragraph: 1, oldText: '只剩这一句', newText: '' }]),
+    ).toThrow(/正文为空/);
+  });
+
+  it('validates optional source_reference and repair_notes on surgical schemas with backward compatibility', () => {
+    const baseText = '这是一段足够长度用于检验局部精修参数的中文段落。';
+    const compatSingle = GatewaySurgicalRequestSchema.parse({ text: baseText });
+    expect(compatSingle.source_reference).toBeUndefined();
+    expect(compatSingle.repair_notes).toBeUndefined();
+
+    const fullSingle = GatewaySurgicalRequestSchema.parse({
+      text: baseText,
+      source_reference: '事实真值：23:45 赵铭在场，金额 503,420.50 元。',
+      repair_notes: '锁定时间 23:45 与金额 503,420.50',
+    });
+    expect(fullSingle.source_reference).toContain('503,420.50');
+    expect(fullSingle.repair_notes).toContain('23:45');
+
+    const fullBatch = GatewaySurgicalBatchRequestSchema.parse({
+      items: [
+        {
+          text: baseText,
+          source_reference: baseText,
+          repair_notes: '保留赵铭因果',
+        },
+      ],
+    });
+    expect(fullBatch.items[0]?.source_reference).toBe(baseText);
+    expect(fullBatch.items[0]?.repair_notes).toBe('保留赵铭因果');
+
+    expect(() =>
+      GatewaySurgicalRequestSchema.parse({
+        text: baseText,
+        repair_notes: 'a'.repeat(801),
+      }),
+    ).toThrow();
+    expect(() =>
+      GatewaySurgicalRequestSchema.parse({
+        text: baseText,
+        source_reference: 'a'.repeat(4001),
+      }),
+    ).toThrow();
   });
 });

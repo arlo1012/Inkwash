@@ -50,9 +50,51 @@ export function getAgentToolSpecs(inkwashMode: InkwashMode): LlmToolSpec[] {
       },
     },
     {
+      name: 'replace_snippets',
+      description:
+        '在指定段落内执行精确子串替换（oldText -> newText），未提及字符与其余段落字节级原样保留。最适合引擎改写后的客观硬伤局部修复（改数字、时间、金额、专名、称谓、肯定否定极性、说话人归属、删去杜撰词句等），不设死板字数限制，避免整段重写重新引入 AI 味。',
+      parameters: {
+        type: 'object',
+        required: ['edits', 'summary'],
+        properties: {
+          edits: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 40,
+            items: {
+              type: 'object',
+              required: ['paragraph', 'oldText', 'newText'],
+              properties: {
+                paragraph: { type: 'integer', minimum: 1, description: '目标段号 (1-based)' },
+                oldText: {
+                  type: 'string',
+                  minLength: 1,
+                  description:
+                    '当前段落中必须精确且唯一命中的原文片段（如短词在段内多次出现，请带前后 2-6 字上下文确保唯一）',
+                },
+                newText: {
+                  type: 'string',
+                  description: '替换后的文本片段；若要删除杜撰词句可传空字符串',
+                },
+              },
+              additionalProperties: false,
+            },
+          },
+          summary: { type: 'string', description: '简明 Git Commit 修改说明' },
+          kind: {
+            type: 'string',
+            enum: ['verify-fix', 'self-fix', 'trim'],
+            description:
+              '修改性质：默认 verify-fix(保真硬伤修复) / self-fix(按问题点自改) / trim(局部删减)',
+          },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
       name: 'patch_paragraphs',
       description:
-        '按段号定点改写指定的一个或多个非重叠段落区间，其余未提及段落逐字物理保留不变，并自动创建一个新的 Git Commit。',
+        '按段号定点改写指定的一个或多个非重叠段落区间，其余未提及段落逐字物理保留不变，并自动创建一个新的 Git Commit。仅需改动极少数词句（数字/专名/极性/错词）时请优先使用 replace_snippets；需要补全整句缺失事件、纠正因果颠倒或大改 1-3 个问题段时使用本工具。',
       parameters: {
         type: 'object',
         required: ['patches', 'summary'],
@@ -127,7 +169,7 @@ export function getAgentToolSpecs(inkwashMode: InkwashMode): LlmToolSpec[] {
       {
         name: 'run_inkwash_patch',
         description:
-          '调用局部精修服务并发改写 1..12 个孤立高 AI 味段落范围（其余绿段逐字不动），创建新版本并返回保真差分雷达结果。',
+          '调用局部精修服务（inkwash-rewriter）并发洗味 1..12 个段落范围（其余绿段逐字不动），创建新版本并返回保真差分雷达结果。既可用于孤立红窗补刀，也可在助手把中/大事实硬伤彻底修对后，仅针对这 1..3 个刚修过事实的段号执行 1 轮定点洗味（自动透传 source_reference 锁死事实）。严禁把事实本身仍写错的残稿直接送进来指望引擎改对事实。',
         parameters: {
           type: 'object',
           required: ['segments'],
@@ -142,10 +184,22 @@ export function getAgentToolSpecs(inkwashMode: InkwashMode): LlmToolSpec[] {
                 properties: {
                   from: { type: 'integer', minimum: 1 },
                   to: { type: 'integer', minimum: 1 },
+                  sourceReference: {
+                    type: 'string',
+                    maxLength: 4000,
+                    description:
+                      '可选：该段事实 100% 正确的保真真值参考（若当前版本刚由助手修对事实，省略时系统也会自动以当前工作段作为 source_reference 锁死专名/时间/金额/极性）',
+                  },
+                  repairNotes: {
+                    type: 'string',
+                    maxLength: 800,
+                    description:
+                      '可选：补充保真要点提示（仅用于强化防丢失，不可替代先由助手把输入段落事实改对）',
+                  },
                 },
                 additionalProperties: false,
               },
-              description: '需要并行补刀的非重叠段落范围列表',
+              description: '需要并行精修/洗味的非重叠段落范围列表（中/大硬伤洗味仅限刚修过事实的 1..3 段）',
             },
             aggressive: {
               type: 'boolean',

@@ -7,6 +7,7 @@ import {
   applyTargetLevelPreset,
   INKWASH_MODES,
   INKWASH_TARGET_LEVELS,
+  resetPolicyToRecommended,
   type InkwashMode,
   type InkwashPolicyConfig,
   type TargetLevel,
@@ -18,7 +19,7 @@ export interface PolicyQuickPanelProps {
   onOpenFullSettings: () => void;
 }
 
-const MODES: InkwashMode[] = ['llm-first', 'engine-auto', 'llm-only'];
+const MODES: InkwashMode[] = ['engine-auto', 'llm-first', 'llm-only'];
 const LEVELS: TargetLevel[] = ['all-green', 'balanced', 'relaxed', 'off'];
 
 /**
@@ -117,10 +118,10 @@ export const PolicyQuickPanel = memo(function PolicyQuickPanel({
 
       <HStack hAlign="between" vAlign="center" style={{ paddingTop: 2 }}>
         <Button
-          label="恢复当前档位默认值"
+          label="恢复当前档位推荐默认"
           size="sm"
           variant="ghost"
-          onClick={() => onChange(applyTargetLevelPreset(policy, policy.targetLevel))}
+          onClick={() => onChange(resetPolicyToRecommended(policy))}
         />
         <Button label="高级设置…" size="sm" variant="ghost" onClick={onOpenFullSettings} />
       </HStack>

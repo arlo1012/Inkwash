@@ -275,6 +275,17 @@ export default function ShellSideNavWorkbench({
     [engine, handleGatewayError, rescanAfterChange, showToast, store.autoRescan.afterEnginePatch],
   );
 
+  const handleRewriteViaEngine = useCallback(() => {
+    void engine
+      .executeEngineRewrite({ force: true })
+      .then((res) => {
+        showToast({ body: res.summary, uniqueID: 'rewrite-ui' });
+      })
+      .catch((err) => {
+        showToast({ body: handleGatewayError(err), uniqueID: 'rewrite-ui-err' });
+      });
+  }, [engine, handleGatewayError, showToast]);
+
   const [fullDocDraftByDoc, setFullDocDraftByDoc] = useState<
     Record<string, ControlledFullDocDraft>
   >({});
@@ -746,6 +757,7 @@ export default function ShellSideNavWorkbench({
                   onOpenPolicySettings={() => openSettings('policy')}
                   onSaveEdit={handleCommitEdit}
                   onScanNow={handleScanNow}
+                  onRewriteViaEngine={handleRewriteViaEngine}
                 />
               ) : (
                 <>

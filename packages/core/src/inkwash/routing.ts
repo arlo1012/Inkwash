@@ -113,7 +113,7 @@ export function computeRoutingRecommendation(params: {
   } = params;
 
   const targetLevel: TargetLevel = targetLevelOverride ?? defaults.targetLevel ?? 'all-green';
-  const inkwashMode: InkwashMode = inkwashModeOverride ?? defaults.inkwashMode ?? 'llm-first';
+  const inkwashMode: InkwashMode = inkwashModeOverride ?? defaults.inkwashMode ?? 'engine-auto';
   const maxLlmAttempts = defaults.maxLlmAttempts ?? 2;
 
   const preset = INKWASH_TARGET_LEVELS[targetLevel];
@@ -290,38 +290,28 @@ export function computeRoutingRecommendation(params: {
     };
   }
 
-  if (
-    defectSummary &&
+  const hasHighMacroBloat =
+    Boolean(defectSummary) &&
     evaluatedParagraphs >= 4 &&
     macroBloatRatio >= macroBloatRatioThreshold &&
-    macroBloatParagraphs >= macroBloatMinParagraphs &&
-    inkwashMode !== 'llm-first'
-  ) {
-    const pct = `${(macroBloatRatio * 100).toFixed(1)}%`;
-    const rangeText = formatParagraphRanges(macroBloatRanges);
-    return {
-      route: 'llm_trim_then_engine',
-      targetMet: false,
-      policy: policyMeta,
-      problemSpots,
-      label: '两段接力（先助手精简结构 → 再去味引擎优化句式）',
-      reason: `检测到明显结构性注水/旁白冗余/重复强调（${macroBloatParagraphs}/${evaluatedParagraphs} 段，占比 ${pct}${rangeText ? `，集中于 ${rangeText}` : ''}）；单靠保真改写不会大段删场景，建议先精简结构再执行整章去味。`,
-      macroBloatParagraphs: macroBloatRanges,
-      nextStep: `1) 先由对话助手仅做纯结构减法（重点删减 ${rangeText || '高注水段落'} 的多余动作链、旁白解释与段尾总结，严禁顺手润色华丽辞藻），通过 patch_paragraphs 或 replace_article 提交瘦身版本；2) 再调用 run_inkwash_rewrite 由去味引擎消除统计 AI 味。`,
-      metrics,
-    };
-  }
+    macroBloatParagraphs >= macroBloatMinParagraphs;
+  const bloatHint = hasHighMacroBloat
+    ? `（另检测到 ${macroBloatParagraphs}/${evaluatedParagraphs} 段疑似结构注水${formatParagraphRanges(macroBloatRanges) ? `，集中于 ${formatParagraphRanges(macroBloatRanges)}` : ''}，如希望大段删减也可按需交由助手精简）`
+    : '';
 
   return {
     route: 'engine_direct',
     targetMet: false,
     policy: policyMeta,
     problemSpots,
+    ...(hasHighMacroBloat && macroBloatRanges.length
+      ? { macroBloatParagraphs: macroBloatRanges }
+      : {}),
     label: fallbackPrefix ? '兜底直通整章精修' : '直通整章精修',
     reason: `${fallbackPrefix}${
       defectSummary
-        ? `整章结构较紧凑（结构性注水占比 ${(macroBloatRatio * 100).toFixed(1)}%，${macroBloatParagraphs}/${evaluatedParagraphs} 段），问题主要在句式骨架与表达层异味（整段 ${segProb}，短窗最高 ${winMax}）。`
-        : `整段异味指数 ${segProb}、265 字短窗最高 ${winMax}，建议直接由精修引擎执行整章优化与局部精修。`
+        ? `整段异味指数 ${segProb}、265 字短窗最高 ${winMax}（结构性注水占比 ${(macroBloatRatio * 100).toFixed(1)}%，${macroBloatParagraphs}/${evaluatedParagraphs} 段），直接交由精修引擎执行整章优化与滑窗补刀${bloatHint}。`
+        : `整段异味指数 ${segProb}、265 字短窗最高 ${winMax}，建议直接由精修引擎执行整章优化与滑窗补刀。`
     }`,
     nextStep:
       '调用 run_inkwash_rewrite(force=true) 执行整章精修，完成后对照保真差分雷达核对硬伤并复检确认达标。',

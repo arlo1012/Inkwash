@@ -193,6 +193,45 @@ describe('upstream task boundaries', () => {
     expect(timeout.mock.calls.map(([milliseconds]) => milliseconds)).toEqual([75000, 75000]);
   });
 
+  it('forwards optional source_reference and repair_notes on surgical and surgical-batch without breaking omitted payloads', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn((_url: string | URL | Request, init?: RequestInit) => {
+      const rawBody = typeof init?.body === 'string' ? init.body : '{}';
+      bodies.push(JSON.parse(rawBody) as Record<string, unknown>);
+      return Promise.resolve(
+        new Response(JSON.stringify({ rewritten_text: '改后段落正文。', results: [], count: 0 })),
+      );
+    });
+    const upstream = new InkwashUpstreamClient(upstreamConfig(), new SerialTaskQueue(8), fetchMock);
+    const text = '23:45，赵铭在酒里下了药，陈默推门进来，心里其实不想死。';
+
+    await upstream.surgical(
+      'single-ref',
+      GatewaySurgicalRequestSchema.parse({
+        text,
+        source_reference: text,
+        repair_notes: '锁定 23:45 与赵铭',
+      }),
+    );
+    await upstream.surgicalBatch(
+      'batch-ref',
+      GatewaySurgicalBatchRequestSchema.parse({
+        items: [
+          { text, source_reference: text, repair_notes: '保留因果与 503,420.50' },
+          { text },
+        ],
+      }),
+    );
+
+    expect(bodies[0]?.source_reference).toBe(text);
+    expect(bodies[0]?.repair_notes).toBe('锁定 23:45 与赵铭');
+    const batchItems = bodies[1]?.items as Array<Record<string, unknown>>;
+    expect(batchItems[0]?.source_reference).toBe(text);
+    expect(batchItems[0]?.repair_notes).toBe('保留因果与 503,420.50');
+    expect('source_reference' in (batchItems[1] ?? {})).toBe(false);
+    expect('repair_notes' in (batchItems[1] ?? {})).toBe(false);
+  });
+
   it('classifies failures while reading the response body as transport errors', async () => {
     const response = new Response('body');
     vi.spyOn(response, 'text').mockRejectedValue(new TypeError('connection reset'));
@@ -215,7 +254,7 @@ describe('upstream task boundaries', () => {
       inkwash_mode: string;
       target_levels: Record<string, Record<string, unknown>>;
     };
-    expect(skillDefaults.inkwash_mode).toBe('llm-first');
+    expect(skillDefaults.inkwash_mode).toBe('engine-auto');
     for (const [level, preset] of Object.entries(INKWASH_TARGET_LEVELS)) {
       const skillPreset = skillDefaults.target_levels[level]!;
       expect(skillPreset).toBeDefined();

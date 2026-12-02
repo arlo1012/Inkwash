@@ -3,6 +3,7 @@ import {
   createProjectMeta,
   createWorkspaceProject,
   defaultInkwashPolicy,
+  migrateLegacyPolicyDefaults,
   ProjectMetaSchema,
   WorkspaceProjectSchema,
   type AgentExecutionMode,
@@ -50,7 +51,7 @@ export interface ProjectGroup {
   isCollapsed?: boolean;
 }
 
-const PREFS_VERSION = 2;
+const PREFS_VERSION = 3;
 
 function defaultPreferences(): AppPreferences {
   return {
@@ -59,19 +60,24 @@ function defaultPreferences(): AppPreferences {
     themeMode: 'light',
     executionMode: 'auto',
     maxLoopSteps: 0,
-    autoRescanAfterManualEdit: true,
+    autoRescanAfterManualEdit: false,
     autoRescanAfterEnginePatch: true,
     prefsVersion: PREFS_VERSION,
   };
 }
 
-/** v1 capped agent turns at 1..12 steps (default 8); v2 leaves the cap off unless set again. */
+/**
+ * v1 capped agent turns at 1..12 steps (default 8); v2 leaves the cap off unless set again.
+ * v3 disables auto-rescan on manual save by default to avoid unwanted credit spend & pauses.
+ */
 function migratePreferences(prefs: AppPreferences): AppPreferences {
-  if ((prefs.prefsVersion ?? 1) >= PREFS_VERSION) return prefs;
+  const version = prefs.prefsVersion ?? 1;
+  if (version >= PREFS_VERSION) return prefs;
   return {
     ...defaultPreferences(),
     ...prefs,
-    maxLoopSteps: 0,
+    ...(version < 2 ? { maxLoopSteps: 0 } : {}),
+    ...(version < 3 ? { autoRescanAfterManualEdit: false } : {}),
     prefsVersion: PREFS_VERSION,
   };
 }
@@ -201,7 +207,15 @@ export async function listProjectMetas(): Promise<ProjectMeta[]> {
   const valid: ProjectMeta[] = [];
   for (const item of raw) {
     const parsed = ProjectMetaSchema.safeParse(item);
-    if (parsed.success) valid.push(parsed.data);
+    if (!parsed.success) continue;
+    const migrated = migrateLegacyPolicyDefaults(parsed.data.defaultPolicy);
+    if (migrated.changed) {
+      const updated: ProjectMeta = { ...parsed.data, defaultPolicy: migrated.policy };
+      await db.put('projectMetas', updated);
+      valid.push(updated);
+    } else {
+      valid.push(parsed.data);
+    }
   }
   return valid.reverse();
 }
@@ -227,7 +241,15 @@ export async function loadDocumentVcsDetailed(docKey: string): Promise<DocumentL
   const raw = (await db.get('projects', docKey)) as unknown;
   if (!raw) return { status: 'missing' };
   const parsed = WorkspaceProjectSchema.safeParse(raw);
-  if (parsed.success) return { status: 'ok', doc: parsed.data };
+  if (parsed.success) {
+    const migrated = migrateLegacyPolicyDefaults(parsed.data.policy);
+    if (migrated.changed) {
+      const updated: WorkspaceProject = { ...parsed.data, policy: migrated.policy };
+      await db.put('projects', updated);
+      return { status: 'ok', doc: updated };
+    }
+    return { status: 'ok', doc: parsed.data };
+  }
   const backupKey = `${docKey}::__invalid-backup-${Date.now()}`;
   try {
     await db.put('projects', { ...(raw as WorkspaceProject), id: backupKey });
@@ -465,7 +487,7 @@ async function ensureInitialProjectsOnce(): Promise<{
   }
 
   if (metas.length === 0) {
-    const policy = defaultInkwashPolicy('all-green', 'llm-first');
+    const policy = defaultInkwashPolicy('all-green', 'engine-auto');
     const meta = createProjectMeta({
       title: '未命名文稿',
       sourceType: 'manual',

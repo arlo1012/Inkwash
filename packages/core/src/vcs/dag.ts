@@ -39,7 +39,7 @@ export function createWorkspaceProject(params: {
   const revId = createId('rev');
   const content = params.initialContent;
   const paragraphs = parseParagraphs(content);
-  const policy = params.policy ?? defaultInkwashPolicy('all-green', 'llm-first');
+  const policy = params.policy ?? defaultInkwashPolicy('all-green', 'engine-auto');
 
   const rootRev: RevisionNode = {
     id: revId,

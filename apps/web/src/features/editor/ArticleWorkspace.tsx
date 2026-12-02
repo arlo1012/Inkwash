@@ -84,6 +84,7 @@ export interface ArticleWorkspaceProps {
   onOpenPolicySettings: () => void;
   onSaveEdit: (newContent: string, commitMessage: string) => void;
   onScanNow: () => void;
+  onRewriteViaEngine?: () => void;
 }
 
 type ReviewFilter = 'all' | 'ai' | 'note' | 'resolved';
@@ -115,6 +116,7 @@ export function ArticleWorkspace({
   onOpenPolicySettings,
   onSaveEdit,
   onScanNow,
+  onRewriteViaEngine,
 }: ArticleWorkspaceProps) {
   const showToast = useToast();
   const { settings, update, reset } = useReaderSettings();
@@ -476,6 +478,21 @@ export function ArticleWorkspace({
                   icon: <Icon icon={EllipsisHorizontalIcon} size="sm" />,
                 }}
                 items={[
+                  ...(onRewriteViaEngine
+                    ? [
+                        {
+                          label: '整章引擎精修',
+                          icon: <Icon icon={WrenchScrewdriverIcon} size="sm" />,
+                          isDisabled:
+                            isBusy ||
+                            isFullDocEdit ||
+                            paragraphs.length === 0 ||
+                            policy.inkwashMode === 'llm-only',
+                          onClick: onRewriteViaEngine,
+                        },
+                        { type: 'divider' as const },
+                      ]
+                    : []),
                   {
                     label: '复制全文',
                     icon: <Icon icon={ClipboardDocumentIcon} size="sm" />,
@@ -636,11 +653,15 @@ export function ArticleWorkspace({
                 onClick={review.selectAllProblems}
               />
             )}
-            {!isBusy && liveRouting && !liveRouting.targetMet && aiProblemNums.length > 0 && (
+            {!isBusy && liveRouting && !liveRouting.targetMet && (aiProblemNums.length > 0 || policy.inkwashMode === 'engine-auto') && (
               <Button
                 label={
-                  policy.inkwashMode === 'engine-auto' && aiProblemRanges.length <= 12
-                    ? '精修'
+                  policy.inkwashMode === 'engine-auto'
+                    ? liveRouting.route === 'surgical_only' &&
+                      aiProblemRanges.length > 0 &&
+                      aiProblemRanges.length <= 12
+                      ? '定点精修'
+                      : '整章引擎精修'
                     : '交给助手'
                 }
                 size="sm"
@@ -648,7 +669,7 @@ export function ArticleWorkspace({
                 icon={
                   <Icon
                     icon={
-                      policy.inkwashMode === 'engine-auto' && aiProblemRanges.length <= 12
+                      policy.inkwashMode === 'engine-auto'
                         ? WrenchScrewdriverIcon
                         : SparklesIcon
                     }
@@ -656,13 +677,27 @@ export function ArticleWorkspace({
                   />
                 }
                 tooltip={
-                  policy.inkwashMode === 'engine-auto' && aiProblemRanges.length <= 12
-                    ? `对全部 ${aiProblemNums.length} 个异味段直接调用定点精修`
+                  policy.inkwashMode === 'engine-auto'
+                    ? liveRouting.route === 'surgical_only' &&
+                      aiProblemRanges.length > 0 &&
+                      aiProblemRanges.length <= 12
+                      ? `对局部 ${aiProblemNums.length} 个异味段直接调用引擎定点精修（绿段不动）`
+                      : '直接调用去味引擎执行整章重构与滑窗精修，不经由右侧助手'
                     : `把全部 ${aiProblemNums.length} 个异味段交给助手处理`
                 }
                 onClick={() => {
-                  if (policy.inkwashMode === 'engine-auto' && aiProblemRanges.length <= 12) {
-                    review.patchViaEngine(aiProblemRanges);
+                  if (policy.inkwashMode === 'engine-auto') {
+                    if (
+                      liveRouting.route === 'surgical_only' &&
+                      aiProblemRanges.length > 0 &&
+                      aiProblemRanges.length <= 12
+                    ) {
+                      review.patchViaEngine(aiProblemRanges);
+                    } else if (onRewriteViaEngine) {
+                      onRewriteViaEngine();
+                    } else if (aiProblemRanges.length > 0) {
+                      review.patchViaEngine(aiProblemRanges.slice(0, 12));
+                    }
                   } else {
                     review.askAgent(
                       aiProblemNums,

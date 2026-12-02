@@ -1,6 +1,6 @@
 ---
 name: inkwash
-description: 中文小说去 AI 味诊断、局部精修与保真审计工具包。支持单章检测、基于 llm-first 的缺陷定位自改、定点段落去味补刀与改后零误杀保真校验；完全配置驱动、动态适配后端模型版本。当用户要求检测章节 AI 味、优化/去味/润色单个小说章节、做保真 diff 审计或切换去味策略时使用本 skill。
+description: 中文小说去 AI 味诊断、局部精修与保真审计工具包。支持单章检测、引擎自动去味与 llm-first 缺陷定位自改、定点段落去味洗味、柔性子串保真修补（replace-snippets）与改后保真校验；完全配置驱动、动态适配后端模型版本。当用户要求检测章节 AI 味、优化/去味/润色单个小说章节、做保真 diff 审计或切换去味策略时使用本 skill。
 ---
 
 # `inkwash`：单章去 AI 味与保真审计工作流
@@ -12,29 +12,36 @@ description: 中文小说去 AI 味诊断、局部精修与保真审计工具包
 1. **单次只传单章**：
    - CLI 与后端接口**每次只接受单个章节**（默认上限 `15000` 字，接口硬上限 `30000` 字，自动拦截明显拼接多章标题的文本）。
    - 如果用户给了整本书或多章合集，**先在调用侧按章拆开**，逐章执行。
-2. **默认 `llm-first`，完全尊重用户与代理自主权**：
-   - 默认模式为 `llm-first`（先 `scan` 定位红段病灶 → 由你或调用方大模型按 `problem_spots` 自主定点改写问题段 → 用 `audit --rescan` 验证并核查保真 → 达到 `max_llm_attempts` 仍未达标才转由后端去味引擎 `patch` / `rewrite` 兜底）。
-   - **自主覆盖权**：用户或上层引擎可以通过配置或 `--mode` / `--target` 随时切换 `engine-auto` / `llm-only` / 阈值，也可以绕过路由直接请求 `patch` 或 `rewrite`。**用户的明确指令始终优先于路由建议。**
+2. **默认 `engine-auto`，完全尊重用户与代理自主权**：
+   - 默认模式为 `engine-auto`（先 `scan` 评估 → 孤立红窗直接 `patch`、大面积 AI 味直接 `rewrite` 由专用去味引擎主刀 → 随后进入下方「改后保真双通道闭环」）；也可按需切换为 `llm-first`（先按 `problem_spots` 大模型自改，达上限再转引擎）或 `llm-only`。
+   - **自主覆盖权**：用户或上层引擎可以通过配置或 `--mode` / `--target` 随时切换 `engine-auto` / `llm-first` / `llm-only` / 阈值，也可以绕过路由直接请求 `patch` 或 `rewrite`。**用户的明确指令始终优先于路由建议。**
 3. **配置驱动，零写死版本/地址/密钥**：
    - 运行环境由 4 层配置自动读取：`CLI 参数 > INKWASH_* 环境变量 > 项目目录 .inkwash.json / .inkwash.env（仅允许策略/阈值字段，禁止覆盖服务端点或密钥） > 全局 ~/.config/inkwash/config.json（或 $INKWASH_CONFIG）> config/defaults.json`。
    - **严禁把模型版本号或服务端点硬编码进工作流或提示词**；需要了解当前在线模型与服务版本时，运行 `health`。
-4. **只改红段不动绿段 + 改后必过保真审计**：
+4. **只改红段不动绿段 + 改后客观保真双通道闭环（`verify-fix`）**：
    - 局部自改或 `patch` 时，仅针对标记的问题段（及必要的前后 1–2 段上下文语义核对），**已过检绿段保持逐字不变**。
-   - 任何改写完成后，必须用 `audit` 校验人称视角、引号闭合、时间/专名/数字、空间方位与 AI 口癖。
+   - **审计范围严格锁死为客观硬伤**：引擎改写后先跑 `audit` 核对客观事实——数字/时间/金额、人物专名/称谓、肯定否定极性、主被动/说话人归属、关键剧情/因果缺失或杜撰、粗口窜味与括号配对（`【】`、`“”`）。**只要事实无误，严禁为了“文采更好/更顺滑”去润色引擎改写后的绿段**（大模型顺手润色会把 AI 味瞬间拉回高分）。
+   - **大小硬伤双通道分工（灵活不设死字数限制，顺着大模型和去味引擎各自长板协作）**：
+     - **极小硬伤（通常仅改动 2～8 字，如修时间 `23:45`、改 `帮你→帮我`、`不想要命了→不想死`、删去杜撰词）**：直接用 `replace-snippets` 原地精准替换这几个字即收工（段落其余字符字节级不动），**不再重复调引擎**；
+     - **中/大硬伤（缺失整句剧情、因果颠倒、多句语义崩坏，需较大改写）**：① 先由助手放开把这 **1～3 个问题段** 的事实彻底改对（允许这 1～3 段暂时带 AI 味，不设死板字数限制）；② 随后**仅针对这 1～3 个刚大改过事实的段号**调用 **1 次** `patch <edited.txt> --paras <段号> --lock-facts --out <washed.txt>`（自动把刚修对事实的段落作为 `source_reference` 透传给后端锁死保真并洗回全绿），完成后直接停机向用户汇报；
+   - **关键禁令与防死循环熔断**：**严禁把「事实仍然写错的改残稿」直接丢给 `patch` 指望去味引擎自行推翻错稿**（必须先由助手把输入段落事实改对再送洗味）；若 `replace-snippets --orig` 给出大段回贴高 AI 味原稿的软提醒，请顺势走上面「修对事实 → 定点洗味」通道；洗味闭环**最多只跑 1 轮**即停机，**严禁把全章或超过半数篇幅送进 `patch`**，严禁反复打乒乓。
 
 ---
 
-## 二、标准单章作业流程（默认 `llm-first`）
+## 二、标准单章作业流程（默认 `engine-auto`）
 
 ```text
 单章正文
   └─▶ 1. scan <chapter.txt>                 # 获取段号级 problem_spots 与路由建议
         ├─ route == keep                   # 已达标（除非用户要求继续改特定段）
-        ├─ route == llm_self_fix           # [默认优先] 读 problem_spots + 少量上下文
-        │     └─ 针对红段自改 → audit --orig raw.txt --new edited.txt --rescan
-        ├─ route == surgical_only          # 直接定点补刀：patch <file> --paras 3,7-9
-        ├─ route == llm_trim_then_engine   # 先删注水/解释，再 rewrite
-        └─ route == engine_direct          # rewrite <file> --out clean.txt
+        ├─ route == engine_direct          # [默认大面积去味] rewrite <file> --out rw.txt
+        ├─ route == surgical_only          # [默认少量红窗] patch <file> --paras 3,7-9 --out rw.txt
+        ├─ route == llm_self_fix           # [llm-first/llm-only] 按 problem_spots 改红段后 audit --rescan
+        └─ route == llm_trim_then_engine   # 先删注水/解释，再 rewrite
+  └─▶ 2. audit --orig raw.txt --new rw.txt # 客观事实硬伤审计（不润色绿段）
+        ├─ 无硬伤                           # 直接交付
+        ├─ 极小硬伤（2–8 字）               # replace-snippets 原地改完即收工，不再调引擎
+        └─ 中/大硬伤（1–3 段缺失/因果反）    # 先放开修对这 1–3 段事实 → 仅对这 1–3 段跑 1 次 patch --lock-facts → 停机汇报
 ```
 
 ---
@@ -53,19 +60,26 @@ python3 scripts/inkwash_cli.py health
 # 3. 单章体检：定位红段病灶与路由建议（可选 --json 供外部引擎解析）
 python3 scripts/inkwash_cli.py scan chapter.txt --attempt 0
 
-# 4. 本地保真核对 + 可选一键复检（改后必跑）
-python3 scripts/inkwash_cli.py audit --orig chapter.txt --new chapter_edited.txt --rescan --attempt 1
+# 4. 整章去味引擎（支持单次覆盖模式/档位）
+python3 scripts/inkwash_cli.py rewrite chapter.txt --out chapter_rw.txt
 
-# 5. 仅对指定红段做后端局部精修（其余绿段字节级不变）
-python3 scripts/inkwash_cli.py patch chapter.txt --paras 3,7-9 --out chapter_patched.txt
+# 5. 本地保真核对 + 可选一键复检（改后必跑）
+python3 scripts/inkwash_cli.py audit --orig chapter.txt --new chapter_rw.txt --rescan --attempt 1
 
-# 6. 整章去味引擎兜底（支持单次覆盖模式/档位）
-python3 scripts/inkwash_cli.py rewrite chapter.txt --out chapter_rewritten.txt
+# 6. 极小硬伤原地精准替换（不设死字数限制，其余字符字节级不动；传 --orig 开启回贴软提醒）
+python3 scripts/inkwash_cli.py replace-snippets chapter_rw.txt \
+  --edits '[{"paragraph":33,"oldText":"他也不想要命了","newText":"他不想死"}]' \
+  --orig chapter.txt --out chapter_fixed.txt
+
+# 7. 定点局部精修 / 助手修对 1–3 段事实后锁真洗味（其余绿段字节级不变）
+python3 scripts/inkwash_cli.py patch chapter_fixed.txt --paras 9-11 --lock-facts --out chapter_washed.txt
+# 或显式指定参考真值文件：
+python3 scripts/inkwash_cli.py patch chapter_fixed.txt --paras 9-11 --source-ref chapter_fact_ok.txt --out chapter_washed.txt
 ```
 
 ### 覆盖策略的最小开关（可选）
 
-- 切模式：`--mode llm-first | engine-auto | llm-only`（或在配置文件设置 `"inkwash_mode"`）
+- 切模式：`--mode engine-auto | llm-first | llm-only`（或在配置文件设置 `"inkwash_mode"`）
 - 切档位：`--target balanced | all-green | relaxed | off`（或在配置文件设置 `"target_level"`）
 - 切通道：`--transport direct | gateway`（直接请求推理服务，或走 `Inkwash` 网关）
 - 机器消费：任何命令追加 `--json` 即可输出结构化 JSON。

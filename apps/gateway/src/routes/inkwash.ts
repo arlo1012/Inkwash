@@ -43,12 +43,14 @@ interface PreparedTextEnvelope {
 function buildTextEnvelope(
   primarySegments: readonly string[],
   contextSegments: readonly string[] = [],
+  auditOnlySegments: readonly string[] = [],
 ): PreparedTextEnvelope {
   const nonEmptyContext = contextSegments.filter((seg) => seg.length > 0);
-  const allSegments = [...nonEmptyContext, ...primarySegments];
-  const estimateText = allSegments.join('\n\n');
+  const nonEmptyAuditOnly = auditOnlySegments.filter((seg) => seg.length > 0);
+  const billedSegments = [...nonEmptyContext, ...primarySegments];
+  const estimateText = billedSegments.join('\n\n');
   return {
-    sensitiveText: allSegments.join('\n\uFFFC\n'),
+    sensitiveText: [...billedSegments, ...nonEmptyAuditOnly].join('\n\uFFFC\n'),
     estimateText,
     inputChars: estimateText.length,
   };
@@ -677,7 +679,11 @@ export function registerInkwashRoutes(
 
     const { modelId, ...upstreamPayload } = parsed.data;
     const taskId = `surg_${randomUUID()}`;
-    const envelope = buildTextEnvelope([upstreamPayload.text], [upstreamPayload.prev_context]);
+    const envelope = buildTextEnvelope(
+      [upstreamPayload.text],
+      [upstreamPayload.prev_context],
+      [upstreamPayload.source_reference ?? '', upstreamPayload.repair_notes ?? ''],
+    );
     let prep: Awaited<ReturnType<typeof prepareExecution>>;
     try {
       prep = await prepareExecution(req, reply, 'surgical', modelId, envelope, taskId);
@@ -753,6 +759,10 @@ export function registerInkwashRoutes(
     const envelope = buildTextEnvelope(
       upstreamPayload.items.map((item) => item.text),
       upstreamPayload.items.map((item) => item.prev_context),
+      upstreamPayload.items.flatMap((item) => [
+        item.source_reference ?? '',
+        item.repair_notes ?? '',
+      ]),
     );
     let prep: Awaited<ReturnType<typeof prepareExecution>>;
     try {

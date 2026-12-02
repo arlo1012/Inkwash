@@ -4,6 +4,7 @@ import {
   createProfileFromPreset,
   createWorkspaceProject,
   defaultInkwashPolicy,
+  getAgentToolSpecs,
   runAgentTurn,
   type AgentToolExecutor,
 } from '../index.js';
@@ -55,6 +56,7 @@ describe('Agent runtime guardrails & step-approval loop', () => {
       get_article_state: vi.fn(),
       scan_article: vi.fn(),
       patch_paragraphs: vi.fn(),
+      replace_snippets: vi.fn(),
       replace_article: vi.fn(),
       run_inkwash_rewrite: rewriteSpy,
       run_inkwash_patch: vi.fn(),
@@ -103,6 +105,7 @@ describe('Agent runtime guardrails & step-approval loop', () => {
       get_article_state: vi.fn(),
       scan_article: vi.fn(),
       patch_paragraphs: patchSpy,
+      replace_snippets: vi.fn(),
       replace_article: vi.fn(),
       run_inkwash_rewrite: vi.fn(),
       run_inkwash_patch: vi.fn(),
@@ -144,6 +147,7 @@ function successfulExecutor(): AgentToolExecutor {
     get_article_state: vi.fn().mockResolvedValue(outcome),
     scan_article: vi.fn().mockResolvedValue(outcome),
     patch_paragraphs: vi.fn().mockResolvedValue(outcome),
+    replace_snippets: vi.fn().mockResolvedValue(outcome),
     replace_article: vi.fn().mockResolvedValue(outcome),
     run_inkwash_rewrite: vi.fn().mockResolvedValue(outcome),
     run_inkwash_patch: vi.fn().mockResolvedValue(outcome),
@@ -160,6 +164,13 @@ describe('Agent execution scope and per-step context', () => {
     {
       name: 'patch_paragraphs' as const,
       args: { patches: [{ from: 1, to: 3, newText: '修改' }], summary: '修改' },
+    },
+    {
+      name: 'replace_snippets' as const,
+      args: {
+        edits: [{ paragraph: 2, oldText: '第二段', newText: '修改段' }],
+        summary: '精准替换',
+      },
     },
     { name: 'run_inkwash_patch' as const, args: { segments: [{ from: 2 }] } },
     {
@@ -504,5 +515,74 @@ describe('Agent baseline refresh and approval defaults', () => {
     });
     expect(executor.patch_paragraphs).not.toHaveBeenCalled();
     expect(turn.toolCalls[0]?.status).toBe('rejected');
+  });
+
+  it('exposes replace_snippets across modes, validates run_inkwash_patch sourceReference/repairNotes, and runs replace_snippets', async () => {
+    expect(getAgentToolSpecs('llm-only').some((t) => t.name === 'replace_snippets')).toBe(true);
+    expect(getAgentToolSpecs('engine-auto').some((t) => t.name === 'replace_snippets')).toBe(true);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce(
+        toolResponse([
+          {
+            name: 'replace_snippets',
+            args: {
+              edits: [{ paragraph: 1, oldText: '不想要命了', newText: '不想死' }],
+              summary: '修复生死极性',
+            },
+          },
+          {
+            name: 'run_inkwash_patch',
+            args: {
+              segments: [
+                {
+                  from: 1,
+                  sourceReference: '事实真值：23:45 他不想死。',
+                  repairNotes: '保留 23:45 与不想死极性',
+                },
+              ],
+            },
+          },
+        ]),
+      ),
+    );
+    const project = createWorkspaceProject({
+      title: '双通道测试',
+      initialContent: '23:45，他不想要命了，转身走出走廊。',
+    });
+    const executor = successfulExecutor();
+    const turn = await runAgentTurn({
+      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      getProject: () => project,
+      history: [],
+      userMessage: '修正保真硬伤并洗味',
+      executionMode: 'auto',
+      maxLoopSteps: 1,
+      executor,
+      onTurnUpdate: () => undefined,
+    });
+    expect(turn.toolCalls[0]?.status).toBe('succeeded');
+    expect(turn.toolCalls[1]?.status).toBe('succeeded');
+    expect(executor.replace_snippets).toHaveBeenCalledWith(
+      {
+        edits: [{ paragraph: 1, oldText: '不想要命了', newText: '不想死' }],
+        summary: '修复生死极性',
+        kind: 'verify-fix',
+      },
+      expect.anything(),
+    );
+    expect(executor.run_inkwash_patch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        segments: [
+          {
+            from: 1,
+            sourceReference: '事实真值：23:45 他不想死。',
+            repairNotes: '保留 23:45 与不想死极性',
+          },
+        ],
+      }),
+      expect.anything(),
+    );
   });
 });

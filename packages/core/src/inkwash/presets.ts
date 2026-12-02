@@ -29,32 +29,32 @@ export const INKWASH_TARGET_LEVELS: Readonly<Record<TargetLevel, TargetLevelPres
       label: '全绿（严苛）',
       shortLabel: '严苛',
       description:
-        '追求全篇全绿通透：整段异味指数 < 0.08 且全部 265 字短窗 < 0.18（零高危/警戒窗口，多轮候选精修）',
+        '追求全篇全绿通透：整段异味指数 < 0.08 且全部 265 字短窗 < 0.18（recommended 滑窗 4 轮 × 4 选 1 深度精修）',
       thresholds: {
         skipThresholdSegment: 0.08,
         skipThresholdWindowMax: 0.18,
         targetWindowPassRate: 1.0,
-        temperature: 0.65,
-        surgicalThreshold: 0.22,
+        temperature: 0.72,
+        surgicalThreshold: 0.3,
         surgicalTemperature: 0.76,
-        surgicalMaxRounds: 2,
-        surgicalBestOf: 3,
+        surgicalMaxRounds: 4,
+        surgicalBestOf: 4,
       },
     },
     balanced: {
       id: 'balanced',
       label: '均衡（推荐）',
       shortLabel: '均衡',
-      description: '整段异味指数 < 0.15、短窗过检率 >= 92% 且最高窗 < 0.28（兼顾效率与原味质感）',
+      description: '整段异味指数 < 0.15、短窗过检率 >= 92% 且最高窗 < 0.28（recommended 甜点滑窗精修，兼顾效率与原味质感）',
       thresholds: {
         skipThresholdSegment: 0.15,
         skipThresholdWindowMax: 0.28,
         targetWindowPassRate: 0.92,
-        temperature: 0.62,
-        surgicalThreshold: 0.28,
-        surgicalTemperature: 0.75,
-        surgicalMaxRounds: 2,
-        surgicalBestOf: 3,
+        temperature: 0.72,
+        surgicalThreshold: 0.35,
+        surgicalTemperature: 0.76,
+        surgicalMaxRounds: 4,
+        surgicalBestOf: 4,
       },
     },
     relaxed: {
@@ -67,11 +67,11 @@ export const INKWASH_TARGET_LEVELS: Readonly<Record<TargetLevel, TargetLevelPres
         skipThresholdSegment: 0.28,
         skipThresholdWindowMax: 0.42,
         targetWindowPassRate: 0.8,
-        temperature: 0.58,
-        surgicalThreshold: 0.42,
-        surgicalTemperature: 0.72,
-        surgicalMaxRounds: 1,
-        surgicalBestOf: 2,
+        temperature: 0.68,
+        surgicalThreshold: 0.45,
+        surgicalTemperature: 0.74,
+        surgicalMaxRounds: 2,
+        surgicalBestOf: 3,
       },
     },
     off: {
@@ -100,7 +100,7 @@ export const INKWASH_MODES: Readonly<Record<InkwashMode, InkwashModePreset>> = O
     label: '引擎自动处理',
     shortLabel: '引擎自动',
     description:
-      '体检未达标时自动分流（少量热点定点精修 / 高注水先由审校助手精简结构再由精修引擎洗练 / 整章直通精修），完成后由审校助手核对保真并复检',
+      '体检未达标时自动由专用去味引擎处理（少量孤立热点定点精修，大面积或整章异味直通整章精修与滑窗补刀），不强制转交对话助手',
   },
   'llm-first': {
     id: 'llm-first',
@@ -157,7 +157,7 @@ export function categoryLabel(key: string): string {
 
 export function defaultInkwashPolicy(
   targetLevel: TargetLevel = 'all-green',
-  inkwashMode: InkwashMode = 'llm-first',
+  inkwashMode: InkwashMode = 'engine-auto',
 ): InkwashPolicyConfig {
   const preset = INKWASH_TARGET_LEVELS[targetLevel].thresholds;
   return {
@@ -167,18 +167,18 @@ export function defaultInkwashPolicy(
     skipThresholdSegment: preset.skipThresholdSegment,
     skipThresholdWindowMax: preset.skipThresholdWindowMax,
     targetWindowPassRate: preset.targetWindowPassRate,
-    chunkChars: 1200,
-    temperature: preset.temperature ?? 0.65,
+    chunkChars: 750,
+    temperature: preset.temperature ?? 0.72,
     topP: 0.92,
     repetitionPenalty: 1.04,
     surgicalSecondPass: true,
-    surgicalThreshold: preset.surgicalThreshold ?? 0.22,
+    surgicalThreshold: preset.surgicalThreshold ?? 0.35,
     surgicalTemperature: preset.surgicalTemperature ?? 0.76,
-    surgicalMaxRounds: preset.surgicalMaxRounds ?? 2,
-    surgicalBestOf: preset.surgicalBestOf ?? 3,
-    surgicalMaxBlocks: 12,
-    maxElapsedSec: 240,
-    coalesceMicroParagraphs: true,
+    surgicalMaxRounds: preset.surgicalMaxRounds ?? 4,
+    surgicalBestOf: preset.surgicalBestOf ?? 4,
+    surgicalMaxBlocks: 16,
+    maxElapsedSec: 300,
+    coalesceMicroParagraphs: false,
     rejectIneffectiveRewrite: true,
     prevContextChars: 180,
     maxLengthDriftRatio: 0.35,
@@ -207,5 +207,63 @@ export function applyTargetLevelPreset(
       ? { surgicalMaxRounds: preset.surgicalMaxRounds }
       : {}),
     ...(preset.surgicalBestOf !== undefined ? { surgicalBestOf: preset.surgicalBestOf } : {}),
+  };
+}
+
+/**
+ * Resets rewrite engine parameters to the current target level's recommended recommended defaults
+ * while keeping the user's chosen `inkwashMode`, `targetLevel`, and `maxLlmAttempts`.
+ */
+export function resetPolicyToRecommended(current: InkwashPolicyConfig): InkwashPolicyConfig {
+  const base = defaultInkwashPolicy(current.targetLevel, current.inkwashMode);
+  return {
+    ...base,
+    maxLlmAttempts: current.maxLlmAttempts,
+    rejectIneffectiveRewrite: current.rejectIneffectiveRewrite,
+  };
+}
+
+const LEGACY_V4_SURGICAL_THRESHOLDS = new Set([0.22, 0.28, 0.42]);
+const LEGACY_V4_TEMPERATURES = new Set([0.58, 0.62, 0.65]);
+
+/**
+ * Smoothly upgrades uncustomized legacy v1 engine defaults stored in IndexedDB
+ * (`chunkChars=1200, coalesceMicroParagraphs=true, surgicalMaxBlocks=12, surgicalMaxRounds<=2`)
+ * to the Inkwash recommended sliding-window sweet-spot parameters, preserving user-chosen mode and gates.
+ */
+export function migrateLegacyPolicyDefaults(policy: InkwashPolicyConfig): {
+  policy: InkwashPolicyConfig;
+  changed: boolean;
+} {
+  const looksLikeLegacyV4 =
+    policy.chunkChars === 1200 &&
+    policy.coalesceMicroParagraphs === true &&
+    policy.surgicalMaxBlocks === 12;
+  if (!looksLikeLegacyV4) {
+    return { policy, changed: false };
+  }
+  const preset = INKWASH_TARGET_LEVELS[policy.targetLevel].thresholds;
+  return {
+    changed: true,
+    policy: {
+      ...policy,
+      chunkChars: 750,
+      coalesceMicroParagraphs: false,
+      surgicalMaxBlocks: 16,
+      maxElapsedSec: policy.maxElapsedSec === 240 ? 300 : policy.maxElapsedSec,
+      temperature: LEGACY_V4_TEMPERATURES.has(policy.temperature)
+        ? (preset.temperature ?? 0.72)
+        : policy.temperature,
+      surgicalThreshold: LEGACY_V4_SURGICAL_THRESHOLDS.has(policy.surgicalThreshold)
+        ? (preset.surgicalThreshold ?? 0.35)
+        : policy.surgicalThreshold,
+      surgicalTemperature: preset.surgicalTemperature ?? 0.76,
+      surgicalMaxRounds:
+        policy.surgicalMaxRounds <= 2
+          ? (preset.surgicalMaxRounds ?? 4)
+          : policy.surgicalMaxRounds,
+      surgicalBestOf:
+        policy.surgicalBestOf <= 3 ? (preset.surgicalBestOf ?? 4) : policy.surgicalBestOf,
+    },
   };
 }

@@ -517,6 +517,54 @@ describe('Gateway security & reliability remediations (SEC-01..SEC-12, BUG-01, B
       expect(
         ctxBilled.json<{ billing: { inputTokens: number } }>().billing.inputTokens,
       ).toBeGreaterThan(600);
+
+      // source_reference & repair_notes must still be checked by sensitive words without double-billing
+      const srcRefBlocked = await app.inject({
+        method: 'POST',
+        url: '/api/inkwash/surgical-batch',
+        headers: userHeaders,
+        payload: {
+          items: [
+            {
+              text: '这是一段完全合法的待精修中文段落正文。',
+              source_reference: '参考真值里暗藏 forbidden phrase 敏感短语。',
+            },
+          ],
+        },
+      });
+      expect(srcRefBlocked.statusCode).toBe(422);
+      expect(srcRefBlocked.json<{ code: string }>().code).toBe('SENSITIVE_WORD_BLOCKED');
+
+      const notesBlocked = await app.inject({
+        method: 'POST',
+        url: '/api/inkwash/surgical',
+        headers: userHeaders,
+        payload: {
+          text: '这是一段完全合法的待精修中文段落正文。',
+          repair_notes: '请保留 forbidden phrase 词组',
+        },
+      });
+      expect(notesBlocked.statusCode).toBe(422);
+      expect(notesBlocked.json<{ code: string }>().code).toBe('SENSITIVE_WORD_BLOCKED');
+
+      const srcRefNoDoubleBill = await app.inject({
+        method: 'POST',
+        url: '/api/inkwash/surgical-batch',
+        headers: userHeaders,
+        payload: {
+          items: [
+            {
+              text: '这是一段完全合法的待精修中文段落正文。',
+              source_reference: '事实真值对照'.repeat(300),
+              repair_notes: '锁死全部数字与人名',
+            },
+          ],
+        },
+      });
+      expect(srcRefNoDoubleBill.statusCode).toBe(200);
+      expect(
+        srcRefNoDoubleBill.json<{ billing: { inputTokens: number } }>().billing.inputTokens,
+      ).toBeLessThan(100);
     } finally {
       await app.close();
     }

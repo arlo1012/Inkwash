@@ -1,5 +1,5 @@
 import type { ParagraphRange } from '../schemas/inkwash.js';
-import type { ParagraphPatchItem } from '../schemas/agent.js';
+import type { ParagraphPatchItem, SnippetEditItem } from '../schemas/agent.js';
 
 export interface ParagraphBlock {
   number: number; // 1-based paragraph number
@@ -158,6 +158,159 @@ export function spliceParagraphPatches(
   return {
     content: out.join(''),
     patchedRanges: normalized.map(({ from, to }) => ({ from, to })),
+  };
+}
+
+export interface SnippetEditResult {
+  content: string;
+  touchedParagraphs: number[];
+  editedRanges: Array<{ from: number; to: number }>;
+  appliedCount: number;
+  /** Fraction of characters changed in the most-heavily edited paragraph (0..1+). */
+  maxParagraphChangeRatio: number;
+}
+
+/**
+ * Apply exact substring replacements inside specific 1-based paragraphs while keeping
+ * every untouched character and every untouched paragraph byte-for-byte identical.
+ * Intentionally imposes NO hard character cap so genuine multi-clause factual repairs
+ * are never blocked; use `detectAiOriginalRevert` for soft guidance.
+ */
+export function applySnippetEdits(
+  originalContent: string,
+  edits: SnippetEditItem[],
+): SnippetEditResult {
+  const blocks = parseParagraphs(originalContent);
+  if (!blocks.length) {
+    throw new Error('原文为空，无法执行局部子串替换');
+  }
+  if (!edits.length) {
+    throw new Error('替换清单 edits 不能为空');
+  }
+
+  const working = new Map<number, string>();
+  const origLenByPara = new Map<number, number>();
+  const deltaByPara = new Map<number, number>();
+
+  for (const edit of edits) {
+    const pNum = edit.paragraph;
+    if (!Number.isSafeInteger(pNum) || pNum < 1 || pNum > blocks.length) {
+      throw new Error(`局部替换段号越界：第${pNum}段（全文共 ${blocks.length} 段）`);
+    }
+    if (!edit.oldText) {
+      throw new Error(`第${pNum}段 oldText 不能为空`);
+    }
+    const baseText = working.get(pNum) ?? blocks[pNum - 1]!.text;
+    if (!origLenByPara.has(pNum)) {
+      origLenByPara.set(pNum, baseText.length);
+    }
+    const firstIdx = baseText.indexOf(edit.oldText);
+    if (firstIdx < 0) {
+      const preview = edit.oldText.length > 36 ? `${edit.oldText.slice(0, 36)}…` : edit.oldText;
+      throw new Error(
+        `第${pNum}段未找到精确匹配片段「${preview}」，请先调用 get_article_state 核对当前最新正文。`,
+      );
+    }
+    const secondIdx = baseText.indexOf(edit.oldText, firstIdx + 1);
+    if (secondIdx >= 0) {
+      const preview = edit.oldText.length > 36 ? `${edit.oldText.slice(0, 36)}…` : edit.oldText;
+      throw new Error(
+        `第${pNum}段存在多处相同片段「${preview}」，请多带前后 2–4 个字以唯一精确定位。`,
+      );
+    }
+    const nextText =
+      baseText.slice(0, firstIdx) + edit.newText + baseText.slice(firstIdx + edit.oldText.length);
+    working.set(pNum, nextText);
+    const editWeight = Math.max(edit.oldText.length, edit.newText.length);
+    deltaByPara.set(pNum, (deltaByPara.get(pNum) ?? 0) + editWeight);
+  }
+
+  const touchedParagraphs = [...working.keys()].sort((a, b) => a - b);
+  const patches: ParagraphPatchItem[] = [];
+  let maxParagraphChangeRatio = 0;
+
+  for (const pNum of touchedParagraphs) {
+    const updated = working.get(pNum)!;
+    if (!updated.trim()) {
+      throw new Error(`第${pNum}段替换后正文为空；如确需删除整段请使用 patch_paragraphs 或核对内容。`);
+    }
+    patches.push({ from: pNum, to: pNum, newText: updated });
+    const ratio = (deltaByPara.get(pNum) ?? 0) / Math.max(1, origLenByPara.get(pNum) ?? 1);
+    if (ratio > maxParagraphChangeRatio) maxParagraphChangeRatio = ratio;
+  }
+
+  const spliced = spliceParagraphPatches(originalContent, patches);
+  return {
+    content: spliced.content,
+    touchedParagraphs,
+    editedRanges: spliced.patchedRanges,
+    appliedCount: edits.length,
+    maxParagraphChangeRatio: Math.round(maxParagraphChangeRatio * 1000) / 1000,
+  };
+}
+
+export interface AiRevertWarningResult {
+  revertedParagraphs: number[];
+  warnings: string[];
+}
+
+/**
+ * Soft anti-revert detector (NEVER hard-rejects): checks whether newly edited paragraphs
+ * pasted long contiguous spans (>= 14 non-whitespace chars) verbatim from a pre-engine AI
+ * original revision that were not present in the post-engine draft.
+ */
+export function detectAiOriginalRevert(params: {
+  currentContent: string;
+  nextContent: string;
+  preEngineContent: string | null | undefined;
+  touchedParagraphs: number[];
+  minSpanChars?: number;
+}): AiRevertWarningResult {
+  const {
+    currentContent,
+    nextContent,
+    preEngineContent,
+    touchedParagraphs,
+    minSpanChars = 14,
+  } = params;
+  if (!preEngineContent || !touchedParagraphs.length) {
+    return { revertedParagraphs: [], warnings: [] };
+  }
+  const origNorm = preEngineContent.replace(/\s+/gu, '');
+  if (origNorm.length < minSpanChars) {
+    return { revertedParagraphs: [], warnings: [] };
+  }
+
+  const curDocNorm = currentContent.replace(/\s+/gu, '');
+  const nextBlocks = parseParagraphs(nextContent);
+  const revertedParagraphs: number[] = [];
+
+  for (const pNum of touchedParagraphs) {
+    const nextNorm = (nextBlocks[pNum - 1]?.text ?? '').replace(/\s+/gu, '');
+    if (nextNorm.length < minSpanChars) continue;
+
+    // Slide minSpanChars shingles over nextNorm; flag if present verbatim in pre-engine AI orig
+    // AND absent from the post-engine draft we started from.
+    let found = false;
+    for (let i = 0; i <= nextNorm.length - minSpanChars; i += 2) {
+      const span = nextNorm.slice(i, i + minSpanChars);
+      if (origNorm.includes(span) && !curDocNorm.includes(span)) {
+        found = true;
+        break;
+      }
+    }
+    if (found) revertedParagraphs.push(pNum);
+  }
+
+  if (!revertedParagraphs.length) {
+    return { revertedParagraphs: [], warnings: [] };
+  }
+  const list = revertedParagraphs.map((n) => `第${n}段`).join('、');
+  return {
+    revertedParagraphs,
+    warnings: [
+      `软提醒：${list} 引入了与引擎改写前原稿连续一致的片段（可能带回高 AI 味）。若属于缺失整句事实/因果的大修，建议紧接着仅对这 ${revertedParagraphs.length} 个已修对事实的段落调用 1 次 run_inkwash_patch 洗回全绿（将自动附带 source_reference 保真锁死）。`,
+    ],
   };
 }
 

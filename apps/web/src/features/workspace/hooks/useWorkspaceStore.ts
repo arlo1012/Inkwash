@@ -148,7 +148,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
   const [pinnedProjectIds, setPinnedProjectIds] = useState<string[]>([]);
   const pinnedRef = useRef<string[]>([]);
   const [autoRescan, setAutoRescan] = useState<AutoRescanPrefs>({
-    afterManualEdit: true,
+    afterManualEdit: false,
     afterEnginePatch: true,
   });
   const [selectedInkwashModelId, setSelectedInkwashModelId] = useState<string | undefined>(
@@ -678,7 +678,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       pinnedRef.current = prefs.pinnedProjectIds ?? [];
       setPinnedProjectIds(pinnedRef.current);
       setAutoRescan({
-        afterManualEdit: prefs.autoRescanAfterManualEdit ?? true,
+        afterManualEdit: prefs.autoRescanAfterManualEdit ?? false,
         afterEnginePatch: prefs.autoRescanAfterEnginePatch ?? true,
       });
       setSelectedInkwashModelId(prefs.selectedInkwashModelId);
@@ -769,7 +769,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       imported?: WorkspaceProject,
     ): Promise<ProjectMeta> => {
       const policy =
-        activeMetaRef.current?.defaultPolicy ?? defaultInkwashPolicy('all-green', 'llm-first');
+        activeMetaRef.current?.defaultPolicy ?? defaultInkwashPolicy('all-green', 'engine-auto');
       const meta = createProjectMeta({
         title: title.trim() || `新文稿 ${projectMetas.length + 1}`,
         sourceType: 'manual',
@@ -806,7 +806,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       syncWriteMode: 'manual' | 'auto';
     }): Promise<ProjectMeta> => {
       const policy =
-        activeMetaRef.current?.defaultPolicy ?? defaultInkwashPolicy('all-green', 'llm-first');
+        activeMetaRef.current?.defaultPolicy ?? defaultInkwashPolicy('all-green', 'engine-auto');
       const useHidden = Boolean(params.useHiddenWorkspace && params.workspaceDirHandle);
       // W05: adopt an existing companion history/config instead of overwriting it.
       const existingCfg =
@@ -891,7 +891,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       syncWriteMode: 'manual' | 'auto';
     }): Promise<ProjectMeta> => {
       const policy =
-        activeMetaRef.current?.defaultPolicy ?? defaultInkwashPolicy('all-green', 'llm-first');
+        activeMetaRef.current?.defaultPolicy ?? defaultInkwashPolicy('all-green', 'engine-auto');
       const useHidden = Boolean(params.useHiddenWorkspace && params.dirHandle);
       const existingCfg =
         useHidden && params.dirHandle ? await loadHiddenProjectConfig(params.dirHandle) : null;
@@ -1020,7 +1020,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
         }
         return;
       }
-      const policy = defaultInkwashPolicy('all-green', 'llm-first');
+      const policy = defaultInkwashPolicy('all-green', 'engine-auto');
       const blankMeta = createProjectMeta({
         title: '未命名文稿',
         sourceType: 'manual',

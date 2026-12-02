@@ -544,6 +544,130 @@ def splice_paragraph_patches(
     }
 
 
+def apply_snippet_edits(
+    original_content: str, edits: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Apply exact unique substring replacements inside targeted paragraphs.
+
+    No rigid character cap is imposed so multi-clause factual fixes are never blocked;
+    every untouched character and untouched paragraph stays byte-for-byte identical.
+    """
+    normalized_content = original_content.replace("\r\n", "\n")
+    blocks = parse_paragraphs(normalized_content)
+    if not blocks:
+        raise ValueError("原文为空，无法执行精准替换。")
+    if not edits:
+        raise ValueError("edits 不能为空。")
+
+    grouped: dict[int, list[tuple[str, str]]] = {}
+    for raw in edits:
+        if not isinstance(raw, dict):
+            raise ValueError("每条 edit 必须为 JSON 对象。")
+        p_num = int(raw["paragraph"])
+        if p_num < 1 or p_num > len(blocks):
+            raise ValueError(f"局部替换段落越界：第 {p_num} 段（当前全文共 {len(blocks)} 段）")
+        old_text = raw.get("oldText") if "oldText" in raw else raw.get("old_text")
+        new_text = raw.get("newText") if "newText" in raw else raw.get("new_text")
+        if not isinstance(old_text, str) or not old_text:
+            raise ValueError(f"第 {p_num} 段的 oldText 不能为空。")
+        if not isinstance(new_text, str):
+            raise ValueError(f"第 {p_num} 段的 newText 必须为字符串。")
+        grouped.setdefault(p_num, []).append((old_text, new_text))
+
+    patches: list[dict[str, Any]] = []
+    touched_paragraphs: list[int] = []
+    max_change_ratio = 0.0
+    applied_count = 0
+
+    for p_num in sorted(grouped.keys()):
+        orig_text = blocks[p_num - 1]["text"]
+        cur_text = orig_text
+        for old_text, new_text in grouped[p_num]:
+            first_idx = cur_text.find(old_text)
+            if first_idx < 0:
+                preview = old_text[:40]
+                raise ValueError(
+                    f"第 {p_num} 段未找到精确匹配片段：「{preview}」，请核对当前原文后重试。"
+                )
+            second_idx = cur_text.find(old_text, first_idx + max(1, len(old_text)))
+            if second_idx >= 0:
+                preview = old_text[:40]
+                raise ValueError(
+                    f"第 {p_num} 段存在多处匹配片段：「{preview}」，请在 oldText 中补充前后 2-6 字上下文以确保唯一命中。"
+                )
+            cur_text = cur_text[:first_idx] + new_text + cur_text[first_idx + len(old_text) :]
+            applied_count += 1
+        if not cur_text.strip():
+            raise ValueError(f"第 {p_num} 段替换后变为空段，已拒绝执行。")
+        if cur_text != orig_text:
+            sim = compute_text_similarity(orig_text, cur_text)
+            max_change_ratio = max(max_change_ratio, max(0.0, 1.0 - sim))
+            patches.append({"from": p_num, "to": p_num, "new_text": cur_text})
+            touched_paragraphs.append(p_num)
+
+    if not patches:
+        return {
+            "content": original_content,
+            "touched_paragraphs": [],
+            "edited_ranges": [],
+            "applied_count": applied_count,
+            "max_paragraph_change_ratio": 0.0,
+        }
+
+    spliced = splice_paragraph_patches(original_content, patches)
+    return {
+        "content": spliced["content"],
+        "touched_paragraphs": touched_paragraphs,
+        "edited_ranges": spliced["patched_ranges"],
+        "applied_count": applied_count,
+        "max_paragraph_change_ratio": round(max_change_ratio, 4),
+    }
+
+
+def detect_ai_original_revert(
+    current_content: str,
+    next_content: str,
+    pre_engine_content: str | None,
+    touched_paragraphs: list[int],
+    min_span_chars: int = 14,
+) -> dict[str, Any]:
+    """Soft anti-revert warning (never hard-rejects) when pasting verbatim spans from pre-engine AI text."""
+    if not pre_engine_content or not touched_paragraphs:
+        return {"reverted_paragraphs": [], "warnings": []}
+    orig_norm = re.sub(r"\s+", "", pre_engine_content)
+    if len(orig_norm) < min_span_chars:
+        return {"reverted_paragraphs": [], "warnings": []}
+
+    cur_doc_norm = re.sub(r"\s+", "", current_content)
+    next_blocks = parse_paragraphs(next_content)
+    reverted: list[int] = []
+    for p_num in touched_paragraphs:
+        if p_num < 1 or p_num > len(next_blocks):
+            continue
+        next_norm = re.sub(r"\s+", "", next_blocks[p_num - 1]["text"])
+        if len(next_norm) < min_span_chars:
+            continue
+        found = False
+        for i in range(0, len(next_norm) - min_span_chars + 1, 2):
+            span = next_norm[i : i + min_span_chars]
+            if span in orig_norm and span not in cur_doc_norm:
+                found = True
+                break
+        if found:
+            reverted.append(p_num)
+
+    if not reverted:
+        return {"reverted_paragraphs": [], "warnings": []}
+    para_list = "、".join(f"第{n}段" for n in reverted)
+    para_spec = ",".join(str(n) for n in reverted)
+    return {
+        "reverted_paragraphs": reverted,
+        "warnings": [
+            f"软提醒：{para_list} 引入了与引擎改写前原稿连续一致的片段（可能带回高 AI 味）。若属于缺失整句事实/因果的大修，建议确认事实 100% 准确后，仅对这 {len(reverted)} 段运行 1 次 `patch --paras {para_spec} --lock-facts` 洗回全绿。"
+        ],
+    }
+
+
 # ---------------------------------------------------------------------------
 # 3. Span Alignment & Deterministic Routing Engine (Parity with packages/core)
 # ---------------------------------------------------------------------------
@@ -712,7 +836,7 @@ def compute_routing(
 ) -> dict[str, Any]:
     """Compute deterministic routing recommendation respecting mode & target level."""
     target_level = cfg.get("target_level", "balanced")
-    inkwash_mode = cfg.get("inkwash_mode", "llm-first")
+    inkwash_mode = cfg.get("inkwash_mode", "engine-auto")
     max_llm_attempts = int(cfg.get("max_llm_attempts", 2))
     presets = cfg.get("target_levels", {})
     if target_level not in presets:
@@ -727,7 +851,7 @@ def compute_routing(
     skip_seg = float(preset["skip_threshold_segment"])
     skip_win_max = float(preset["skip_threshold_window_max"])
     target_pass_rate = float(preset["target_window_pass_rate"])
-    best_of = int(preset.get("surgical_best_of", 3))
+    best_of = int(preset.get("surgical_best_of", 4))
 
     summary = aligned["summary"]
     windows = aligned["windows"]
@@ -909,42 +1033,33 @@ def compute_routing(
             "metrics": metrics,
         }
 
-    if (
+    has_high_macro_bloat = bool(
         defect_summary
         and evaluated_paras >= 4
         and macro_bloat_ratio >= 0.3
         and macro_bloat_paras >= 4
-        and inkwash_mode != "llm-first"
-    ):
+    )
+    bloat_hint = ""
+    if has_high_macro_bloat:
         range_text = format_paragraph_ranges(macro_bloat_ranges)
-        return {
-            "route": "llm_trim_then_engine",
-            "target_met": False,
-            "policy": policy_meta,
-            "problem_spots": problem_spots,
-            "macro_bloat_paragraphs": macro_bloat_ranges,
-            "label": "两段接力（先大模型精简结构 → 再去味引擎优化句式）",
-            "reason": (
-                f"检测到明显结构性注水/旁白冗余/重复强调（{macro_bloat_paras}/{evaluated_paras} 段，"
-                f"占比 {macro_bloat_ratio * 100:.1f}%{f'，集中于 {range_text}' if range_text else ''}）。"
-            ),
-            "next_step": (
-                f"1) 先仅做结构减法（删除 {range_text or '高注水段落'} 多余动作链、旁白解释与段尾总结）；"
-                "2) 再执行 `rewrite <trimmed> --out <out>` 由去味引擎消除句式 AI 味。"
-            ),
-            "metrics": metrics,
-        }
+        bloat_hint = (
+            f"（另检测到 {macro_bloat_paras}/{evaluated_paras} 段疑似结构注水"
+            f"{f'，集中于 {range_text}' if range_text else ''}，如需大段删减也可按需先精简）"
+        )
 
-    return {
+    res: dict[str, Any] = {
         "route": "engine_direct",
         "target_met": False,
         "policy": policy_meta,
         "problem_spots": problem_spots,
         "label": "兜底直通整章去味" if fallback_prefix else "直通整章去味",
-        "reason": f"{fallback_prefix}整段 AI 概率 {seg_prob}、265 字短窗最高 {win_max}，适合由去味引擎执行整章重构与精修。",
+        "reason": f"{fallback_prefix}整段 AI 概率 {seg_prob}、265 字短窗最高 {win_max}，直接由去味引擎执行整章重构与滑窗精修{bloat_hint}。",
         "next_step": "执行 `rewrite <chapter> --out <out>` 完成整章去味与保真门禁验收。",
         "metrics": metrics,
     }
+    if has_high_macro_bloat and macro_bloat_ranges:
+        res["macro_bloat_paragraphs"] = macro_bloat_ranges
+    return res
 
 
 # ---------------------------------------------------------------------------
@@ -1600,7 +1715,7 @@ class InkwashTransport:
         )
         return resp
 
-    def surgical_batch(self, items: list[dict[str, str]], *, aggressive: bool = True) -> dict[str, Any]:
+    def surgical_batch(self, items: list[dict[str, Any]], *, aggressive: bool = True) -> dict[str, Any]:
         timeout = float(self.timeouts.get("surgical", 240))
         level_cfg = self.cfg.get("target_levels", {}).get(self.cfg.get("target_level", "balanced"), {})
         rw_cfg = self.cfg.get("rewrite_params", {})
@@ -1609,7 +1724,7 @@ class InkwashTransport:
             "temperature": float(level_cfg.get("surgical_temperature", 0.75)),
             "top_p": float(rw_cfg.get("top_p", 0.92)),
             "repetition_penalty": float(rw_cfg.get("repetition_penalty", 1.04)),
-            "best_of": int(level_cfg.get("surgical_best_of", 3)),
+            "best_of": int(level_cfg.get("surgical_best_of", 4)),
             "aggressive": aggressive,
             "return_jev_scores": True,
         }
@@ -1630,18 +1745,19 @@ class InkwashTransport:
         payload = {
             "text": text,
             "prev_context": prev_context,
-            "chunk_chars": int(rw_cfg.get("chunk_chars", 1200)),
-            "temperature": float(level_cfg.get("temperature", 0.62)),
+            "chunk_chars": int(rw_cfg.get("chunk_chars", 750)),
+            "temperature": float(level_cfg.get("temperature", 0.72)),
             "top_p": float(rw_cfg.get("top_p", 0.92)),
             "repetition_penalty": float(rw_cfg.get("repetition_penalty", 1.04)),
             "surgical_second_pass": bool(rw_cfg.get("surgical_second_pass", True)),
-            "surgical_threshold": float(level_cfg.get("surgical_threshold", 0.5)),
-            "surgical_temperature": float(level_cfg.get("surgical_temperature", 0.75)),
-            "surgical_max_rounds": int(level_cfg.get("surgical_max_rounds", 2)),
-            "surgical_best_of": int(level_cfg.get("surgical_best_of", 3)),
-            "surgical_max_blocks": int(rw_cfg.get("surgical_max_blocks", 12)),
-            "max_elapsed_sec": int(rw_cfg.get("max_elapsed_sec", 240)),
-            "coalesce_micro_paragraphs": bool(rw_cfg.get("coalesce_micro_paragraphs", True)),
+            "surgical_sliding_window": bool(rw_cfg.get("surgical_sliding_window", True)),
+            "surgical_threshold": float(level_cfg.get("surgical_threshold", 0.35)),
+            "surgical_temperature": float(level_cfg.get("surgical_temperature", 0.76)),
+            "surgical_max_rounds": int(level_cfg.get("surgical_max_rounds", 4)),
+            "surgical_best_of": int(level_cfg.get("surgical_best_of", 4)),
+            "surgical_max_blocks": int(rw_cfg.get("surgical_max_blocks", 16)),
+            "max_elapsed_sec": int(rw_cfg.get("max_elapsed_sec", 300)),
+            "coalesce_micro_paragraphs": bool(rw_cfg.get("coalesce_micro_paragraphs", False)),
             "return_jev_scores": True,
             "preserve_frontmatter": False,
         }
@@ -1803,12 +1919,32 @@ def cmd_patch(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, Any
     if len(ranges) > 12:
         raise ValueError("单次 patch 最多支持 12 个段落区间。")
 
-    items: list[dict[str, str]] = []
+    ref_blocks: list[dict[str, Any]] | None = None
+    ref_full_text: str | None = None
+    if getattr(args, "source_ref", None):
+        ref_full_text = _read_input_text(args.source_ref)
+        ref_blocks = parse_paragraphs(ref_full_text)
+    repair_notes_val = (getattr(args, "repair_notes", None) or "").strip()[:800]
+    lock_facts = bool(getattr(args, "lock_facts", False))
+
+    items: list[dict[str, Any]] = []
     for r in ranges:
         seg_text = "\n\n".join(blocks[i - 1]["text"] for i in range(r["from"], r["to"] + 1))
         prev_start = max(1, r["from"] - 2)
         prev_ctx = "\n\n".join(blocks[i - 1]["text"] for i in range(prev_start, r["from"]))[-300:]
-        items.append({"text": seg_text, "prev_context": prev_ctx})
+        item: dict[str, Any] = {"text": seg_text, "prev_context": prev_ctx}
+        src_ref: str | None = None
+        if ref_blocks is not None and r["to"] <= len(ref_blocks):
+            src_ref = "\n\n".join(ref_blocks[i - 1]["text"] for i in range(r["from"], r["to"] + 1))[:4000]
+        elif ref_full_text is not None and len(ranges) == 1:
+            src_ref = ref_full_text.strip()[:4000]
+        elif lock_facts:
+            src_ref = seg_text[:4000]
+        if src_ref:
+            item["source_reference"] = src_ref
+        if repair_notes_val:
+            item["repair_notes"] = repair_notes_val
+        items.append(item)
 
     client = InkwashTransport(cfg, meta["_api_key_secret"])
     batch_res = client.surgical_batch(items, aggressive=not args.mild)
@@ -1886,6 +2022,67 @@ def cmd_patch(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, Any
     lines = [
         f"✅ 局部精修完成（{format_paragraph_ranges(spliced['patched_ranges'])}，其余绿段逐字未动，相似度 {similarity:.4f}）",
         *(["保真提醒：" + "；".join(fidelity["summary_lines"])] if fidelity["summary_lines"] else ["保真雷达：未发现异常。"]),
+        *(
+            [f"已写入：{args.out}"]
+            if args.out
+            else ["--- 改后正文 ---", new_text]
+        ),
+    ]
+    _emit_output(payload, lines, as_json=args.json, secret=meta["_api_key_secret"])
+    return 0
+
+
+def cmd_replace_snippets(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, Any]) -> int:
+    text = _read_input_text(args.file)
+    raw_spec = args.edits.strip()
+    if raw_spec.startswith("@"):
+        spec_path = Path(raw_spec[1:]).expanduser()
+        raw_spec = spec_path.read_text(encoding="utf-8")
+    parsed_edits = json.loads(raw_spec)
+    if isinstance(parsed_edits, dict) and isinstance(parsed_edits.get("edits"), list):
+        edits = parsed_edits["edits"]
+    elif isinstance(parsed_edits, list):
+        edits = parsed_edits
+    else:
+        raise ValueError("--edits 必须为 JSON 数组或包含 edits 列表的 JSON 对象（也支持 @文件路径）。")
+
+    applied = apply_snippet_edits(text, edits)
+    new_text = applied["content"]
+    entities = [e.strip() for e in (args.entities or "").split(",") if e.strip()]
+    fidelity = compute_fidelity_diff(text, new_text, entities)
+    pre_engine_text = _read_input_text(args.orig) if args.orig else None
+    revert_check = detect_ai_original_revert(
+        text,
+        new_text,
+        pre_engine_text,
+        applied["touched_paragraphs"],
+    )
+
+    if args.out:
+        out_path = Path(args.out).expanduser()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(new_text, encoding="utf-8")
+
+    payload = {
+        "accepted": True,
+        "applied_count": applied["applied_count"],
+        "touched_paragraphs": applied["touched_paragraphs"],
+        "edited_ranges": applied["edited_ranges"],
+        "max_paragraph_change_ratio": applied["max_paragraph_change_ratio"],
+        "fidelity_diff": fidelity,
+        "ai_revert_warning": revert_check,
+        "out_file": str(args.out) if args.out else None,
+        "content": None if args.out and not args.json else new_text,
+    }
+    range_desc = (
+        format_paragraph_ranges(applied["edited_ranges"])
+        if applied["edited_ranges"]
+        else "无实质变动"
+    )
+    lines = [
+        f"✅ 局部精准替换完成（共 {applied['applied_count']} 处，涉及 {range_desc}，其余字符与段落字节级未动）",
+        *(["保真提醒：" + "；".join(fidelity["summary_lines"])] if fidelity["summary_lines"] else ["保真雷达：未发现异常。"]),
+        *(["⚠️ " + "；".join(revert_check["warnings"])] if revert_check["warnings"] else []),
         *(
             [f"已写入：{args.out}"]
             if args.out
@@ -2062,10 +2259,45 @@ def build_parser() -> argparse.ArgumentParser:
     p_patch.add_argument("--paras", required=True, help="1-based 段落号或区间，如 '3,7-9,12'")
     p_patch.add_argument("--out", default=None, help="输出文件路径")
     p_patch.add_argument("--entities", default="", help="关键人物/专名清单（逗号分隔）")
+    p_patch.add_argument(
+        "--source-ref",
+        default=None,
+        help="可选：事实 100%% 正确的保真参考文本文件（按对应段号提取为 source_reference 透传给后端锁死保真）",
+    )
+    p_patch.add_argument(
+        "--lock-facts",
+        action="store_true",
+        help="自动将输入文件对应段本身作为 source_reference 透传（适用于助手刚把 1-3 段事实修对后的定点洗味）",
+    )
+    p_patch.add_argument(
+        "--repair-notes",
+        default=None,
+        help="可选：附加保真纠偏提示（<=800 字，仅强化防丢，不可替代先修对输入段落事实）",
+    )
     p_patch.add_argument("--mild", action="store_true", help="关闭强打散 aggressive")
     p_patch.add_argument("--force-engine", action="store_true", help="无视 llm-only 限制强制调引擎")
     p_patch.add_argument("--no-guard", action="store_true", help="不因本地保真拦截而中止输出")
     p_patch.set_defaults(func=cmd_patch)
+
+    p_snip = sub.add_parser(
+        "replace-snippets",
+        parents=[common],
+        help="在指定段内做精确子串替换（不设死字数限制，其余字符字节级不动）",
+    )
+    p_snip.add_argument("file", help="单章文本文件路径，或 '-' 从标准输入读取")
+    p_snip.add_argument(
+        "--edits",
+        required=True,
+        help='JSON 数组或 @文件路径，每项含 {"paragraph": N, "oldText": "...", "newText": "..."}',
+    )
+    p_snip.add_argument("--out", default=None, help="输出文件路径")
+    p_snip.add_argument(
+        "--orig",
+        default=None,
+        help="可选：引擎改写前的原稿路径，用于输出大段回贴高 AI 味原稿时的软提醒（不拦截）",
+    )
+    p_snip.add_argument("--entities", default="", help="关键人物/专名清单（逗号分隔）")
+    p_snip.set_defaults(func=cmd_replace_snippets)
 
     p_rw = sub.add_parser("rewrite", parents=[common], help="调用整章去味引擎改写单章并验收")
     p_rw.add_argument("file", help="单章文本文件路径，或 '-' 从标准输入读取")

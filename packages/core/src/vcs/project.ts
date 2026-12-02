@@ -135,7 +135,7 @@ export function createProjectMeta(params: {
     useHiddenWorkspace: params.useHiddenWorkspace ?? false,
     hiddenWorkspaceDirName: sanitizeHiddenDirName(params.hiddenWorkspaceDirName),
     syncWriteMode: params.syncWriteMode ?? 'manual',
-    defaultPolicy: params.defaultPolicy ?? defaultInkwashPolicy('all-green', 'llm-first'),
+    defaultPolicy: params.defaultPolicy ?? defaultInkwashPolicy('all-green', 'engine-auto'),
     sharedEntities: (params.sharedEntities ?? [])
       .map((item) => sanitizeEntityName(item).slice(0, 80))
       .filter(Boolean),
