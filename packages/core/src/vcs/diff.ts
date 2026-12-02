@@ -50,7 +50,9 @@ export interface ArticleDiffResult {
   fidelityDiff: FidelityDiff;
 }
 
-function paragraphScoreMap(
+export const GREEN_PARAGRAPH_AI_THRESHOLD = 0.2;
+
+export function getParagraphScoreMap(
   report: ScanReport | null,
 ): Map<number, { aiProb: number; categories: string[] }> {
   const map = new Map<number, { aiProb: number; categories: string[] }>();
@@ -77,6 +79,22 @@ function paragraphScoreMap(
     }
   }
   return map;
+}
+
+/**
+ * Returns true when an edited diff hunk caused a severe AI-score regression
+ * (e.g. turning an already-green paragraph < 0.20 into yellow/red >= 0.35, or surging +0.35 to >= 0.45).
+ */
+export function isHunkJevRegressed(hunk: ParagraphDiffHunk): boolean {
+  if (hunk.status === 'unchanged') return false;
+  if (hunk.aiProbBefore === null || hunk.aiProbAfter === null) return false;
+  if (hunk.aiProbBefore < GREEN_PARAGRAPH_AI_THRESHOLD && hunk.aiProbAfter >= 0.35) return true;
+  if (hunk.aiProbAfter - hunk.aiProbBefore >= 0.35 && hunk.aiProbAfter >= 0.45) return true;
+  return false;
+}
+
+export function findRegressedDiffHunks(diff: ArticleDiffResult): ParagraphDiffHunk[] {
+  return diff.hunks.filter(isHunkJevRegressed);
 }
 
 function buildCharTokens(before: string, after: string): InlineDiffToken[] {
@@ -109,8 +127,8 @@ export function computeArticleDiff(
   const baseParas = parseParagraphs(base.content);
   const targetParas = parseParagraphs(target.content);
 
-  const baseScores = paragraphScoreMap(base.scanReport);
-  const targetScores = paragraphScoreMap(target.scanReport);
+  const baseScores = getParagraphScoreMap(base.scanReport);
+  const targetScores = getParagraphScoreMap(target.scanReport);
 
   const rawChanges = diffArrays(
     baseParas.map((p) => p.text),
@@ -422,6 +440,42 @@ export function applyHunkRevert(diff: ArticleDiffResult, revertHunkIds: string[]
   }
   chunks.push(target.slice(cursor));
   return chunks.join('');
+}
+
+/**
+ * Reverts the requested 1-based paragraph numbers in `target` back to their exact text in `base`,
+ * keeping every other paragraph in `target` byte-for-byte untouched.
+ */
+export function revertParagraphsFromRevision(
+  base: RevisionNode,
+  target: RevisionNode,
+  targetParagraphs: readonly number[],
+): { content: string; revertedNumbers: number[]; matchedHunkIds: string[] } {
+  const targetSet = new Set(targetParagraphs.filter((n) => Number.isSafeInteger(n) && n >= 1));
+  if (targetSet.size === 0) {
+    return { content: target.content, revertedNumbers: [], matchedHunkIds: [] };
+  }
+  const diff = computeArticleDiff(base, target);
+  const matchedHunkIds: string[] = [];
+  const revertedNumbers: number[] = [];
+  for (const hunk of diff.hunks) {
+    if (
+      hunk.status !== 'unchanged' &&
+      hunk.targetParagraphNumber !== null &&
+      targetSet.has(hunk.targetParagraphNumber)
+    ) {
+      matchedHunkIds.push(hunk.id);
+      revertedNumbers.push(hunk.targetParagraphNumber);
+    }
+  }
+  if (matchedHunkIds.length === 0) {
+    return { content: target.content, revertedNumbers: [], matchedHunkIds: [] };
+  }
+  return {
+    content: applyHunkRevert(diff, matchedHunkIds),
+    revertedNumbers: [...new Set(revertedNumbers)].sort((a, b) => a - b),
+    matchedHunkIds,
+  };
 }
 
 function paragraphSourceRange(

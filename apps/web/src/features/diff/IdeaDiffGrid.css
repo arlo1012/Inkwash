@@ -10,14 +10,14 @@
 
 .inkwash-diff-frame {
   border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: 12px;
   overflow: hidden;
   background-color: var(--color-background-surface);
 }
 
 .inkwash-diff-split-header {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1fr);
   border-bottom: 1px solid var(--color-border);
   background-color: var(--color-background-muted);
   font-size: 13.5px;
@@ -47,7 +47,7 @@
 
 .inkwash-diff-split-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1fr);
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -61,6 +61,11 @@
   outline-offset: -2px;
 }
 
+.inkwash-diff-split-row[data-regressed='true'],
+.inkwash-diff-unified-row[data-regressed='true'] {
+  box-shadow: inset 3px 0 0 #dc2626;
+}
+
 .inkwash-diff-side-pane {
   display: flex;
   min-width: 0;
@@ -68,24 +73,28 @@
 }
 
 .inkwash-diff-side-pane[data-status='modified'] {
-  background-color: rgba(59, 130, 246, 0.055);
+  background-color: color-mix(in oklab, #3b82f6 6%, var(--color-background-surface));
+}
+
+.inkwash-diff-side-pane[data-side='target'][data-regressed='true'] {
+  background-color: color-mix(in oklab, #dc2626 9%, var(--color-background-surface));
 }
 
 .inkwash-diff-side-pane[data-side='base'][data-status='removed'] {
-  background-color: rgba(220, 38, 38, 0.075);
+  background-color: color-mix(in oklab, #dc2626 8%, var(--color-background-surface));
 }
 
 .inkwash-diff-side-pane[data-side='target'][data-status='added'] {
-  background-color: rgba(22, 163, 74, 0.075);
+  background-color: color-mix(in oklab, #16a34a 8%, var(--color-background-surface));
 }
 
 .inkwash-diff-line-no {
-  width: 54px;
+  width: 60px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 4px;
+  gap: 5px;
   padding: 12px 8px;
   border-right: 1px solid var(--color-border);
   background-color: var(--color-background-muted);
@@ -97,11 +106,45 @@
 }
 
 .inkwash-diff-score {
-  font-size: 11.5px;
-  padding: 1px 4px;
-  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 5px;
   background-color: var(--color-background-surface);
   border: 1px solid var(--color-border);
+}
+
+.inkwash-diff-score[data-tone='green'] {
+  color: #16a34a;
+  border-color: color-mix(in oklab, #16a34a 45%, var(--color-border));
+  background-color: color-mix(in oklab, #16a34a 11%, var(--color-background-surface));
+}
+
+.inkwash-diff-score[data-tone='warn'] {
+  color: #d97706;
+  border-color: color-mix(in oklab, #d97706 48%, var(--color-border));
+  background-color: color-mix(in oklab, #d97706 11%, var(--color-background-surface));
+}
+
+.inkwash-diff-score[data-tone='danger'] {
+  color: #dc2626;
+  border-color: color-mix(in oklab, #dc2626 52%, var(--color-border));
+  background-color: color-mix(in oklab, #dc2626 12%, var(--color-background-surface));
+}
+
+.inkwash-diff-regress-tag {
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: #ffffff;
+  background-color: #dc2626;
+}
+
+.inkwash-diff-regress-inline {
+  margin-bottom: 6px;
 }
 
 .inkwash-diff-cell-body {
@@ -114,21 +157,25 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding-top: 8px;
+  padding-top: 10px;
   border-inline: 1px solid var(--color-border);
   background-color: var(--color-background-muted);
 }
 
 .inkwash-diff-center-gutter[data-status='modified'] {
-  background-color: rgba(59, 130, 246, 0.14);
+  background-color: color-mix(in oklab, #3b82f6 14%, var(--color-background-muted));
 }
 
 .inkwash-diff-center-gutter[data-status='added'] {
-  background-color: rgba(22, 163, 74, 0.14);
+  background-color: color-mix(in oklab, #16a34a 14%, var(--color-background-muted));
 }
 
 .inkwash-diff-center-gutter[data-status='removed'] {
-  background-color: rgba(220, 38, 38, 0.14);
+  background-color: color-mix(in oklab, #dc2626 14%, var(--color-background-muted));
+}
+
+.inkwash-diff-center-gutter[data-regressed='true'] {
+  background-color: color-mix(in oklab, #dc2626 20%, var(--color-background-muted));
 }
 
 .inkwash-diff-placeholder-hatch {
@@ -159,15 +206,19 @@
 }
 
 .inkwash-diff-unified-row[data-status='modified'] {
-  background-color: rgba(59, 130, 246, 0.055);
+  background-color: color-mix(in oklab, #3b82f6 6%, var(--color-background-surface));
 }
 
 .inkwash-diff-unified-row[data-status='added'] {
-  background-color: rgba(22, 163, 74, 0.07);
+  background-color: color-mix(in oklab, #16a34a 7%, var(--color-background-surface));
 }
 
 .inkwash-diff-unified-row[data-status='removed'] {
-  background-color: rgba(220, 38, 38, 0.07);
+  background-color: color-mix(in oklab, #dc2626 7%, var(--color-background-surface));
+}
+
+.inkwash-diff-unified-row[data-regressed='true'] {
+  background-color: color-mix(in oklab, #dc2626 10%, var(--color-background-surface));
 }
 
 .inkwash-diff-gutter-nums {
@@ -184,7 +235,7 @@
 }
 
 .inkwash-diff-unified-action {
-  width: 44px;
+  width: 48px;
   flex-shrink: 0;
   display: flex;
   align-items: flex-start;
@@ -196,7 +247,7 @@
   padding: 40px 24px;
   text-align: center;
   border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: 12px;
   background-color: var(--color-background-surface);
 }
 
@@ -217,7 +268,7 @@
 }
 
 .inkwash-diff-ins {
-  background-color: rgba(22, 163, 74, 0.2);
+  background-color: rgba(22, 163, 74, 0.22);
   color: inherit;
   border-radius: 3px;
   padding: 0 1px;
@@ -225,10 +276,22 @@
 }
 
 .inkwash-diff-del {
-  background-color: rgba(220, 38, 38, 0.18);
+  background-color: rgba(220, 38, 38, 0.2);
   color: inherit;
   border-radius: 3px;
   padding: 0 1px;
   text-decoration: line-through;
-  text-decoration-color: rgba(220, 38, 38, 0.65);
+  text-decoration-color: rgba(220, 38, 38, 0.72);
+}
+
+@media (forced-colors: active) {
+  .inkwash-diff-split-row[data-regressed='true'],
+  .inkwash-diff-unified-row[data-regressed='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .inkwash-diff-score,
+  .inkwash-diff-regress-tag {
+    border: 1px solid CanvasText;
+  }
 }

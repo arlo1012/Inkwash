@@ -58,6 +58,7 @@ describe('Agent runtime guardrails & step-approval loop', () => {
       scan_article: vi.fn(),
       patch_paragraphs: vi.fn(),
       replace_snippets: vi.fn(),
+      revert_paragraphs: vi.fn(),
       replace_article: vi.fn(),
       run_inkwash_rewrite: rewriteSpy,
       run_inkwash_patch: vi.fn(),
@@ -107,6 +108,7 @@ describe('Agent runtime guardrails & step-approval loop', () => {
       scan_article: vi.fn(),
       patch_paragraphs: patchSpy,
       replace_snippets: vi.fn(),
+      revert_paragraphs: vi.fn(),
       replace_article: vi.fn(),
       run_inkwash_rewrite: vi.fn(),
       run_inkwash_patch: vi.fn(),
@@ -149,6 +151,7 @@ function successfulExecutor(): AgentToolExecutor {
     scan_article: vi.fn().mockResolvedValue(outcome),
     patch_paragraphs: vi.fn().mockResolvedValue(outcome),
     replace_snippets: vi.fn().mockResolvedValue(outcome),
+    revert_paragraphs: vi.fn().mockResolvedValue(outcome),
     replace_article: vi.fn().mockResolvedValue(outcome),
     run_inkwash_rewrite: vi.fn().mockResolvedValue(outcome),
     run_inkwash_patch: vi.fn().mockResolvedValue(outcome),
@@ -171,6 +174,13 @@ describe('Agent execution scope and per-step context', () => {
       args: {
         edits: [{ paragraph: 2, oldText: '第二段', newText: '修改段' }],
         summary: '精准替换',
+      },
+    },
+    {
+      name: 'revert_paragraphs' as const,
+      args: {
+        paragraphs: [2],
+        summary: '复原第二段',
       },
     },
     { name: 'run_inkwash_patch' as const, args: { segments: [{ from: 2 }] } },
@@ -699,5 +709,57 @@ describe('Agent baseline refresh and approval defaults', () => {
       allowedParagraphs: [2, 3, 4, 6],
       baseRevisionId: project.headRevisionId,
     });
+  });
+
+  it('exposes revert_paragraphs across modes and validates allowGreenRewrite on patch_paragraphs', async () => {
+    expect(getAgentToolSpecs('llm-only').some((t) => t.name === 'revert_paragraphs')).toBe(true);
+    expect(getAgentToolSpecs('engine-auto').some((t) => t.name === 'revert_paragraphs')).toBe(true);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce(
+        toolResponse([
+          {
+            name: 'revert_paragraphs',
+            args: { paragraphs: [2], targetRevisionId: 'rev_base', summary: '复原退化第2段' },
+          },
+          {
+            name: 'patch_paragraphs',
+            args: {
+              patches: [{ from: 2, newText: '明确允许重写绿段的新正文。' }],
+              summary: '补全整句核心事实',
+              allowGreenRewrite: true,
+            },
+          },
+        ]),
+      ),
+    );
+    const project = createWorkspaceProject({
+      title: '复原与绿段锁',
+      initialContent: '第一段。\n\n第二段。',
+    });
+    const executor = successfulExecutor();
+    const turn = await runAgentTurn({
+      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      getProject: () => project,
+      history: [],
+      userMessage: '复原第2段',
+      executionMode: 'auto',
+      scope: { allowedParagraphs: [2], baseRevisionId: project.headRevisionId },
+      maxLoopSteps: 1,
+      executor,
+      onTurnUpdate: () => undefined,
+    });
+
+    expect(turn.toolCalls[0]?.status).toBe('succeeded');
+    expect(turn.toolCalls[1]?.status).toBe('succeeded');
+    expect(executor.revert_paragraphs).toHaveBeenCalledWith(
+      { paragraphs: [2], targetRevisionId: 'rev_base', summary: '复原退化第2段' },
+      expect.anything(),
+    );
+    expect(executor.patch_paragraphs).toHaveBeenCalledWith(
+      expect.objectContaining({ allowGreenRewrite: true }),
+      expect.anything(),
+    );
   });
 });

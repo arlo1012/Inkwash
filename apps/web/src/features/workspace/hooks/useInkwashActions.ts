@@ -363,6 +363,7 @@ export function useInkwashActions(params: {
           const patches: Array<{ from: number; to: number; newText: string }> = [];
           const skippedReasons: string[] = [];
           const stalledRanges: string[] = [];
+          const regressedRanges: string[] = [];
           normalizedRanges.forEach((range, i) => {
             const origSeg = items[i]!.text.trim();
             const entry = byIndex.get(i);
@@ -377,6 +378,17 @@ export function useInkwashActions(params: {
               return;
             }
             const sim = entry?.sim ?? computeTextSimilarity(origSeg, candText);
+            const beforeAi = entry?.beforeAi;
+            const afterAi = entry?.afterAi;
+            const regressed =
+              typeof beforeAi === 'number' &&
+              typeof afterAi === 'number' &&
+              ((beforeAi < 0.2 && afterAi >= 0.25) ||
+                (afterAi > beforeAi + 0.03 && afterAi >= 0.2));
+            if (regressed) {
+              regressedRanges.push(`${label}(${beforeAi.toFixed(2)}→${afterAi.toFixed(2)})`);
+              return;
+            }
             const unchanged =
               candText.replace(/\s+/gu, '') === origSeg.replace(/\s+/gu, '') ||
               (sim >= 0.97 &&
@@ -392,17 +404,20 @@ export function useInkwashActions(params: {
 
           const rangeText = formatParagraphRanges(normalizedRanges);
           if (patches.length === 0) {
+            const regressMsg = regressedRanges.length
+              ? `不退化守卫已拦截 JEV 反升选区并保留原稿：${regressedRanges.join('、')}`
+              : '';
             const stallMsg = stalledRanges.length
               ? `选区 ${stalledRanges.join('、')} 在严格保真与对白约束下未能生成更优句式（可能为高密度短对话或需先精简结构）`
               : '';
             const skipMsg = skippedReasons.length ? `守卫拦截：${skippedReasons.join('；')}` : '';
-            const combined = [stallMsg, skipMsg].filter(Boolean).join('；');
+            const combined = [regressMsg, stallMsg, skipMsg].filter(Boolean).join('；');
             return {
               ok: false,
               summary: `局部精修未产生有效改动：${combined}`,
               notes: [
                 `局部精修未覆盖工作稿（${combined}）。`,
-                '【防死循环熔断提示】请勿对上述未变化段落再次重复调用 run_inkwash_patch；若确需压分，请改用 patch_paragraphs 手动合并过碎单句/删减冗余动作解释，或直接保留当前自然对白交由作者定稿。',
+                '【防死循环熔断提示】请勿对上述未变化或已拦退化段落再次重复调用 run_inkwash_patch；若原段本就已绿请直接保留，或仅对极小硬伤使用 replace_snippets 原地修正。',
               ].join('\n'),
               revisionId: null,
             };
@@ -421,6 +436,9 @@ export function useInkwashActions(params: {
               fidelityDiff,
               warnings: [
                 ...(skippedReasons.length ? [`跳过退化段：${skippedReasons.join('；')}`] : []),
+                ...(regressedRanges.length
+                  ? [`不退化守卫已拦截并保留原段：${regressedRanges.join('、')}`]
+                  : []),
                 ...(stalledRanges.length
                   ? [`保真无变动选区（勿重复调用 run_inkwash_patch）：${stalledRanges.join('、')}`]
                   : []),
@@ -454,6 +472,9 @@ export function useInkwashActions(params: {
                 ]
               : []),
             ...(skippedReasons.length ? [`跳过退化段：${skippedReasons.join('；')}`] : []),
+            ...(regressedRanges.length
+              ? [`不退化守卫已拦截并保留原段：${regressedRanges.join('、')}`]
+              : []),
             ...(stalledRanges.length
               ? [`保真无变动选区（勿重复调用 run_inkwash_patch）：${stalledRanges.join('、')}`]
               : []),

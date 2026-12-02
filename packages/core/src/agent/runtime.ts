@@ -12,6 +12,7 @@ import {
   PatchParagraphsArgsSchema,
   ReplaceArticleArgsSchema,
   ReplaceSnippetsArgsSchema,
+  RevertParagraphsArgsSchema,
   RunInkwashPatchArgsSchema,
   RunInkwashRewriteArgsSchema,
   ScanArticleArgsSchema,
@@ -59,6 +60,10 @@ export interface AgentToolExecutor {
     args: ReturnType<typeof ReplaceSnippetsArgsSchema.parse>,
     ctx: AgentToolContext,
   ) => Promise<ToolExecutionOutcome>;
+  revert_paragraphs: (
+    args: ReturnType<typeof RevertParagraphsArgsSchema.parse>,
+    ctx: AgentToolContext,
+  ) => Promise<ToolExecutionOutcome>;
   replace_article: (
     args: ReturnType<typeof ReplaceArticleArgsSchema.parse>,
     ctx: AgentToolContext,
@@ -98,6 +103,7 @@ export interface AgentRunOptions {
 const MUTATING_OR_GPU_TOOLS = new Set<AgentToolName>([
   'patch_paragraphs',
   'replace_snippets',
+  'revert_paragraphs',
   'replace_article',
   'run_inkwash_rewrite',
   'run_inkwash_patch',
@@ -120,6 +126,8 @@ function parseAndValidateArgs(name: AgentToolName, rawJson: string): unknown {
       return PatchParagraphsArgsSchema.parse(raw);
     case 'replace_snippets':
       return ReplaceSnippetsArgsSchema.parse(raw);
+    case 'revert_paragraphs':
+      return RevertParagraphsArgsSchema.parse(raw);
     case 'replace_article':
       return ReplaceArticleArgsSchema.parse(raw);
     case 'run_inkwash_rewrite':
@@ -198,9 +206,14 @@ function scopeRejection(
             from: edit.paragraph,
             to: edit.paragraph,
           }))
-        : name === 'run_inkwash_patch'
-          ? (args as ReturnType<typeof RunInkwashPatchArgsSchema.parse>).segments
-          : [];
+        : name === 'revert_paragraphs'
+          ? (args as ReturnType<typeof RevertParagraphsArgsSchema.parse>).paragraphs.map((p) => ({
+              from: p,
+              to: p,
+            }))
+          : name === 'run_inkwash_patch'
+            ? (args as ReturnType<typeof RunInkwashPatchArgsSchema.parse>).segments
+            : [];
   const allowed = new Set(scope.allowedParagraphs);
   const allowedLabel = scope.allowedParagraphs.length
     ? formatParagraphRanges(mergeParagraphNumbers(scope.allowedParagraphs))
@@ -522,6 +535,12 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
           case 'replace_snippets':
             outcome = await executor.replace_snippets(
               validatedArgs as ReturnType<typeof ReplaceSnippetsArgsSchema.parse>,
+              toolContext,
+            );
+            break;
+          case 'revert_paragraphs':
+            outcome = await executor.revert_paragraphs(
+              validatedArgs as ReturnType<typeof RevertParagraphsArgsSchema.parse>,
               toolContext,
             );
             break;

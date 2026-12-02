@@ -6,7 +6,13 @@ import {
   getHeadRevision,
   validateProjectDag,
 } from './dag.js';
-import { applyHunkRevert, computeArticleDiff } from './diff.js';
+import {
+  applyHunkRevert,
+  computeArticleDiff,
+  findRegressedDiffHunks,
+  isHunkJevRegressed,
+  revertParagraphsFromRevision,
+} from './diff.js';
 import {
   buildDocumentKey,
   computeLosslessFingerprint,
@@ -254,5 +260,116 @@ describe('lossless document edits and history safety', () => {
     );
     expect(hiddenDocStorageId('chapters\\01.md')).not.toBe(hiddenDocStorageId('chapters/01.md'));
     expect(buildDocumentKey('p', '/章.md')).not.toBe(buildDocumentKey('p', '章.md'));
+  });
+
+  it('detects green-to-red JEV regression hunks and reverts only the regressed paragraph byte-for-byte', () => {
+    const baseProj = createWorkspaceProject({
+      title: '绿段回归',
+      initialContent:
+        '第一段正常改动前。\n\n正当陆维发呆的时候，三束强光从天空中照射下来。\n\n第三段保持不变。',
+    });
+    const baseRev = {
+      ...getHeadRevision(baseProj),
+      scanReport: {
+        scannedAt: new Date().toISOString(),
+        totalParagraphs: 3,
+        summary: {
+          chars: 40,
+          segmentAiProb: 0.02,
+          segmentAiMax: 0.02,
+          speakerErrorProb: null,
+          sentLenMedian: null,
+          sentLenStd: null,
+          windowCount: 1,
+          windowAvgAiProb: 0.01,
+          windowMaxAiProb: 0.01,
+          windowPassRateLt05: 1,
+        },
+        windows: [],
+        paragraphs: [
+          {
+            paraIndex: 1,
+            aiProb: 0.85,
+            topCategory: 'formal_register',
+            topCategoryLabel: '表达生硬',
+            topCategoryProb: 0.85,
+            aligned: true,
+            paragraphs: [1],
+            range: { from: 1 },
+            preview: '',
+          },
+          {
+            paraIndex: 2,
+            aiProb: 0.01,
+            topCategory: 'none',
+            topCategoryLabel: '无明显问题',
+            topCategoryProb: 0.01,
+            aligned: true,
+            paragraphs: [2],
+            range: { from: 2 },
+            preview: '',
+          },
+        ],
+        speakerHotspots: [],
+        defectSummary: null,
+        routing: {
+          route: 'keep' as const,
+          targetMet: true,
+          policy: {
+            targetLevel: 'all-green' as const,
+            targetLevelLabel: '全绿',
+            inkwashMode: 'engine-auto' as const,
+            inkwashModeLabel: '引擎直出',
+            maxLlmAttempts: 2,
+            attempt: 0,
+            thresholds: {
+              skipThresholdSegment: 0.08,
+              skipThresholdWindowMax: 0.18,
+              targetWindowPassRate: 1,
+            },
+          },
+          problemSpots: [],
+          label: '达标',
+          reason: '',
+          nextStep: '',
+          metrics: {
+            segProb: 0.02,
+            winMax: 0.01,
+            hotWindowCount: 0,
+            windowPassRateAtTarget: 1,
+            macroBloatRatio: 0,
+            macroBloatParagraphs: 0,
+          },
+        },
+      },
+    };
+    const nextCommit = commitRevision(baseProj, {
+      content:
+        '第一段正常改好后。\n\n三道惨白的光柱劈开雨幕，就在这时一点冰凉触感贴上锁骨。\n\n第三段保持不变。',
+      actor: 'agent-verify',
+      message: '助手改写',
+    });
+    const targetRev = {
+      ...nextCommit.revision,
+      scanReport: {
+        ...baseRev.scanReport,
+        paragraphs: [
+          { ...baseRev.scanReport.paragraphs[0]!, aiProb: 0.12 },
+          { ...baseRev.scanReport.paragraphs[1]!, aiProb: 1.0 },
+        ],
+      },
+    };
+
+    const diff = computeArticleDiff(baseRev, targetRev);
+    const regressed = findRegressedDiffHunks(diff);
+    expect(regressed).toHaveLength(1);
+    expect(regressed[0]?.targetParagraphNumber).toBe(2);
+    expect(isHunkJevRegressed(regressed[0]!)).toBe(true);
+
+    const restored = revertParagraphsFromRevision(baseRev, targetRev, [2]);
+    expect(restored.revertedNumbers).toEqual([2]);
+    expect(restored.content).toBe(
+      '第一段正常改好后。\n\n正当陆维发呆的时候，三束强光从天空中照射下来。\n\n第三段保持不变。',
+    );
   });
 });

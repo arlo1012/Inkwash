@@ -32,20 +32,40 @@ function buildPreview(
     return [{ label: '参数', note: call.argsJson }];
   }
   if (call.name === 'replace_snippets' && Array.isArray(args.edits)) {
-    return (
-      args.edits as Array<{ paragraph?: number; oldText?: string; newText?: string }>
-    ).map((edit, idx) => {
-      const paragraph = Number(edit.paragraph ?? 0);
-      const newText = String(edit.newText ?? '');
-      return {
-        label: paragraph > 0 ? `第 ${paragraph} 段 · 替换 #${idx + 1}` : `替换 #${idx + 1}`,
-        before: String(edit.oldText ?? ''),
-        after: newText === '' ? '（删除该片段）' : newText,
-        ...(idx === 0 && typeof args.summary === 'string' && args.summary.trim()
-          ? { note: args.summary.trim() }
-          : {}),
-      };
-    });
+    return (args.edits as Array<{ paragraph?: number; oldText?: string; newText?: string }>).map(
+      (edit, idx) => {
+        const paragraph = Number(edit.paragraph ?? 0);
+        const newText = String(edit.newText ?? '');
+        return {
+          label: paragraph > 0 ? `第 ${paragraph} 段 · 替换 #${idx + 1}` : `替换 #${idx + 1}`,
+          before: String(edit.oldText ?? ''),
+          after: newText === '' ? '（删除该片段）' : newText,
+          ...(idx === 0 && typeof args.summary === 'string' && args.summary.trim()
+            ? { note: args.summary.trim() }
+            : {}),
+        };
+      },
+    );
+  }
+  if (call.name === 'revert_paragraphs' && Array.isArray(args.paragraphs)) {
+    const nums = (args.paragraphs as unknown[])
+      .map((n) => Number(n))
+      .filter((n) => Number.isSafeInteger(n) && n >= 1)
+      .sort((a, b) => a - b);
+    return [
+      {
+        label: nums.length ? `复原第 ${nums.join('、')} 段` : '按段复原历史版本',
+        before: nums.length ? nums.map((n) => `[P${n}] ${getOriginalText(n, n)}`).join('\n\n') : '',
+        note: [
+          typeof args.summary === 'string' && args.summary.trim() ? args.summary.trim() : null,
+          typeof args.targetRevisionId === 'string' && args.targetRevisionId.trim()
+            ? `目标版本：${args.targetRevisionId.trim()}`
+            : '目标版本：自动匹配最近更优/改前祖先版本',
+        ]
+          .filter(Boolean)
+          .join('；'),
+      },
+    ];
   }
   if (call.name === 'patch_paragraphs' && Array.isArray(args.patches)) {
     return (args.patches as Array<{ from?: number; to?: number; newText?: string }>).map((p) => {

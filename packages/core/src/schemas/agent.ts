@@ -9,6 +9,7 @@ export const AgentToolNameSchema = z.enum([
   'scan_article',
   'replace_snippets',
   'patch_paragraphs',
+  'revert_paragraphs',
   'replace_article',
   'run_inkwash_rewrite',
   'run_inkwash_patch',
@@ -62,8 +63,16 @@ export const PatchParagraphsArgsSchema = z.object({
   patches: z.array(ParagraphPatchItemSchema).min(1).max(30),
   summary: z.string().min(1).max(200),
   kind: z.enum(['self-fix', 'verify-fix', 'trim']).default('self-fix'),
+  allowGreenRewrite: z.boolean().default(false),
 });
 export type PatchParagraphsArgs = z.infer<typeof PatchParagraphsArgsSchema>;
+
+export const RevertParagraphsArgsSchema = z.object({
+  paragraphs: z.array(z.number().int().min(1)).min(1).max(30),
+  targetRevisionId: z.string().min(1).max(80).optional(),
+  summary: z.string().min(1).max(200),
+});
+export type RevertParagraphsArgs = z.infer<typeof RevertParagraphsArgsSchema>;
 
 export const ReplaceArticleArgsSchema = z.object({
   content: z

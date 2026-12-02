@@ -124,6 +124,36 @@ export function getAgentToolSpecs(inkwashMode: InkwashMode): LlmToolSpec[] {
             description:
               '修改性质：self-fix(按问题点自改) / verify-fix(保真硬伤修复) / trim(结构减法)',
           },
+          allowGreenRewrite: {
+            type: 'boolean',
+            description:
+              '默认 false（对 aiProb < 0.20 的已过检绿段默认拦截整段覆写，强制改用 replace_snippets 最小修词）；仅当该绿段确属整句情节缺失或因果崩坏不得不整段重写时显式设为 true，改后须复扫并在退化时立即复原或单段调用 run_inkwash_patch 洗回绿段。',
+          },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'revert_paragraphs',
+      description:
+        '将指定的一个或多个段落从历史版本字节级一键复原（默认自动回退到最近一个更优/改前的祖先版本，或通过 targetRevisionId 精确指定），其余段落保持最新改动不变。当改后复扫发现某段从绿段退化为高 AI 味红段（如 0.01→1.00）时，应立刻调用本工具撤销过度改写，再改用 replace_snippets 仅替换出错词句。',
+      parameters: {
+        type: 'object',
+        required: ['paragraphs', 'summary'],
+        properties: {
+          paragraphs: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 30,
+            items: { type: 'integer', minimum: 1 },
+            description: '需要复原的当前正文 1-based 段号列表',
+          },
+          targetRevisionId: {
+            type: 'string',
+            description:
+              '可选：要恢复自的历史版本 ID（如告警给出的基准版本 ID）；省略则自动回退到最近更优/改前祖先版本',
+          },
+          summary: { type: 'string', description: '简明复原原因说明' },
         },
         additionalProperties: false,
       },
@@ -199,7 +229,8 @@ export function getAgentToolSpecs(inkwashMode: InkwashMode): LlmToolSpec[] {
                 },
                 additionalProperties: false,
               },
-              description: '需要并行精修/洗味的非重叠段落范围列表（中/大硬伤洗味仅限刚修过事实的 1..3 段）',
+              description:
+                '需要并行精修/洗味的非重叠段落范围列表（中/大硬伤洗味仅限刚修过事实的 1..3 段）',
             },
             aggressive: {
               type: 'boolean',

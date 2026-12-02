@@ -2,15 +2,20 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import {
   applySnippetEdits,
   commitRevision,
+  computeArticleDiff,
   computeFidelityDiff,
   detectAiOriginalRevert,
+  findRegressedDiffHunks,
   formatNumberedParagraphs,
   formatParagraphRanges,
   formatScanFeedbackForAgent,
   getHeadRevision,
+  getParagraphScoreMap,
+  GREEN_PARAGRAPH_AI_THRESHOLD,
   mergeParagraphNumbers,
   parseParagraphs,
   resolveScopeToHead,
+  revertParagraphsFromRevision,
   runAgentTurn,
   spliceParagraphPatches,
   type AgentExecutionMode,
@@ -369,11 +374,65 @@ export function useAgentLoop(params: {
             const afterScanDoc = await resolveScopedDoc();
             const activeScope = afterScanDoc ? syncScopeToDoc(afterScanDoc) : latestScope;
             const scanFeedback = formatScanFeedbackForAgent(report);
+            const extras: string[] = [];
+
+            if (afterScanDoc) {
+              const updatedHead = getHeadRevision(afterScanDoc);
+              const visited = new Set<string>([updatedHead.id]);
+              let anc = updatedHead.parentId
+                ? afterScanDoc.revisions[updatedHead.parentId]
+                : undefined;
+              let prevScanned: RevisionNode | null = null;
+              for (let depth = 0; depth < 8 && anc; depth += 1) {
+                if (visited.has(anc.id)) break;
+                visited.add(anc.id);
+                if (anc.scanReport && anc.content !== updatedHead.content) {
+                  prevScanned = anc;
+                  break;
+                }
+                anc = anc.parentId ? afterScanDoc.revisions[anc.parentId] : undefined;
+              }
+              if (prevScanned) {
+                const diffWithPrev = computeArticleDiff(
+                  prevScanned,
+                  updatedHead,
+                  afterScanDoc.knownEntities,
+                );
+                const regressed = findRegressedDiffHunks(diffWithPrev);
+                if (regressed.length > 0) {
+                  const regNums = [
+                    ...new Set(
+                      regressed
+                        .map((h) => h.targetParagraphNumber)
+                        .filter((n): n is number => n !== null),
+                    ),
+                  ].sort((a, b) => a - b);
+                  const details = regressed
+                    .map(
+                      (h) =>
+                        `第 ${h.targetParagraphNumber ?? '?'} 段（${(h.aiProbBefore ?? 0).toFixed(2)} → ${(h.aiProbAfter ?? 0).toFixed(2)}）`,
+                    )
+                    .join('、');
+                  extras.push(
+                    [
+                      `【⚠️ 绿段 AI 味严重退化告警】对比改前基准版本（${prevScanned.id}），以下段落出现明显退化：${details}。`,
+                      `严禁带着退化红段收工！请立刻调用 revert_paragraphs(paragraphs=[${regNums.join(', ')}], targetRevisionId="${prevScanned.id}") 将退化段落字节级复原，再仅用 replace_snippets 最小修正出错词句；或（仅当确属大段补事实且非 llm-only 时）仅对这 ${regNums.length} 个段号调用 1 次 run_inkwash_patch 洗回绿段。`,
+                    ].join('\n'),
+                  );
+                }
+              }
+            }
+
+            if (activeScope) {
+              extras.push(
+                `【本轮当前有效选区（基于最新 ${report.totalParagraphs} 段）】${formatCurrentScopeLabel(afterScanDoc ?? undefined)}`,
+              );
+            }
             return {
               ok: true,
               summary: `整段 ${report.summary.segmentAiProb.toFixed(2)} · 最高窗 ${(report.summary.windowMaxAiProb ?? 0).toFixed(2)} · ${report.routing.route}`,
-              contentForModel: activeScope
-                ? `${scanFeedback}\n\n【本轮当前有效选区（基于最新 ${report.totalParagraphs} 段）】${formatCurrentScopeLabel(afterScanDoc ?? undefined)}`
+              contentForModel: extras.length
+                ? `${scanFeedback}\n\n${extras.join('\n\n')}`
                 : scanFeedback,
             };
           } catch (err) {
@@ -410,6 +469,28 @@ export function useAgentLoop(params: {
               summary: '超出用户限定的段落范围，已拦截',
               contentForModel: `用户本轮只允许修改 ${formatCurrentScopeLabel(cur)}，你的修改超出了范围，已被拦截。`,
               error: '超出范围',
+            };
+          }
+          const preHead = getHeadRevision(cur);
+          const preScoreMap = getParagraphScoreMap(preHead.scanReport);
+          const greenHits: Array<{ num: number; aiProb: number }> = [];
+          for (const r of preMapped) {
+            for (let n = r.from; n <= r.to; n += 1) {
+              const s = preScoreMap.get(n);
+              if (s && s.aiProb < GREEN_PARAGRAPH_AI_THRESHOLD) {
+                greenHits.push({ num: n, aiProb: s.aiProb });
+              }
+            }
+          }
+          if (greenHits.length > 0 && !args.allowGreenRewrite) {
+            const greenDesc = greenHits
+              .map((g) => `第${g.num}段(${g.aiProb.toFixed(2)})`)
+              .join('、');
+            return {
+              ok: false,
+              summary: `已拦截覆写绿段：${greenDesc}`,
+              contentForModel: `以下段落当前已是低 AI 味绿段（< ${GREEN_PARAGRAPH_AI_THRESHOLD.toFixed(2)}）：${greenDesc}。为防止整段重写把绿段改爆成高 AI 味，系统默认拦截 patch_paragraphs 整段覆写！请改用 replace_snippets 仅对出错词句做最小原地替换；仅当该段确属缺失整句核心剧情或因果颠倒不得不重写时，才可显式传 allowGreenRewrite=true，并在改后复扫（若退化须立刻调用 revert_paragraphs 复原或仅对该段调用 1 次 run_inkwash_patch 洗回绿段）。`,
+              error: '绿段防覆写保护',
             };
           }
 
@@ -532,6 +613,12 @@ export function useAgentLoop(params: {
           const feedbackLines = [
             `已按段局部修改 ${rangeDesc}（其余段落逐字保留）并记录为新版本。${fidSummary}`,
           ];
+          if (greenHits.length > 0 && args.allowGreenRewrite) {
+            const greenDesc = greenHits.map((g) => `第${g.num}段`).join('、');
+            feedbackLines.push(
+              `注意：本次以 allowGreenRewrite=true 改写了原绿段（${greenDesc}），请务必调用 scan_article 复扫检查是否退化；若出现退化，请立刻调用 revert_paragraphs 复原后改用 replace_snippets，或仅对退化段调用 1 次 run_inkwash_patch 洗回绿段。`,
+            );
+          }
           if (scopeShiftNotice) {
             feedbackLines.push(scopeShiftNotice);
           }
@@ -588,6 +675,17 @@ export function useAgentLoop(params: {
               error: '超出范围',
             };
           }
+          const preSnippetScoreMap = getParagraphScoreMap(getHeadRevision(cur).scanReport);
+          const touchedGreenNums = [
+            ...new Set(
+              preMapped
+                .map((r) => r.from)
+                .filter((n) => {
+                  const s = preSnippetScoreMap.get(n);
+                  return Boolean(s && s.aiProb < GREEN_PARAGRAPH_AI_THRESHOLD);
+                }),
+            ),
+          ].sort((a, b) => a - b);
 
           let staleConflict = false;
           let outOfScope = false;
@@ -723,6 +821,11 @@ export function useAgentLoop(params: {
           if (scopeShiftNotice) {
             feedbackLines.push(scopeShiftNotice);
           }
+          if (touchedGreenNums.length > 0 && maxRatioOut >= 0.55) {
+            feedbackLines.push(
+              `⚠️ 注意：本次在原绿段（${formatParagraphRanges(mergeParagraphNumbers(touchedGreenNums))}）中的替换比例较高（约 ${Math.round(maxRatioOut * 100)}%），有重新引入高 AI 味的风险。建议立即调用 scan_article 复扫确认；若出现退化，请调用 revert_paragraphs 复原后仅替换最小出错词句。`,
+            );
+          }
           if (revertWarningsOut.length) {
             const targetDesc = formatParagraphRanges(mergeParagraphNumbers(revertedParagraphsOut));
             feedbackLines.push(`⚠️ ${revertWarningsOut.join('；')}`);
@@ -752,6 +855,200 @@ export function useAgentLoop(params: {
             summary: saved
               ? `精准替换 ${appliedCountOut} 处 (${rangeDesc})`
               : `精准替换 ${rangeDesc}（本地保存失败）`,
+            createdRevisionId: rev.id,
+            contentForModel: feedbackLines.join('\n'),
+          };
+        },
+        revert_paragraphs: async (args, ctx?: ToolCtx) => {
+          const cur = await resolveScopedDoc();
+          if (!cur) {
+            return {
+              ok: false,
+              summary: '目标文稿已不存在，复原已取消',
+              contentForModel: '目标文稿已不存在或已被移除，无法执行段落复原。',
+              error: '文稿不存在',
+            };
+          }
+          const expectedBaseId = ctx?.stepBaseRevisionId ?? cur.headRevisionId;
+          const uniqueRaw = [...new Set(args.paragraphs)].sort((a, b) => a - b);
+          const preMapped = mapRangesToHead(
+            cur,
+            expectedBaseId,
+            uniqueRaw.map((p) => ({ from: p, to: p })),
+          );
+          if (!preMapped) {
+            return {
+              ok: false,
+              summary: '正文已变化，段号无法对应',
+              contentForModel:
+                '正文在你读取之后发生了变化，原段号已无法对应。请重新调用 get_article_state 读取最新段号后再复原。',
+              error: '段号已失效',
+            };
+          }
+          const prevAllowed = syncScopeToDoc(cur)?.allowedParagraphs ?? null;
+          if (!inScope(cur, preMapped)) {
+            return {
+              ok: false,
+              summary: '超出用户限定的段落范围，已拦截',
+              contentForModel: `用户本轮只允许操作 ${formatCurrentScopeLabel(cur)}，你的复原请求超出了范围，已被拦截。`,
+              error: '超出范围',
+            };
+          }
+
+          let staleConflict = false;
+          let outOfScope = false;
+          let missingTargetRev = false;
+          let noDiffToRevert = false;
+          let baseHeadId = '';
+          let restoredFromRevId = '';
+          let createdRevision: RevisionNode | null = null;
+          let revertedNumsOut: number[] = [];
+
+          const saved = await applyScopedMutation((latest) => {
+            const mapped = mapRangesToHead(
+              latest,
+              expectedBaseId,
+              uniqueRaw.map((p) => ({ from: p, to: p })),
+            );
+            if (!mapped) {
+              staleConflict = true;
+              return null;
+            }
+            if (!inScope(latest, mapped)) {
+              outOfScope = true;
+              return null;
+            }
+            const head = getHeadRevision(latest);
+            baseHeadId = head.id;
+            const targetNums = [...new Set(mapped.map((r) => r.from))].sort((a, b) => a - b);
+
+            let baseRev: RevisionNode | null = null;
+            if (args.targetRevisionId) {
+              baseRev = latest.revisions[args.targetRevisionId] ?? null;
+              if (!baseRev) {
+                missingTargetRev = true;
+                return null;
+              }
+            } else {
+              // Walk parent chain to find the nearest ancestor where these paragraphs differed,
+              // preferring an ancestor whose scanReport shows green (< 0.20) on those paragraphs.
+              const visited = new Set<string>([head.id]);
+              let curAnc = head.parentId ? latest.revisions[head.parentId] : undefined;
+              let firstDiffering: RevisionNode | null = null;
+              for (let depth = 0; depth < 16 && curAnc; depth += 1) {
+                if (visited.has(curAnc.id)) break;
+                visited.add(curAnc.id);
+                const probe = revertParagraphsFromRevision(curAnc, head, targetNums);
+                if (probe.matchedHunkIds.length > 0) {
+                  if (!firstDiffering) firstDiffering = curAnc;
+                  if (curAnc.scanReport) {
+                    const diffProbe = computeArticleDiff(curAnc, head);
+                    const hasGreenBase = diffProbe.hunks.some(
+                      (h) =>
+                        h.targetParagraphNumber !== null &&
+                        targetNums.includes(h.targetParagraphNumber) &&
+                        h.aiProbBefore !== null &&
+                        h.aiProbBefore < GREEN_PARAGRAPH_AI_THRESHOLD,
+                    );
+                    if (hasGreenBase) {
+                      baseRev = curAnc;
+                      break;
+                    }
+                  }
+                }
+                curAnc = curAnc.parentId ? latest.revisions[curAnc.parentId] : undefined;
+              }
+              baseRev = baseRev ?? firstDiffering;
+            }
+
+            if (!baseRev) {
+              noDiffToRevert = true;
+              return null;
+            }
+            const applied = revertParagraphsFromRevision(baseRev, head, targetNums);
+            if (applied.matchedHunkIds.length === 0 || applied.content === head.content) {
+              noDiffToRevert = true;
+              return null;
+            }
+            const fidelityDiff = computeFidelityDiff(
+              head.content,
+              applied.content,
+              latest.knownEntities,
+            );
+            const committed = commitRevision(latest, {
+              content: applied.content,
+              actor: 'hunk-revert',
+              message: args.summary,
+              linkedTurnId: currentAssistantTurnId || null,
+              fidelityDiff,
+              warnings: fidelityDiff.summaryLines,
+            });
+            createdRevision = committed.revision;
+            revertedNumsOut = applied.revertedNumbers;
+            restoredFromRevId = baseRev.id;
+            return committed.project;
+          });
+
+          if (staleConflict) {
+            return {
+              ok: false,
+              summary: '正文已变化，段号无法对应',
+              contentForModel:
+                '正文在你读取之后发生了变化，请重新调用 get_article_state 后再复原。',
+              error: '段号已失效',
+            };
+          }
+          if (outOfScope) {
+            return {
+              ok: false,
+              summary: '超出用户限定的段落范围，已拦截',
+              contentForModel: `用户本轮只允许操作 ${formatCurrentScopeLabel(latestScopedDoc)}，你的复原请求超出了范围，已被拦截。`,
+              error: '超出范围',
+            };
+          }
+          if (missingTargetRev) {
+            return {
+              ok: false,
+              summary: '指定的历史版本不存在',
+              contentForModel: `未找到目标历史版本 ${args.targetRevisionId}，请省略 targetRevisionId 让系统自动定位最近祖先版本。`,
+              error: '版本不存在',
+            };
+          }
+          if (noDiffToRevert) {
+            return {
+              ok: false,
+              summary: '目标段落与历史版本无差异，无需复原',
+              contentForModel:
+                '指定段落在历史祖先版本中没有可恢复的差异（可能未曾被修改或已与基准一致）。',
+              error: '无可复原差异',
+            };
+          }
+          if (!createdRevision) {
+            return {
+              ok: false,
+              summary: '段落复原保存失败',
+              contentForModel: '段落复原未能写入本地版本库。',
+              error: '保存失败',
+            };
+          }
+
+          const rev = createdRevision as RevisionNode;
+          if (saved && projectRef.current?.id === docKey) {
+            setCompareBaseId(baseHeadId);
+            setCompareTargetId(rev.id);
+          }
+          const scopeShiftNotice = saved
+            ? formatScopeShiftNotice(prevAllowed, latestScopedDoc)
+            : null;
+          const rangeDesc = formatParagraphRanges(mergeParagraphNumbers(revertedNumsOut));
+          const feedbackLines = [
+            `已将 ${rangeDesc} 从历史版本（${restoredFromRevId}）字节级复原，其余段落保持最新改动不变并已提交新版本。`,
+            ...(scopeShiftNotice ? [scopeShiftNotice] : []),
+            '若该段仍存在局部事实硬伤，请先 get_article_state 核对复原后的句子，再仅使用 replace_snippets 做最小词级替换后复扫验证。',
+          ];
+          return {
+            ok: saved,
+            summary: saved ? `复原 ${rangeDesc}` : `复原 ${rangeDesc}（本地保存失败）`,
             createdRevisionId: rev.id,
             contentForModel: feedbackLines.join('\n'),
           };

@@ -1,18 +1,24 @@
-import { useState } from 'react';
-import { PlusIcon } from '@heroicons/react/24/outline';
-import { HStack, StackItem, VStack } from '@astryxdesign/core/Layout';
-import { ProgressBar } from '@astryxdesign/core/ProgressBar';
+import { useId, useMemo, useState } from 'react';
+import {
+  CheckCircleIcon,
+  ExclamationTriangleIcon,
+  PlusIcon,
+  ShieldCheckIcon,
+} from '@heroicons/react/24/outline';
+import { Badge } from '@astryxdesign/core/Badge';
+import { Button } from '@astryxdesign/core/Button';
+import { Icon } from '@astryxdesign/core/Icon';
+import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Heading, Text } from '@astryxdesign/core/Text';
-import { Card } from '@astryxdesign/core/Card';
-import { Button } from '@astryxdesign/core/Button';
-import { Token } from '@astryxdesign/core/Token';
-import { Icon } from '@astryxdesign/core/Icon';
 import { TextInput } from '@astryxdesign/core/TextInput';
+import { Token } from '@astryxdesign/core/Token';
 import {
   categoryLabel,
   getHeadRevision,
   getRevisionLineage,
+  INKWASH_MODES,
+  INKWASH_TARGET_LEVELS,
   type WorkspaceProject,
 } from '@inkwash/core';
 import { buildVersionNumberMap, formatVersionTag } from './versionLabels';
@@ -42,6 +48,13 @@ export interface DiagnosticsDashboardProps {
   onUpdateKnownEntities?: (entities: string[]) => void;
 }
 
+function formatCompactTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export function DiagnosticsDashboard({
   project,
   isFolderProject = false,
@@ -50,14 +63,17 @@ export function DiagnosticsDashboard({
   onUpdateEntities,
   onUpdateKnownEntities,
 }: DiagnosticsDashboardProps) {
+  const gradientId = useId();
   const [entityInput, setEntityInput] = useState('');
   const [addScope, setAddScope] = useState<'project' | 'file'>(
     isFolderProject ? 'file' : 'project',
   );
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
   const head = getHeadRevision(project);
-  const versionMap = buildVersionNumberMap(project);
-  const lineage = getRevisionLineage(project, head.id);
-  const scannedPoints = lineage.filter((r) => r.scanReport !== null);
+  const versionMap = useMemo(() => buildVersionNumberMap(project), [project]);
+  const lineage = useMemo(() => getRevisionLineage(project, head.id), [project, head.id]);
+  const scannedPoints = useMemo(() => lineage.filter((r) => r.scanReport !== null), [lineage]);
 
   const effectiveShared = sharedEntities ?? (isFolderProject ? [] : project.knownEntities);
   const effectiveFile = fileEntities ?? project.fileEntities ?? [];
@@ -71,31 +87,59 @@ export function DiagnosticsDashboard({
     onUpdateKnownEntities?.(next);
   };
 
-  const chartW = 560;
-  const chartH = 188;
-  const padX = 44;
-  const padY = 22;
+  const chartW = 640;
+  const chartH = 224;
+  const padL = 46;
+  const padR = 24;
+  const padT = 18;
+  const padB = 30;
+  const plotW = chartW - padL - padR;
+  const plotH = chartH - padT - padB;
 
   const toX = (idx: number, total: number) =>
-    total <= 1 ? padX + (chartW - padX * 2) / 2 : padX + (idx / (total - 1)) * (chartW - padX * 2);
-  const toY = (val: number) => padY + (1 - Math.max(0, Math.min(1, val))) * (chartH - padY * 2);
+    total <= 1 ? padL + plotW / 2 : padL + (idx / (total - 1)) * plotW;
+  const toY = (val: number) => padT + (1 - Math.max(0, Math.min(1, val))) * plotH;
 
-  const segPath = scannedPoints
-    .map(
-      (r, i) =>
-        `${i === 0 ? 'M' : 'L'} ${toX(i, scannedPoints.length)} ${toY(r.scanReport!.summary.segmentAiProb)}`,
-    )
-    .join(' ');
-  const winPath = scannedPoints
-    .map(
-      (r, i) =>
-        `${i === 0 ? 'M' : 'L'} ${toX(i, scannedPoints.length)} ${toY(r.scanReport!.summary.windowMaxAiProb ?? r.scanReport!.summary.segmentAiProb)}`,
-    )
-    .join(' ');
+  const segCoords = scannedPoints.map((r, i) => ({
+    x: toX(i, scannedPoints.length),
+    y: toY(r.scanReport!.summary.segmentAiProb),
+  }));
+  const winCoords = scannedPoints.map((r, i) => ({
+    x: toX(i, scannedPoints.length),
+    y: toY(r.scanReport!.summary.windowMaxAiProb ?? r.scanReport!.summary.segmentAiProb),
+  }));
 
-  const defectEntries = Object.entries(head.scanReport?.defectSummary?.categoryCounts ?? {}).sort(
+  const segPath = segCoords.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+  const segAreaPath =
+    segCoords.length > 1
+      ? `${segPath} L ${segCoords[segCoords.length - 1]!.x} ${padT + plotH} L ${segCoords[0]!.x} ${padT + plotH} Z`
+      : '';
+  const winPath = winCoords.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+
+  const activePointIdx =
+    scannedPoints.length === 0
+      ? -1
+      : hoveredIdx !== null && hoveredIdx >= 0 && hoveredIdx < scannedPoints.length
+        ? hoveredIdx
+        : scannedPoints.length - 1;
+  const activePoint = activePointIdx >= 0 ? scannedPoints[activePointIdx]! : null;
+
+  const latestScan = head.scanReport;
+  const firstScan = scannedPoints[0]?.scanReport ?? null;
+  const segNow = latestScan?.summary.segmentAiProb ?? null;
+  const segDeltaTotal =
+    segNow !== null && firstScan !== null && scannedPoints.length > 1
+      ? segNow - firstScan.summary.segmentAiProb
+      : null;
+  const winMaxNow = latestScan?.summary.windowMaxAiProb ?? null;
+  const passRate = latestScan?.routing.metrics.windowPassRateAtTarget ?? null;
+  const winCount = latestScan?.summary.windowCount ?? 0;
+
+  const defectSummary = latestScan?.defectSummary ?? null;
+  const defectEntries = Object.entries(defectSummary?.categoryCounts ?? {}).sort(
     (a, b) => b[1] - a[1],
   );
+  const totalDefects = defectEntries.reduce((sum, [, c]) => sum + c, 0);
   const maxDefect = defectEntries.reduce((m, [, c]) => Math.max(m, c), 1);
 
   const addEntities = () => {
@@ -113,256 +157,537 @@ export function DiagnosticsDashboard({
     setEntityInput('');
   };
 
+  const thresholdY = toY(project.policy.skipThresholdWindowMax);
+  const targetPreset = INKWASH_TARGET_LEVELS[project.policy.targetLevel];
+  const modePreset = INKWASH_MODES[project.policy.inkwashMode];
+
   return (
     <div className="inkwash-scroll-area">
-      <div className="inkwash-reading-shell">
-        <VStack gap={4} hAlign="stretch" style={{ width: '100%' }}>
-          {/* Convergence trend chart */}
-          <Card padding={4} width="100%">
-            <VStack gap={3} hAlign="stretch">
-              <HStack vAlign="center" hAlign="between" style={{ flexWrap: 'wrap' }} gap={2}>
-                <Heading level={4}>多轮精修收敛曲线</Heading>
-                <div className="inkwash-legend-row">
-                  <span className="inkwash-legend-item">
-                    <span className="inkwash-legend-dot" style={{ backgroundColor: '#225BFF' }} />
-                    整段异味指数
-                  </span>
-                  <span className="inkwash-legend-item">
-                    <span className="inkwash-legend-dot" style={{ backgroundColor: '#D97706' }} />
-                    265字最高窗
-                  </span>
-                  <span className="inkwash-legend-item">
-                    <span className="inkwash-legend-dot" style={{ backgroundColor: '#16A34A' }} />
-                    目标线 &lt; {project.policy.skipThresholdWindowMax}
-                  </span>
-                </div>
-              </HStack>
-
-              {scannedPoints.length === 0 ? (
-                <Text type="body" color="secondary">
-                  当前文稿尚未进行文章检测。点击「开始检测」后将自动绘制每一轮改动的收敛趋势。
-                </Text>
+      <div className="inkwash-diag-shell">
+        {/* Executive KPI Grid */}
+        <div className="inkwash-diag-kpi-grid">
+          <div
+            className="inkwash-diag-kpi"
+            data-tone={
+              segNow === null
+                ? 'neutral'
+                : segNow < project.policy.skipThresholdSegment
+                  ? 'green'
+                  : segNow < 0.5
+                    ? 'warn'
+                    : 'danger'
+            }
+          >
+            <div className="inkwash-diag-kpi-head">
+              <span className="inkwash-diag-kpi-label">当前整段异味</span>
+              {segNow !== null ? (
+                <Badge
+                  variant={
+                    segNow < project.policy.skipThresholdSegment
+                      ? 'success'
+                      : segNow < 0.5
+                        ? 'warning'
+                        : 'error'
+                  }
+                  label={
+                    segNow < project.policy.skipThresholdSegment
+                      ? '绿标达标'
+                      : segNow < 0.5
+                        ? '轻度残留'
+                        : '高危待洗'
+                  }
+                />
               ) : (
-                <div
-                  role="region"
-                  aria-label="多轮精修收敛趋势图"
-                  tabIndex={0}
-                  style={{ overflowX: 'auto' }}
+                <Badge variant="neutral" label="未体检" />
+              )}
+            </div>
+            <div className="inkwash-diag-kpi-num">{segNow !== null ? segNow.toFixed(4) : '—'}</div>
+            <span className="inkwash-diag-kpi-foot">
+              {segDeltaTotal !== null
+                ? segDeltaTotal <= 0
+                  ? `较首次体检 ↓ 下降 ${Math.abs(segDeltaTotal).toFixed(3)}`
+                  : `较首次体检 ↑ 上升 ${segDeltaTotal.toFixed(3)}`
+                : `目标门槛 < ${project.policy.skipThresholdSegment}`}
+            </span>
+          </div>
+
+          <div
+            className="inkwash-diag-kpi"
+            data-tone={
+              winMaxNow === null
+                ? 'neutral'
+                : winMaxNow < project.policy.skipThresholdWindowMax
+                  ? 'green'
+                  : winMaxNow < 0.5
+                    ? 'warn'
+                    : 'danger'
+            }
+          >
+            <div className="inkwash-diag-kpi-head">
+              <span className="inkwash-diag-kpi-label">265 字最高窗</span>
+              {passRate !== null && (
+                <Badge
+                  variant={passRate >= 0.99 ? 'success' : passRate >= 0.7 ? 'warning' : 'error'}
+                  label={`过检 ${(passRate * 100).toFixed(0)}%`}
+                />
+              )}
+            </div>
+            <div className="inkwash-diag-kpi-num">
+              {winMaxNow !== null ? winMaxNow.toFixed(4) : '—'}
+            </div>
+            <span className="inkwash-diag-kpi-foot">
+              {winCount > 0
+                ? `共 ${winCount} 个短窗 · 目标 < ${project.policy.skipThresholdWindowMax}`
+                : `目标短窗上限 < ${project.policy.skipThresholdWindowMax}`}
+            </span>
+          </div>
+
+          <div className="inkwash-diag-kpi">
+            <div className="inkwash-diag-kpi-head">
+              <span className="inkwash-diag-kpi-label">当前文稿规模</span>
+              <Badge variant="neutral" label={formatVersionTag(head, versionMap)} />
+            </div>
+            <div className="inkwash-diag-kpi-num">{head.charCount.toLocaleString()} 字</div>
+            <span className="inkwash-diag-kpi-foot">
+              {head.paragraphCount} 段 · 累计 {lineage.length} 版 / {scannedPoints.length} 次体检
+            </span>
+          </div>
+
+          <div className="inkwash-diag-kpi">
+            <div className="inkwash-diag-kpi-head">
+              <span className="inkwash-diag-kpi-label">当前策略与路由</span>
+              <Badge
+                variant={latestScan?.routing.targetMet ? 'success' : 'info'}
+                label={latestScan ? latestScan.routing.label : targetPreset.label}
+              />
+            </div>
+            <div className="inkwash-diag-kpi-title">{modePreset.label}</div>
+            <span className="inkwash-diag-kpi-foot">
+              目标档位：{targetPreset.label}（单窗 &lt; {project.policy.skipThresholdWindowMax}）
+            </span>
+          </div>
+        </div>
+
+        {/* Convergence Curve Card */}
+        <section className="inkwash-diag-card" aria-label="多轮精修收敛曲线">
+          <div className="inkwash-diag-card-head">
+            <div>
+              <Heading level={4}>多轮精修收敛曲线</Heading>
+              <Text type="body" color="secondary">
+                追踪每个体检版本的整段与 265 字短窗变化，悬停或点击节点可查看该版详情。
+              </Text>
+            </div>
+            <div className="inkwash-legend-row">
+              <span className="inkwash-legend-item">
+                <span className="inkwash-legend-dot" style={{ backgroundColor: '#2563eb' }} />
+                整段异味
+              </span>
+              <span className="inkwash-legend-item">
+                <span className="inkwash-legend-dash" />
+                265字最高窗
+              </span>
+              <span className="inkwash-legend-item">
+                <span className="inkwash-legend-dot" style={{ backgroundColor: '#16a34a' }} />
+                达标安全区 (&lt; {project.policy.skipThresholdWindowMax})
+              </span>
+            </div>
+          </div>
+
+          {scannedPoints.length === 0 ? (
+            <div className="inkwash-diag-empty">
+              <Text type="body" color="secondary">
+                当前文稿尚未进行文章检测。在「正文」视图点击「开始检测」后，这里会自动绘制每一轮精修的收敛曲线。
+              </Text>
+            </div>
+          ) : (
+            <>
+              <div
+                role="region"
+                aria-label="多轮精修收敛趋势图"
+                className="inkwash-diag-chart-wrap"
+              >
+                <svg
+                  viewBox={`0 0 ${chartW} ${chartH}`}
+                  className="inkwash-diag-svg"
+                  onMouseLeave={() => setHoveredIdx(null)}
                 >
-                  <svg
-                    viewBox={`0 0 ${chartW} ${chartH}`}
-                    style={{
-                      width: '100%',
-                      minWidth: 320,
-                      height: 196,
-                      fontVariantNumeric: 'tabular-nums',
-                    }}
-                  >
-                    {/* Threshold line */}
+                  <defs>
+                    <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#2563eb" stopOpacity="0.22" />
+                      <stop offset="100%" stopColor="#2563eb" stopOpacity="0.01" />
+                    </linearGradient>
+                  </defs>
+
+                  {/* Safe green threshold zone */}
+                  <rect
+                    x={padL}
+                    y={thresholdY}
+                    width={plotW}
+                    height={Math.max(0, padT + plotH - thresholdY)}
+                    fill="#16a34a"
+                    opacity={0.08}
+                    rx={4}
+                  />
+
+                  {/* Horizontal gridlines */}
+                  {[0, 0.25, 0.5, 0.75, 1].map((tick) => (
+                    <g key={tick}>
+                      <line
+                        x1={padL}
+                        x2={chartW - padR}
+                        y1={toY(tick)}
+                        y2={toY(tick)}
+                        stroke="currentColor"
+                        opacity={tick === 0 ? 0.18 : 0.08}
+                      />
+                      <text
+                        x={padL - 8}
+                        y={toY(tick) + 4}
+                        textAnchor="end"
+                        fontSize={12}
+                        fill="currentColor"
+                        opacity={0.65}
+                      >
+                        {tick.toFixed(2)}
+                      </text>
+                    </g>
+                  ))}
+
+                  {/* Target threshold dashed line */}
+                  <line
+                    x1={padL}
+                    x2={chartW - padR}
+                    y1={thresholdY}
+                    y2={thresholdY}
+                    stroke="#16a34a"
+                    strokeDasharray="5 4"
+                    strokeWidth={1.5}
+                    opacity={0.85}
+                  />
+
+                  {/* Active point vertical crosshair */}
+                  {activePointIdx >= 0 && (
                     <line
-                      x1={padX}
-                      x2={chartW - padX}
-                      y1={toY(project.policy.skipThresholdWindowMax)}
-                      y2={toY(project.policy.skipThresholdWindowMax)}
-                      stroke="#16A34A"
-                      strokeDasharray="5 4"
-                      strokeWidth={1.5}
+                      x1={segCoords[activePointIdx]!.x}
+                      x2={segCoords[activePointIdx]!.x}
+                      y1={padT}
+                      y2={padT + plotH}
+                      stroke="#2563eb"
+                      strokeDasharray="3 3"
+                      strokeWidth={1}
+                      opacity={0.45}
                     />
-                    {/* Y axis labels */}
-                    {[0, 0.38, 0.7, 1].map((tick) => (
-                      <g key={tick}>
-                        <line
-                          x1={padX}
-                          x2={chartW - padX}
-                          y1={toY(tick)}
-                          y2={toY(tick)}
-                          stroke="currentColor"
-                          opacity={0.1}
+                  )}
+
+                  {/* Area + Curves */}
+                  {segAreaPath && <path d={segAreaPath} fill={`url(#${gradientId})`} />}
+                  {scannedPoints.length > 1 && (
+                    <>
+                      <path
+                        d={winPath}
+                        fill="none"
+                        stroke="#d97706"
+                        strokeWidth={2}
+                        strokeDasharray="5 3"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d={segPath}
+                        fill="none"
+                        stroke="#2563eb"
+                        strokeWidth={2.5}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </>
+                  )}
+
+                  {/* Interactive Data Nodes */}
+                  {scannedPoints.map((r, i) => {
+                    const x = segCoords[i]!.x;
+                    const ySeg = segCoords[i]!.y;
+                    const yWin = winCoords[i]!.y;
+                    const isActive = i === activePointIdx;
+                    const tag = formatVersionTag(r, versionMap);
+                    return (
+                      <g
+                        key={r.id}
+                        className="inkwash-diag-node"
+                        tabIndex={0}
+                        role="button"
+                        aria-label={`${tag} 整段异味 ${r.scanReport!.summary.segmentAiProb.toFixed(2)}`}
+                        onMouseEnter={() => setHoveredIdx(i)}
+                        onFocus={() => setHoveredIdx(i)}
+                        onClick={() => setHoveredIdx(i)}
+                      >
+                        <rect
+                          x={x - 16}
+                          y={padT}
+                          width={32}
+                          height={plotH + 22}
+                          fill="transparent"
+                        />
+                        <circle
+                          cx={x}
+                          cy={yWin}
+                          r={isActive ? 5 : 3.5}
+                          fill="#d97706"
+                          stroke="var(--color-background-surface)"
+                          strokeWidth={1.5}
+                        />
+                        {isActive && (
+                          <circle cx={x} cy={ySeg} r={9} fill="#2563eb" opacity={0.18} />
+                        )}
+                        <circle
+                          cx={x}
+                          cy={ySeg}
+                          r={isActive ? 5.5 : 4}
+                          fill="#2563eb"
+                          stroke="var(--color-background-surface)"
+                          strokeWidth={1.75}
                         />
                         <text
-                          x={4}
-                          y={toY(tick) + 4}
+                          x={x}
+                          y={chartH - 8}
+                          textAnchor="middle"
                           fontSize={12}
+                          fontWeight={isActive ? 600 : 400}
                           fill="currentColor"
-                          opacity={0.72}
+                          opacity={isActive ? 1 : 0.7}
                         >
-                          {tick.toFixed(2)}
+                          {tag}
                         </text>
                       </g>
-                    ))}
+                    );
+                  })}
+                </svg>
+              </div>
 
-                    {scannedPoints.length > 1 && (
-                      <>
-                        <path d={segPath} fill="none" stroke="#225BFF" strokeWidth={2.5} />
-                        <path d={winPath} fill="none" stroke="#D97706" strokeWidth={2} />
-                      </>
+              {activePoint && activePoint.scanReport && (
+                <div className="inkwash-diag-inspector">
+                  <HStack gap={1.5} vAlign="center" style={{ flexWrap: 'wrap' }}>
+                    <Badge
+                      variant={activePoint.id === head.id ? 'blue' : 'neutral'}
+                      label={formatVersionTag(activePoint, versionMap)}
+                    />
+                    <span className="inkwash-diag-inspector-msg">{activePoint.message}</span>
+                  </HStack>
+                  <div className="inkwash-diag-inspector-stats">
+                    <span>整段 {activePoint.scanReport.summary.segmentAiProb.toFixed(4)}</span>
+                    <span>
+                      最高窗{' '}
+                      {(
+                        activePoint.scanReport.summary.windowMaxAiProb ??
+                        activePoint.scanReport.summary.segmentAiProb
+                      ).toFixed(4)}
+                    </span>
+                    {activePoint.scanReport.routing.metrics.windowPassRateAtTarget !== null && (
+                      <span>
+                        过检{' '}
+                        {(
+                          activePoint.scanReport.routing.metrics.windowPassRateAtTarget * 100
+                        ).toFixed(0)}
+                        %
+                      </span>
                     )}
-
-                    {scannedPoints.map((r, i) => {
-                      const x = toX(i, scannedPoints.length);
-                      const ySeg = toY(r.scanReport!.summary.segmentAiProb);
-                      const yWin = toY(
-                        r.scanReport!.summary.windowMaxAiProb ??
-                          r.scanReport!.summary.segmentAiProb,
-                      );
-                      return (
-                        <g key={r.id}>
-                          <circle cx={x} cy={ySeg} r={4} fill="#225BFF" />
-                          <circle cx={x} cy={yWin} r={3.5} fill="#D97706" />
-                          <text
-                            x={x}
-                            y={chartH - 4}
-                            textAnchor="middle"
-                            fontSize={12}
-                            fill="currentColor"
-                            opacity={0.8}
-                          >
-                            {formatVersionTag(r, versionMap)}
-                          </text>
-                        </g>
-                      );
-                    })}
-                  </svg>
+                    <span>{activePoint.charCount} 字</span>
+                    <span className="inkwash-meta-text">
+                      {formatCompactTime(activePoint.createdAt)}
+                    </span>
+                  </div>
                 </div>
               )}
-            </VStack>
-          </Card>
+            </>
+          )}
+        </section>
 
+        {/* Bottom 2-Column Bento Grid: 11-Class Defects + Local Entities Radar */}
+        <div className="inkwash-diag-bento">
           {/* 11-class defect breakdown */}
-          <Card padding={4} width="100%">
-            <VStack gap={2} hAlign="stretch">
-              <Heading level={4}>当前版本 11 类病灶分布</Heading>
-              {defectEntries.length === 0 ? (
+          <section className="inkwash-diag-card" aria-label="当前版本 11 类病灶分布">
+            <div className="inkwash-diag-card-head">
+              <div>
+                <Heading level={4}>当前版本 11 类病灶分布</Heading>
                 <Text type="body" color="secondary">
-                  当前版本暂无告警病灶段落（或尚未执行段落级病灶扫描）。
+                  段落级精细病灶统计，区分宏观注水与局部表达异味。
                 </Text>
-              ) : (
-                <VStack gap={2} hAlign="stretch">
-                  {defectEntries.map(([cat, count]) => (
-                    <HStack key={cat} gap={2} vAlign="center">
-                      <Text type="body" style={{ width: 168, flexShrink: 0 }}>
-                        {categoryLabel(cat)}
-                      </Text>
-                      <StackItem size="fill">
-                        <ProgressBar
-                          label={categoryLabel(cat)}
-                          isLabelHidden
-                          variant="warning"
-                          value={count}
-                          max={maxDefect}
-                        />
-                      </StackItem>
-                      <span className="inkwash-mono" style={{ width: 32, textAlign: 'right' }}>
-                        {count}
-                      </span>
-                    </HStack>
-                  ))}
-                </VStack>
+              </div>
+              {defectSummary && (
+                <Badge
+                  variant={defectSummary.flaggedParagraphs === 0 ? 'success' : 'warning'}
+                  label={
+                    defectSummary.flaggedParagraphs === 0
+                      ? '0 处病灶'
+                      : `${defectSummary.flaggedParagraphs} / ${defectSummary.evaluatedParagraphs} 段告警`
+                  }
+                />
               )}
-            </VStack>
-          </Card>
+            </div>
+
+            {defectSummary && defectEntries.length > 0 && (
+              <div className="inkwash-defect-pills">
+                <span className="inkwash-defect-pill">
+                  <Icon icon={ExclamationTriangleIcon} size="sm" />
+                  宏观注水 {defectSummary.macroBloatParagraphs} 段
+                </span>
+                <span className="inkwash-defect-pill">
+                  表达异味 {defectSummary.styleAiParagraphs} 段
+                </span>
+              </div>
+            )}
+
+            {defectEntries.length === 0 ? (
+              <div className="inkwash-diag-empty" data-tone={latestScan ? 'ok' : 'neutral'}>
+                <HStack gap={1.5} vAlign="center">
+                  <Icon icon={CheckCircleIcon} size="sm" />
+                  <Text type="body" color="secondary">
+                    {latestScan
+                      ? '当前版本暂无告警病灶段落，段落质感干净稳定。'
+                      : '尚未执行段落级病灶扫描。'}
+                  </Text>
+                </HStack>
+              </div>
+            ) : (
+              <div className="inkwash-defect-list">
+                {defectEntries.map(([cat, count]) => {
+                  const pct = Math.max(6, Math.round((count / maxDefect) * 100));
+                  const share = totalDefects > 0 ? Math.round((count / totalDefects) * 100) : 0;
+                  return (
+                    <div key={cat} className="inkwash-defect-row">
+                      <div className="inkwash-defect-row-head">
+                        <span className="inkwash-defect-name">{categoryLabel(cat)}</span>
+                        <span className="inkwash-defect-count">
+                          {count} 段 <span className="inkwash-meta-text">({share}%)</span>
+                        </span>
+                      </div>
+                      <div className="inkwash-defect-track" aria-hidden="true">
+                        <div className="inkwash-defect-fill" style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
 
           {/* Known entities fidelity guard list */}
-          <Card padding={4} width="100%">
-            <VStack gap={3} hAlign="stretch">
-              <HStack vAlign="center" hAlign="between" gap={2} style={{ flexWrap: 'wrap' }}>
-                <VStack gap={0.5}>
-                  <Heading level={4}>本地保真雷达 · 作品专名/人物词表</Heading>
-                  <Text type="body" color="secondary">
-                    仅在浏览器本地执行专名缺失核对，绝不发送给云端模型。
-                  </Text>
-                </VStack>
-                {isFolderProject && (
-                  <SegmentedControl
-                    label="新增专名归属范围"
-                    size="sm"
-                    value={effectiveAddScope}
-                    onChange={(v) => {
-                      if (v === 'project' || v === 'file') setAddScope(v);
-                    }}
-                  >
-                    <SegmentedControlItem value="file" label="仅当前文件" />
-                    <SegmentedControlItem value="project" label="全项目共享" />
-                  </SegmentedControl>
-                )}
-              </HStack>
+          <section className="inkwash-diag-card" aria-label="本地保真雷达专名词表">
+            <div className="inkwash-diag-card-head">
+              <div>
+                <Heading level={4}>本地保真雷达 · 作品专名词表</Heading>
+                <Text type="body" color="secondary">
+                  仅在浏览器本地执行专名缺失与错位核对，绝不上传至云端模型。
+                </Text>
+              </div>
+              <Badge
+                variant="info"
+                label={`已守护 ${effectiveShared.length + (isFolderProject ? effectiveFile.length : 0)} 词`}
+              />
+            </div>
 
-              <HStack gap={2} vAlign="end">
-                <div style={{ flex: 1 }}>
-                  <TextInput
-                    label="添加专名（支持逗号/空格批量输入）"
-                    placeholder="例如：林晚舟, 周老先生, 城南码头"
-                    value={entityInput}
-                    onChange={(v) => setEntityInput(v)}
-                    onEnter={addEntities}
-                  />
-                </div>
-                <Button
-                  label="添加"
-                  variant="secondary"
-                  icon={<Icon icon={PlusIcon} size="sm" />}
-                  onClick={addEntities}
+            {isFolderProject && (
+              <div>
+                <SegmentedControl
+                  label="新增专名归属范围"
+                  size="sm"
+                  value={effectiveAddScope}
+                  onChange={(v) => {
+                    if (v === 'project' || v === 'file') setAddScope(v);
+                  }}
+                >
+                  <SegmentedControlItem value="file" label="仅当前文件" />
+                  <SegmentedControlItem value="project" label="全项目共享" />
+                </SegmentedControl>
+              </div>
+            )}
+
+            <HStack gap={1.5} vAlign="end">
+              <div style={{ flex: 1 }}>
+                <TextInput
+                  label="添加专名（支持逗号/空格批量输入）"
+                  placeholder="例如：林晚舟, 温启年, 城南码头"
+                  value={entityInput}
+                  onChange={(v) => setEntityInput(v)}
+                  onEnter={addEntities}
                 />
-              </HStack>
+              </div>
+              <Button
+                label="添加"
+                variant="secondary"
+                icon={<Icon icon={PlusIcon} size="sm" />}
+                onClick={addEntities}
+              />
+            </HStack>
 
-              {isFolderProject ? (
-                <VStack gap={2} hAlign="stretch">
-                  <VStack gap={1} hAlign="stretch">
+            {isFolderProject ? (
+              <VStack gap={2} hAlign="stretch">
+                <div className="inkwash-entity-group">
+                  <div className="inkwash-entity-group-head">
                     <span className="inkwash-meta-text">全项目共享专名（对所有章节生效）</span>
-                    <HStack gap={1.5} style={{ flexWrap: 'wrap' }}>
-                      {effectiveShared.length === 0 ? (
-                        <Text type="body" color="secondary">
-                          暂无项目共享专名词。
-                        </Text>
-                      ) : (
-                        effectiveShared.map((name) => (
-                          <Token
-                            key={`shared:${name}`}
-                            label={name}
-                            onRemove={() =>
-                              commitScopeUpdate(
-                                effectiveShared.filter((e) => e !== name),
-                                'project',
-                              )
-                            }
-                          />
-                        ))
-                      )}
-                    </HStack>
-                  </VStack>
+                    <span className="inkwash-mono">{effectiveShared.length}</span>
+                  </div>
+                  <HStack gap={1.5} style={{ flexWrap: 'wrap' }}>
+                    {effectiveShared.length === 0 ? (
+                      <Text type="body" color="secondary">
+                        暂无项目共享专名词。
+                      </Text>
+                    ) : (
+                      effectiveShared.map((name) => (
+                        <Token
+                          key={`shared:${name}`}
+                          label={name}
+                          onRemove={() =>
+                            commitScopeUpdate(
+                              effectiveShared.filter((e) => e !== name),
+                              'project',
+                            )
+                          }
+                        />
+                      ))
+                    )}
+                  </HStack>
+                </div>
 
-                  <VStack gap={1} hAlign="stretch">
+                <div className="inkwash-entity-group">
+                  <div className="inkwash-entity-group-head">
                     <span className="inkwash-meta-text">当前文件补充专名（仅本章生效）</span>
-                    <HStack gap={1.5} style={{ flexWrap: 'wrap' }}>
-                      {effectiveFile.length === 0 ? (
-                        <Text type="body" color="secondary">
-                          暂无本章独立补充专名词。
-                        </Text>
-                      ) : (
-                        effectiveFile.map((name) => (
-                          <Token
-                            key={`file:${name}`}
-                            label={name}
-                            onRemove={() =>
-                              commitScopeUpdate(
-                                effectiveFile.filter((e) => e !== name),
-                                'file',
-                              )
-                            }
-                          />
-                        ))
-                      )}
-                    </HStack>
-                  </VStack>
-                </VStack>
-              ) : (
-                <HStack gap={1.5} style={{ flexWrap: 'wrap' }}>
-                  {effectiveShared.length === 0 ? (
+                    <span className="inkwash-mono">{effectiveFile.length}</span>
+                  </div>
+                  <HStack gap={1.5} style={{ flexWrap: 'wrap' }}>
+                    {effectiveFile.length === 0 ? (
+                      <Text type="body" color="secondary">
+                        暂无本章独立补充专名词。
+                      </Text>
+                    ) : (
+                      effectiveFile.map((name) => (
+                        <Token
+                          key={`file:${name}`}
+                          label={name}
+                          onRemove={() =>
+                            commitScopeUpdate(
+                              effectiveFile.filter((e) => e !== name),
+                              'file',
+                            )
+                          }
+                        />
+                      ))
+                    )}
+                  </HStack>
+                </div>
+              </VStack>
+            ) : (
+              <div className="inkwash-entity-group">
+                {effectiveShared.length === 0 ? (
+                  <HStack gap={1.5} vAlign="center">
+                    <Icon icon={ShieldCheckIcon} size="sm" />
                     <Text type="body" color="secondary">
-                      暂未配置专名护栏词。
+                      暂未配置专名护栏词；填入主角/地名/组织名可实时防止改写丢名。
                     </Text>
-                  ) : (
-                    effectiveShared.map((name) => (
+                  </HStack>
+                ) : (
+                  <HStack gap={1.5} style={{ flexWrap: 'wrap' }}>
+                    {effectiveShared.map((name) => (
                       <Token
                         key={name}
                         label={name}
@@ -373,13 +698,13 @@ export function DiagnosticsDashboard({
                           )
                         }
                       />
-                    ))
-                  )}
-                </HStack>
-              )}
-            </VStack>
-          </Card>
-        </VStack>
+                    ))}
+                  </HStack>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
       </div>
     </div>
   );
