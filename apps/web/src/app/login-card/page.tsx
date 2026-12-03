@@ -19,11 +19,8 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { TextInput } from '@astryxdesign/core/TextInput';
 import type { GatewayCapabilities } from '@inkwash/core';
 import { TurnstileWidget } from '../../components/TurnstileWidget';
-import {
-  GatewayApiError,
-  submitPasscodeLogin,
-  verifyLoginTurnstile,
-} from '../../infra/api/gateway';
+import { GatewayApiError } from '../../infra/api/http';
+import { submitPasscodeLogin, verifyLoginTurnstile } from '../../infra/api/auth';
 
 type SvgIconComponent = ComponentType<SVGProps<SVGSVGElement>>;
 

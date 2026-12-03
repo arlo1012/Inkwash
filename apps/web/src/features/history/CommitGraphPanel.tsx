@@ -29,6 +29,7 @@ import {
   type RevisionNode,
   type WorkspaceProject,
 } from '@inkwash/core';
+import { formatCompactTime } from '../../shared/format';
 import { IdeaDiffGrid } from '../diff/IdeaDiffGrid';
 import { buildVersionNumberMap, formatVersionTag, listLinearRevisions } from './versionLabels';
 import './CommitGraphPanel.css';
@@ -64,13 +65,6 @@ const ACTOR_LABELS: Record<
   'disk-sync': { label: '磁盘同步', variant: 'info', group: 'manual', dotTone: 'manual' },
   import: { label: '导入', variant: 'neutral', group: 'manual', dotTone: 'manual' },
 };
-
-function formatCompactTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
 
 function scoreTone(prob: number): 'green' | 'warn' | 'danger' {
   if (prob < 0.2) return 'green';

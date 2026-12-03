@@ -10,6 +10,7 @@ import { RepositoryError, type DbModelRecord, type GatewayRepository } from '../
 import type { RuntimeConfigManager } from '../runtime-config.js';
 import { resolveActiveDbUser } from '../security/middleware.js';
 import type { SensitiveWordCache } from '../security/sensitive-words.js';
+import { ensureInkwashActor } from './actor.js';
 import { EngineHealthLockError } from './health-coordinator.js';
 import type { ModelRouter, ResolvedModelRunner } from './model-router.js';
 import { TaskCancelledError, TaskQueueFullError } from './task-queue.js';
@@ -375,5 +376,113 @@ export async function recordEngineFailure(
     );
   } catch {
     // Do not mask primary request error
+  }
+}
+
+export interface SyncEngineCallResult<TData> {
+  data: TData;
+  elapsedMs: number;
+  queueWaitMs: number;
+  upstreamUsage?: UpstreamUsage;
+}
+
+export async function resolveHealthAccess(
+  ctx: EngineExecutionContext,
+  req: FastifyRequest,
+  reply: FastifyReply,
+): Promise<{ isAdmin: boolean } | null> {
+  if (!req.authUser) return { isAdmin: false };
+  const config = ctx.runtimeConfig.current();
+  const dbUser = await ctx.repository.getUserById(req.authUser.id);
+  if (dbUser?.status === 'disabled') {
+    void reply.code(403).send({
+      error: '当前账号已被禁用，请联系管理员',
+      code: 'ACCOUNT_DISABLED',
+    });
+    return null;
+  }
+  return {
+    isAdmin: isAdminUser(
+      req.authUser,
+      config.adminUsers,
+      dbUser?.role,
+      isLocalDevAuthBypass(config),
+    ),
+  };
+}
+
+export async function runSyncEngineOperation<TData, TResponse>(
+  ctx: EngineExecutionContext,
+  req: FastifyRequest,
+  reply: FastifyReply,
+  options: {
+    operation: EngineOperation;
+    taskId: string;
+    requestedModelId: string | undefined;
+    envelope: PreparedTextEnvelope;
+    execute: (params: {
+      runner: ResolvedModelRunner;
+      signal: AbortSignal;
+      actorId: string;
+    }) => Promise<SyncEngineCallResult<TData>>;
+    extractOutputText: (data: TData) => string;
+    formatResponse: (res: SyncEngineCallResult<TData>, billing: UsageBillingSummary) => TResponse;
+  },
+): Promise<TResponse | FastifyReply | undefined> {
+  let prep: PreparedExecution | null;
+  try {
+    prep = await prepareEngineExecution(
+      ctx,
+      req,
+      reply,
+      options.operation,
+      options.requestedModelId,
+      options.envelope,
+      options.taskId,
+    );
+  } catch (err) {
+    return handleEngineError(ctx.app, err, reply);
+  }
+  if (!prep) return undefined;
+
+  const activePrep = prep;
+  const userId = req.authUser?.id ?? null;
+  const clientIp = req.ip ?? null;
+  const t0 = Date.now();
+  try {
+    const actorId = ensureInkwashActor(ctx.runtimeConfig.current(), req, reply);
+    const res = await withClientSignal(req, reply, (signal) =>
+      options.execute({ runner: activePrep.runner, signal, actorId }),
+    );
+    const billing = await settleEngineSuccess(ctx, {
+      requestId: options.taskId,
+      userId,
+      clientIp,
+      model: activePrep.runner.model,
+      operation: options.operation,
+      billingEnabled: activePrep.billingEnabled,
+      reservedCredits: activePrep.reservedCredits,
+      inputChars: activePrep.inputChars,
+      outputText: options.extractOutputText(res.data),
+      estimatedInputTokens: activePrep.estimatedInputTokens,
+      upstreamUsage: res.upstreamUsage,
+      queueWaitMs: res.queueWaitMs,
+      elapsedMs: res.elapsedMs,
+    });
+    return options.formatResponse(res, billing);
+  } catch (err) {
+    await recordEngineFailure(ctx, {
+      requestId: options.taskId,
+      userId,
+      clientIp,
+      model: activePrep.runner.model,
+      operation: options.operation,
+      reservedCredits: activePrep.reservedCredits,
+      inputChars: activePrep.inputChars,
+      estimatedInputTokens: activePrep.estimatedInputTokens,
+      err,
+      elapsedMs: Date.now() - t0,
+    });
+    return handleEngineError(ctx.app, err, reply);
   }
 }

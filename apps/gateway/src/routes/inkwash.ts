@@ -8,7 +8,6 @@ import {
   GatewaySurgicalRequestSchema,
   ModelIdSchema,
 } from '@inkwash/core';
-import { isAdminUser, isLocalDevAuthBypass } from '../config.js';
 import type { GatewayRepository } from '../db/repository.js';
 import { ensureInkwashActor, getInkwashActor } from '../inkwash/actor.js';
 import {
@@ -16,6 +15,8 @@ import {
   handleEngineError,
   prepareEngineExecution,
   recordEngineFailure,
+  resolveHealthAccess,
+  runSyncEngineOperation,
   settleEngineSuccess,
   withClientSignal,
   type EngineExecutionContext,
@@ -72,23 +73,9 @@ export function registerInkwashRoutes(
     }
 
     try {
-      let isAdmin = false;
-      if (req.authUser) {
-        const dbUser = await repository.getUserById(req.authUser.id);
-        if (dbUser?.status === 'disabled') {
-          return reply.code(403).send({
-            error: '当前账号已被禁用，请联系管理员',
-            code: 'ACCOUNT_DISABLED',
-          });
-        }
-        isAdmin = isAdminUser(
-          req.authUser,
-          config.adminUsers,
-          dbUser?.role,
-          isLocalDevAuthBypass(config),
-        );
-      }
-      const runner = await modelRouter.resolve(requestedModelId, { allowDisabled: isAdmin });
+      const access = await resolveHealthAccess(ctx, req, reply);
+      if (!access) return;
+      const runner = await modelRouter.resolve(requestedModelId, { allowDisabled: access.isAdmin });
       return await modelRouter.healthCoordinator.checkHealth(runner.model, runner.client, {
         asyncTrigger,
       });
@@ -140,60 +127,21 @@ export function registerInkwashRoutes(
 
     const { modelId, ...upstreamPayload } = parsed.data;
     const taskId = `scan_${randomUUID()}`;
-    const envelope = buildTextEnvelope([upstreamPayload.text]);
-    let prep;
-    try {
-      prep = await prepareEngineExecution(ctx, req, reply, 'scan', modelId, envelope, taskId);
-    } catch (err) {
-      return handleEngineError(app, err, reply);
-    }
-    if (!prep) return;
-
-    const activePrep = prep;
-    const userId = req.authUser?.id ?? null;
-    const clientIp = req.ip ?? null;
-    const t0 = Date.now();
-    try {
-      const actorId = ensureInkwashActor(config, req, reply);
-      const res = await withClientSignal(req, reply, (signal) =>
-        activePrep.runner.client.scan(taskId, upstreamPayload, signal, { actorId }),
-      );
-      const billing = await settleEngineSuccess(ctx, {
-        requestId: taskId,
-        userId,
-        clientIp,
-        model: activePrep.runner.model,
-        operation: 'scan',
-        billingEnabled: activePrep.billingEnabled,
-        reservedCredits: activePrep.reservedCredits,
-        inputChars: activePrep.inputChars,
-        outputText: '',
-        estimatedInputTokens: activePrep.estimatedInputTokens,
-        upstreamUsage: res.upstreamUsage,
-        queueWaitMs: res.queueWaitMs,
-        elapsedMs: res.elapsedMs,
-      });
-      return {
+    return runSyncEngineOperation(ctx, req, reply, {
+      operation: 'scan',
+      taskId,
+      requestedModelId: modelId,
+      envelope: buildTextEnvelope([upstreamPayload.text]),
+      execute: ({ runner, signal, actorId }) =>
+        runner.client.scan(taskId, upstreamPayload, signal, { actorId }),
+      extractOutputText: () => '',
+      formatResponse: (res, billing) => ({
         data: res.data,
         elapsedMs: res.elapsedMs,
         queueWaitMs: res.queueWaitMs,
         billing,
-      };
-    } catch (err) {
-      await recordEngineFailure(ctx, {
-        requestId: taskId,
-        userId,
-        clientIp,
-        model: activePrep.runner.model,
-        operation: 'scan',
-        reservedCredits: activePrep.reservedCredits,
-        inputChars: activePrep.inputChars,
-        estimatedInputTokens: activePrep.estimatedInputTokens,
-        err,
-        elapsedMs: Date.now() - t0,
-      });
-      return handleEngineError(app, err, reply);
-    }
+      }),
+    });
   });
 
   app.post('/api/inkwash/jobs/rewrite', async (req, reply) => {
@@ -371,64 +319,25 @@ export function registerInkwashRoutes(
 
     const { modelId, ...upstreamPayload } = parsed.data;
     const taskId = `surg_${randomUUID()}`;
-    const envelope = buildTextEnvelope(
-      [upstreamPayload.text],
-      [upstreamPayload.prev_context],
-      [upstreamPayload.source_reference ?? '', upstreamPayload.repair_notes ?? ''],
-    );
-    let prep;
-    try {
-      prep = await prepareEngineExecution(ctx, req, reply, 'surgical', modelId, envelope, taskId);
-    } catch (err) {
-      return handleEngineError(app, err, reply);
-    }
-    if (!prep) return;
-
-    const activePrep = prep;
-    const userId = req.authUser?.id ?? null;
-    const clientIp = req.ip ?? null;
-    const t0 = Date.now();
-    try {
-      const actorId = ensureInkwashActor(config, req, reply);
-      const res = await withClientSignal(req, reply, (signal) =>
-        activePrep.runner.client.surgical(taskId, upstreamPayload, signal, { actorId }),
-      );
-      const billing = await settleEngineSuccess(ctx, {
-        requestId: taskId,
-        userId,
-        clientIp,
-        model: activePrep.runner.model,
-        operation: 'surgical',
-        billingEnabled: activePrep.billingEnabled,
-        reservedCredits: activePrep.reservedCredits,
-        inputChars: activePrep.inputChars,
-        outputText: res.data.rewritten_text,
-        estimatedInputTokens: activePrep.estimatedInputTokens,
-        upstreamUsage: res.upstreamUsage,
-        queueWaitMs: res.queueWaitMs,
-        elapsedMs: res.elapsedMs,
-      });
-      return {
+    return runSyncEngineOperation(ctx, req, reply, {
+      operation: 'surgical',
+      taskId,
+      requestedModelId: modelId,
+      envelope: buildTextEnvelope(
+        [upstreamPayload.text],
+        [upstreamPayload.prev_context],
+        [upstreamPayload.source_reference ?? '', upstreamPayload.repair_notes ?? ''],
+      ),
+      execute: ({ runner, signal, actorId }) =>
+        runner.client.surgical(taskId, upstreamPayload, signal, { actorId }),
+      extractOutputText: (data) => data.rewritten_text,
+      formatResponse: (res, billing) => ({
         data: res.data,
         elapsedMs: res.elapsedMs,
         queueWaitMs: res.queueWaitMs,
         billing,
-      };
-    } catch (err) {
-      await recordEngineFailure(ctx, {
-        requestId: taskId,
-        userId,
-        clientIp,
-        model: activePrep.runner.model,
-        operation: 'surgical',
-        reservedCredits: activePrep.reservedCredits,
-        inputChars: activePrep.inputChars,
-        estimatedInputTokens: activePrep.estimatedInputTokens,
-        err,
-        elapsedMs: Date.now() - t0,
-      });
-      return handleEngineError(app, err, reply);
-    }
+      }),
+    });
   });
 
   app.post('/api/inkwash/surgical-batch', async (req, reply) => {
@@ -448,75 +357,27 @@ export function registerInkwashRoutes(
 
     const { modelId, ...upstreamPayload } = parsed.data;
     const taskId = `batch_${randomUUID()}`;
-    const envelope = buildTextEnvelope(
-      upstreamPayload.items.map((item) => item.text),
-      upstreamPayload.items.map((item) => item.prev_context),
-      upstreamPayload.items.flatMap((item) => [
-        item.source_reference ?? '',
-        item.repair_notes ?? '',
-      ]),
-    );
-    let prep;
-    try {
-      prep = await prepareEngineExecution(
-        ctx,
-        req,
-        reply,
-        'surgical-batch',
-        modelId,
-        envelope,
-        taskId,
-      );
-    } catch (err) {
-      return handleEngineError(app, err, reply);
-    }
-    if (!prep) return;
-
-    const activePrep = prep;
-    const userId = req.authUser?.id ?? null;
-    const clientIp = req.ip ?? null;
-    const t0 = Date.now();
-    try {
-      const actorId = ensureInkwashActor(config, req, reply);
-      const res = await withClientSignal(req, reply, (signal) =>
-        activePrep.runner.client.surgicalBatch(taskId, upstreamPayload, signal, { actorId }),
-      );
-      const outputText = res.data.results.map((r) => r.rewritten_text).join('\n\n');
-      const billing = await settleEngineSuccess(ctx, {
-        requestId: taskId,
-        userId,
-        clientIp,
-        model: activePrep.runner.model,
-        operation: 'surgical-batch',
-        billingEnabled: activePrep.billingEnabled,
-        reservedCredits: activePrep.reservedCredits,
-        inputChars: activePrep.inputChars,
-        outputText,
-        estimatedInputTokens: activePrep.estimatedInputTokens,
-        upstreamUsage: res.upstreamUsage,
-        queueWaitMs: res.queueWaitMs,
-        elapsedMs: res.elapsedMs,
-      });
-      return {
+    return runSyncEngineOperation(ctx, req, reply, {
+      operation: 'surgical-batch',
+      taskId,
+      requestedModelId: modelId,
+      envelope: buildTextEnvelope(
+        upstreamPayload.items.map((item) => item.text),
+        upstreamPayload.items.map((item) => item.prev_context),
+        upstreamPayload.items.flatMap((item) => [
+          item.source_reference ?? '',
+          item.repair_notes ?? '',
+        ]),
+      ),
+      execute: ({ runner, signal, actorId }) =>
+        runner.client.surgicalBatch(taskId, upstreamPayload, signal, { actorId }),
+      extractOutputText: (data) => data.results.map((r) => r.rewritten_text).join('\n\n'),
+      formatResponse: (res, billing) => ({
         data: res.data,
         elapsedMs: res.elapsedMs,
         queueWaitMs: res.queueWaitMs,
         billing,
-      };
-    } catch (err) {
-      await recordEngineFailure(ctx, {
-        requestId: taskId,
-        userId,
-        clientIp,
-        model: activePrep.runner.model,
-        operation: 'surgical-batch',
-        reservedCredits: activePrep.reservedCredits,
-        inputChars: activePrep.inputChars,
-        estimatedInputTokens: activePrep.estimatedInputTokens,
-        err,
-        elapsedMs: Date.now() - t0,
-      });
-      return handleEngineError(app, err, reply);
-    }
+      }),
+    });
   });
 }

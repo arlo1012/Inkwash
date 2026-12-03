@@ -59,6 +59,10 @@ export interface WorkspaceSideNavProps {
   onOpenAdmin?: () => void;
 }
 
+function isPlainLeftClick(e: React.MouseEvent): boolean {
+  return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+}
+
 const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: WorkspaceSideNavProps) {
   const {
     projects,
@@ -124,8 +128,9 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
       header={
         <SideNavHeading
           heading="Inkwash"
-          headingHref={capabilities.user ? '/' : '/intro'}
+          headingHref={capabilities.user ? '/workspace' : '/intro'}
           onClick={(e) => {
+            if (!isPlainLeftClick(e)) return;
             e.preventDefault();
             onClickBrand?.();
           }}
@@ -142,32 +147,61 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
                     : '额度与签到'
                 }
                 icon={GiftIcon}
+                href="/account/credits"
                 isSelected={activeView === 'credits'}
-                onClick={() => onSelectPersonalView('credits')}
+                onClick={(e) => {
+                  if (!isPlainLeftClick(e)) return;
+                  e.preventDefault();
+                  onSelectPersonalView('credits');
+                }}
               />
               <SideNavItem
                 label="积分流水"
                 icon={CreditCardIcon}
+                href="/account/ledger"
                 isSelected={activeView === 'ledger'}
-                onClick={() => onSelectPersonalView('ledger')}
+                onClick={(e) => {
+                  if (!isPlainLeftClick(e)) return;
+                  e.preventDefault();
+                  onSelectPersonalView('ledger');
+                }}
               />
               <SideNavItem
                 label="引擎调用"
                 icon={DocumentTextIcon}
+                href="/account/calls"
                 isSelected={activeView === 'calls'}
-                onClick={() => onSelectPersonalView('calls')}
+                onClick={(e) => {
+                  if (!isPlainLeftClick(e)) return;
+                  e.preventDefault();
+                  onSelectPersonalView('calls');
+                }}
               />
               <SideNavItem
                 label="API 密钥"
                 icon={KeyIcon}
+                href="/account/api-keys"
                 isSelected={activeView === 'api-keys'}
-                onClick={() => onSelectPersonalView('api-keys')}
+                onClick={(e) => {
+                  if (!isPlainLeftClick(e)) return;
+                  e.preventDefault();
+                  onSelectPersonalView('api-keys');
+                }}
               />
             </SideNavSection>
           )}
           <SideNavSection title="设置与账号" isHeaderHidden>
             {capabilities.user && capabilities.isAdmin && onOpenAdmin && (
-              <SideNavItem label="管理后台" icon={ShieldCheckIcon} onClick={onOpenAdmin} />
+              <SideNavItem
+                label="管理后台"
+                icon={ShieldCheckIcon}
+                href="/admin/overview"
+                onClick={(e) => {
+                  if (!isPlainLeftClick(e)) return;
+                  e.preventDefault();
+                  onOpenAdmin();
+                }}
+              />
             )}
             <SideNavItem
               label="业务设置"

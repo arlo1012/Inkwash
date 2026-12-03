@@ -582,3 +582,5 @@ docker compose up -d --build`}</code>
     </div>
   );
 }
+
+export default LandingPage;
