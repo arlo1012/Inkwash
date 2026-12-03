@@ -46,6 +46,13 @@ export function useDocumentDiskSync(params: {
   bookFor: (docKey: string) => ChatBook;
   getPendingBook: (docKey: string) => ChatBook | undefined;
   resetOpenChat: (docKey: string | null, book: ChatBook) => void;
+  initial?: {
+    activeDocument: WorkspaceProject | null;
+    fileBadges: Record<string, FileScanBadge>;
+    compareBaseId: string;
+    compareTargetId: string;
+    knownVersions: Map<string, string>;
+  };
 }) {
   const {
     fs,
@@ -56,16 +63,23 @@ export function useDocumentDiskSync(params: {
     bookFor,
     getPendingBook,
     resetOpenChat,
+    initial,
   } = params;
 
-  const [activeDocument, setActiveDocument] = useState<WorkspaceProject | null>(null);
-  const projectRef = useRef<WorkspaceProject | null>(null);
-  const [fileBadges, setFileBadges] = useState<Record<string, FileScanBadge>>({});
-  const [compareBaseId, setCompareBaseId] = useState<string>('');
-  const [compareTargetId, setCompareTargetId] = useState<string>('');
+  const [activeDocument, setActiveDocument] = useState<WorkspaceProject | null>(
+    () => initial?.activeDocument ?? null,
+  );
+  const projectRef = useRef<WorkspaceProject | null>(initial?.activeDocument ?? null);
+  const [fileBadges, setFileBadges] = useState<Record<string, FileScanBadge>>(
+    () => initial?.fileBadges ?? {},
+  );
+  const [compareBaseId, setCompareBaseId] = useState<string>(() => initial?.compareBaseId ?? '');
+  const [compareTargetId, setCompareTargetId] = useState<string>(
+    () => initial?.compareTargetId ?? '',
+  );
 
   /** Last stored `updatedAt` known to this tab, per document (optimistic concurrency). */
-  const knownVersionRef = useRef(new Map<string, string>());
+  const knownVersionRef = useRef(new Map<string, string>(initial?.knownVersions ?? []));
   const channelRef = useRef<BroadcastChannel | null>(null);
 
   const setActiveDoc = useCallback((doc: WorkspaceProject | null) => {
@@ -560,6 +574,7 @@ export function useDocumentDiskSync(params: {
     compareTargetId,
     setCompareBaseId,
     setCompareTargetId,
+    knownVersionRef,
     persistProject,
     mutateDocument,
     mutateNotes,

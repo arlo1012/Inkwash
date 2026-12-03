@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
@@ -11,9 +11,11 @@ import { Heading, Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
+import type { AdminSystemConfig } from '@inkwash/core';
 import { useAppSession } from '../../../app/AppSessionContext';
 import { fetchAdminSystemConfig, updateAdminSystemConfig } from '../../../infra/api/admin';
 import { splitList } from '../../../shared/format';
+import { setSwrCache, useSwrData } from '../../../shared/swrCache';
 import { AdminTabHeader, useAdminRefreshToken } from '../AdminLayout';
 import {
   buildSystemConfigUpdatePayload,
@@ -33,24 +35,35 @@ export function SystemConfigTab() {
   const refreshToken = useAdminRefreshToken();
   const { refreshCapabilities } = useAppSession();
 
-  const [systemForm, setSystemForm] = useState<SystemFormState | null>(null);
+  const { data: fetchedConfig, mutate } = useSwrData<AdminSystemConfig>(
+    'admin:system-config',
+    () => fetchAdminSystemConfig(),
+    [refreshToken],
+    {
+      onError: (err) => {
+        showToast({
+          body: err instanceof Error ? err.message : '加载系统配置失败',
+          uniqueID: 'adm-sys-err',
+        });
+      },
+    },
+  );
+
+  const serverForm = useMemo(
+    () => (fetchedConfig ? systemConfigToForm(fetchedConfig) : null),
+    [fetchedConfig],
+  );
+  const [draft, setDraft] = useState<SystemFormState | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const loadSystemConfig = useCallback(async () => {
-    try {
-      const cfg = await fetchAdminSystemConfig();
-      setSystemForm(systemConfigToForm(cfg));
-    } catch (err) {
-      showToast({
-        body: err instanceof Error ? err.message : '加载系统配置失败',
-        uniqueID: 'adm-sys-err',
-      });
-    }
-  }, [showToast]);
-
   useEffect(() => {
-    void loadSystemConfig();
-  }, [loadSystemConfig, refreshToken]);
+    setDraft(null);
+  }, [refreshToken]);
+
+  const systemForm = draft ?? serverForm;
+  const setSystemForm = (updater: (prev: SystemFormState | null) => SystemFormState | null) => {
+    setDraft((prev) => updater(prev ?? serverForm));
+  };
 
   const handleSave = async () => {
     if (!systemForm) return;
@@ -63,7 +76,9 @@ export function SystemConfigTab() {
     setSaving(true);
     try {
       const updated = await updateAdminSystemConfig(payload);
-      setSystemForm(systemConfigToForm(updated));
+      setSwrCache('admin:system-config', updated);
+      mutate(updated);
+      setDraft(null);
       showToast({ body: '系统与 OAuth 配置已保存到数据库并热生效', uniqueID: 'adm-sys-ok' });
       await refreshCapabilities();
     } catch (err) {

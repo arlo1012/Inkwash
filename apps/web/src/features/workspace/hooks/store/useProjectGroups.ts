@@ -7,15 +7,28 @@ import {
 } from '../../../../app/shell-side-nav/projectGroupOps';
 import type { AppPreferencesPatch } from './types';
 
-export function useProjectGroups(persistPreferences: (patch: AppPreferencesPatch) => void) {
-  const [projectGroups, setProjectGroups] = useState<ProjectGroup[]>([]);
-  const [projectGroupMap, setProjectGroupMap] = useState<Record<string, string>>({});
+export function useProjectGroups(
+  persistPreferences: (patch: AppPreferencesPatch) => void,
+  initial?: {
+    projectGroups: ProjectGroup[];
+    projectGroupMap: Record<string, string>;
+    pinnedProjectIds: string[];
+  },
+) {
+  const [projectGroups, setProjectGroups] = useState<ProjectGroup[]>(
+    () => initial?.projectGroups ?? [],
+  );
+  const [projectGroupMap, setProjectGroupMap] = useState<Record<string, string>>(
+    () => initial?.projectGroupMap ?? {},
+  );
   const groupsRef = useRef<{ groups: ProjectGroup[]; map: Record<string, string> }>({
-    groups: [],
-    map: {},
+    groups: initial?.projectGroups ?? [],
+    map: initial?.projectGroupMap ?? {},
   });
-  const [pinnedProjectIds, setPinnedProjectIds] = useState<string[]>([]);
-  const pinnedRef = useRef<string[]>([]);
+  const [pinnedProjectIds, setPinnedProjectIds] = useState<string[]>(
+    () => initial?.pinnedProjectIds ?? [],
+  );
+  const pinnedRef = useRef<string[]>(initial?.pinnedProjectIds ?? []);
 
   const hydrateGroups = useCallback(
     (prefs: {

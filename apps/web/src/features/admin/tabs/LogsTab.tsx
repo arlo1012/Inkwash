@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
@@ -10,18 +10,17 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import type { CallLogItem } from '@inkwash/core';
-import { DataTableFrame } from '../../../components/DataTableFrame';
+import { DataTableFrame, TableLoadingSkeleton } from '../../../components/DataTableFrame';
 import { fetchAdminLogs } from '../../../infra/api/admin';
-import { isAbortError, useDebouncedValue } from '../../../shared/async';
+import { useDebouncedValue } from '../../../shared/async';
 import { formatTime, OPERATION_LABELS } from '../../../shared/format';
+import { useSwrData } from '../../../shared/swrCache';
 import { AdminTabHeader, useAdminRefreshToken } from '../AdminLayout';
 
 export function LogsTab() {
   const showToast = useToast();
   const refreshToken = useAdminRefreshToken();
 
-  const [logs, setLogs] = useState<CallLogItem[]>([]);
-  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(30);
   const [filterUserId, setFilterUserId] = useState('');
@@ -31,52 +30,38 @@ export function LogsTab() {
 
   const debouncedUserId = useDebouncedValue(filterUserId, 300);
   const debouncedModelId = useDebouncedValue(filterModelId, 300);
-  const abortRef = useRef<AbortController | null>(null);
+  const trimmedUserId = debouncedUserId.trim();
+  const trimmedModelId = debouncedModelId.trim();
+  const cacheKey = `admin:logs:${trimmedUserId}:${trimmedModelId}:${filterOp}:${filterStatus}:${page}:${pageSize}`;
 
-  useEffect(() => {
-    return () => abortRef.current?.abort();
-  }, []);
-
-  const loadLogs = useCallback(
-    async (
-      nextPage = page,
-      nextPageSize = pageSize,
-      filters?: { userId?: string; modelId?: string; op?: string; status?: string },
-    ) => {
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-      const activeUserId = (filters?.userId ?? debouncedUserId).trim();
-      const activeModelId = (filters?.modelId ?? debouncedModelId).trim();
-      const activeOp = filters?.op ?? filterOp;
-      const activeStatus = filters?.status ?? filterStatus;
-      try {
-        const res = await fetchAdminLogs({
-          userId: activeUserId || undefined,
-          modelId: activeModelId || undefined,
-          operation: activeOp === 'all' ? undefined : activeOp,
-          status: activeStatus === 'all' ? undefined : activeStatus,
-          limit: nextPageSize,
-          offset: (Math.max(1, nextPage) - 1) * nextPageSize,
-          signal: controller.signal,
-        });
-        if (controller.signal.aborted) return;
-        setLogs(res.items);
-        setTotal(res.total);
-      } catch (err) {
-        if (isAbortError(err) || controller.signal.aborted) return;
+  const { data, isInitialLoading, reload } = useSwrData<{
+    items: CallLogItem[];
+    total: number;
+  }>(
+    cacheKey,
+    (signal) =>
+      fetchAdminLogs({
+        userId: trimmedUserId || undefined,
+        modelId: trimmedModelId || undefined,
+        operation: filterOp === 'all' ? undefined : filterOp,
+        status: filterStatus === 'all' ? undefined : filterStatus,
+        limit: pageSize,
+        offset: (Math.max(1, page) - 1) * pageSize,
+        signal,
+      }),
+    [refreshToken],
+    {
+      onError: (err) => {
         showToast({
           body: err instanceof Error ? err.message : '加载日志失败',
           uniqueID: 'adm-log-err',
         });
-      }
+      },
     },
-    [debouncedModelId, debouncedUserId, filterOp, filterStatus, page, pageSize, showToast],
   );
 
-  useEffect(() => {
-    void loadLogs(page, pageSize);
-  }, [loadLogs, page, pageSize, refreshToken]);
+  const logs = data?.items ?? [];
+  const total = data?.total ?? 0;
 
   const hasActiveFilters =
     Boolean(filterUserId.trim()) ||
@@ -86,12 +71,7 @@ export function LogsTab() {
 
   const handleApply = () => {
     setPage(1);
-    void loadLogs(1, pageSize, {
-      userId: filterUserId,
-      modelId: filterModelId,
-      op: filterOp,
-      status: filterStatus,
-    });
+    void reload();
   };
 
   const handleReset = () => {
@@ -100,7 +80,6 @@ export function LogsTab() {
     setFilterOp('all');
     setFilterStatus('all');
     setPage(1);
-    void loadLogs(1, pageSize, { userId: '', modelId: '', op: 'all', status: 'all' });
   };
 
   const columns: TableColumn<CallLogItem>[] = [
@@ -315,20 +294,24 @@ export function LogsTab() {
           dividers="rows"
           hasHover
           emptyState={
-            <EmptyState
-              title={hasActiveFilters ? '当前筛选条件无日志' : '暂无调用日志'}
-              description={
-                hasActiveFilters
-                  ? '可尝试放宽模型或状态筛选条件。'
-                  : '每次检测与改写完成后将自动记录元数据流水。'
-              }
-              actions={
-                hasActiveFilters ? (
-                  <Button label="重置筛选" variant="secondary" size="sm" onClick={handleReset} />
-                ) : undefined
-              }
-              isCompact
-            />
+            isInitialLoading ? (
+              <TableLoadingSkeleton />
+            ) : (
+              <EmptyState
+                title={hasActiveFilters ? '当前筛选条件无日志' : '暂无调用日志'}
+                description={
+                  hasActiveFilters
+                    ? '可尝试放宽模型或状态筛选条件。'
+                    : '每次检测与改写完成后将自动记录元数据流水。'
+                }
+                actions={
+                  hasActiveFilters ? (
+                    <Button label="重置筛选" variant="secondary" size="sm" onClick={handleReset} />
+                  ) : undefined
+                }
+                isCompact
+              />
+            )
           }
         />
       </DataTableFrame>

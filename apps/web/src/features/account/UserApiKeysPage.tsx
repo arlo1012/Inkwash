@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   CheckIcon,
   ClipboardDocumentIcon,
@@ -22,14 +22,14 @@ import { Heading, Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import type { UserApiKeyCreatedResponse, UserApiKeyItem } from '@inkwash/core';
-import { DataTableFrame } from '../../components/DataTableFrame';
+import { DataTableFrame, TableLoadingSkeleton } from '../../components/DataTableFrame';
 import {
   createAccountApiKey,
   fetchAccountApiKeys,
   revokeAccountApiKey,
 } from '../../infra/api/account';
-import { isAbortError } from '../../shared/async';
 import { formatTime } from '../../shared/format';
+import { invalidateSwrCache, useSwrData } from '../../shared/swrCache';
 import { AccountPageShell } from './AccountPageHeader';
 
 const MAX_ACTIVE_KEYS = 5;
@@ -46,7 +46,6 @@ export function UserApiKeysPage() {
   const showToast = useToast();
   const confirmDialog = useImperativeAlertDialog();
 
-  const [keys, setKeys] = useState<UserApiKeyItem[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -58,32 +57,25 @@ export function UserApiKeysPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
 
-  const abortRef = useRef<AbortController | null>(null);
+  const {
+    data,
+    isInitialLoading,
+    reload: loadKeys,
+  } = useSwrData<{ items: UserApiKeyItem[] }>(
+    'account:api-keys',
+    (signal) => fetchAccountApiKeys(signal),
+    [],
+    {
+      onError: (err) => {
+        showToast({
+          body: err instanceof Error ? err.message : '加载 API 密钥失败',
+          uniqueID: 'pa-ak-err',
+        });
+      },
+    },
+  );
 
-  useEffect(() => {
-    return () => abortRef.current?.abort();
-  }, []);
-
-  const loadKeys = useCallback(async () => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    try {
-      const res = await fetchAccountApiKeys(controller.signal);
-      if (controller.signal.aborted) return;
-      setKeys(res.items);
-    } catch (err) {
-      if (isAbortError(err) || controller.signal.aborted) return;
-      showToast({
-        body: err instanceof Error ? err.message : '加载 API 密钥失败',
-        uniqueID: 'pa-ak-err',
-      });
-    }
-  }, [showToast]);
-
-  useEffect(() => {
-    void loadKeys();
-  }, [loadKeys]);
+  const keys = data?.items ?? [];
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
@@ -127,6 +119,7 @@ export function UserApiKeysPage() {
       setNewName('');
       setExpiryChoice('never');
       setCreatedResult(res);
+      invalidateSwrCache('admin:api-keys:');
       await loadKeys();
       showToast({ body: `已创建 API 密钥「${res.item.name}」`, uniqueID: 'ak-created' });
     } catch (err) {
@@ -149,6 +142,7 @@ export function UserApiKeysPage() {
         void (async () => {
           try {
             await revokeAccountApiKey(item.id);
+            invalidateSwrCache('admin:api-keys:');
             await loadKeys();
             showToast({ body: `已吊销密钥「${item.name}」`, uniqueID: 'ak-revoked' });
           } catch (err) {
@@ -554,21 +548,25 @@ export function UserApiKeysPage() {
           dividers="rows"
           hasHover
           emptyState={
-            <EmptyState
-              icon={<Icon icon={KeyIcon} size="md" />}
-              title="尚未创建个人 API 密钥"
-              description="创建后可在本地自托管的 Inkwash 工作台或 CLI 中通过 Bearer 密钥直连本站检测与精修引擎，按当前账户积分计费。"
-              actions={
-                <Button
-                  size="sm"
-                  variant="primary"
-                  label="创建第一个密钥"
-                  icon={<Icon icon={PlusIcon} size="sm" />}
-                  onClick={() => setCreateOpen(true)}
-                />
-              }
-              isCompact
-            />
+            isInitialLoading ? (
+              <TableLoadingSkeleton />
+            ) : (
+              <EmptyState
+                icon={<Icon icon={KeyIcon} size="md" />}
+                title="尚未创建个人 API 密钥"
+                description="创建后可在本地自托管的 Inkwash 工作台或 CLI 中通过 Bearer 密钥直连本站检测与精修引擎，按当前账户积分计费。"
+                actions={
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    label="创建第一个密钥"
+                    icon={<Icon icon={PlusIcon} size="sm" />}
+                    onClick={() => setCreateOpen(true)}
+                  />
+                }
+                isCompact
+              />
+            )
           }
         />
       </DataTableFrame>

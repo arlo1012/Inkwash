@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { DocumentTextIcon } from '@heroicons/react/24/outline';
 import { Button } from '@astryxdesign/core/Button';
@@ -15,30 +14,30 @@ import { Heading, Text } from '@astryxdesign/core/Text';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import type { AdminOverview } from '@inkwash/core';
+import { TableLoadingSkeleton } from '../../../components/DataTableFrame';
 import { fetchAdminOverview } from '../../../infra/api/admin';
 import { OPERATION_LABELS } from '../../../shared/format';
+import { useSwrData } from '../../../shared/swrCache';
 import { AdminTabHeader, useAdminRefreshToken } from '../AdminLayout';
 
 export function OverviewTab() {
   const navigate = useNavigate();
   const showToast = useToast();
   const refreshToken = useAdminRefreshToken();
-  const [overview, setOverview] = useState<AdminOverview | null>(null);
 
-  const loadOverview = useCallback(async () => {
-    try {
-      setOverview(await fetchAdminOverview());
-    } catch (err) {
-      showToast({
-        body: err instanceof Error ? err.message : '加载概览失败',
-        uniqueID: 'adm-ov-err',
-      });
-    }
-  }, [showToast]);
-
-  useEffect(() => {
-    void loadOverview();
-  }, [loadOverview, refreshToken]);
+  const { data: overview, isInitialLoading } = useSwrData<AdminOverview>(
+    'admin:overview',
+    () => fetchAdminOverview(),
+    [refreshToken],
+    {
+      onError: (err) => {
+        showToast({
+          body: err instanceof Error ? err.message : '加载概览失败',
+          uniqueID: 'adm-ov-err',
+        });
+      },
+    },
+  );
 
   const maxModelCalls = Math.max(1, ...(overview?.byModel.map((m) => m.calls) ?? [1]));
   const maxOpCalls = Math.max(1, ...(overview?.byOperation.map((o) => o.calls) ?? [1]));
@@ -292,11 +291,15 @@ export function OverviewTab() {
                   dividers="rows"
                   hasHover
                   emptyState={
-                    <EmptyState
-                      title="暂无模型调用记录"
-                      description="用户触发检测或改写后将按模型汇总用量。"
-                      isCompact
-                    />
+                    isInitialLoading ? (
+                      <TableLoadingSkeleton rows={3} />
+                    ) : (
+                      <EmptyState
+                        title="暂无模型调用记录"
+                        description="用户触发检测或改写后将按模型汇总用量。"
+                        isCompact
+                      />
+                    )
                   }
                 />
               </VStack>
@@ -323,11 +326,15 @@ export function OverviewTab() {
                   dividers="rows"
                   hasHover
                   emptyState={
-                    <EmptyState
-                      title="暂无接口调用记录"
-                      description="各环节调用完成后将汇总扫描、精修与改写分布。"
-                      isCompact
-                    />
+                    isInitialLoading ? (
+                      <TableLoadingSkeleton rows={3} />
+                    ) : (
+                      <EmptyState
+                        title="暂无接口调用记录"
+                        description="各环节调用完成后将汇总扫描、精修与改写分布。"
+                        isCompact
+                      />
+                    )
                   }
                 />
               </VStack>

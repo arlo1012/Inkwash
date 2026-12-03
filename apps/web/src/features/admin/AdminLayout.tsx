@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Outlet, useLocation, useNavigate, useOutletContext } from 'react-router';
 import {
   AdjustmentsHorizontalIcon,
@@ -17,12 +17,14 @@ import {
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Avatar } from '@astryxdesign/core/Avatar';
 import { Button } from '@astryxdesign/core/Button';
+import { Center } from '@astryxdesign/core/Center';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { VStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { TopNav, TopNavHeading, TopNavItem } from '@astryxdesign/core/TopNav';
 import { useAppSession } from '../../app/AppSessionContext';
+import { preloadWorkspaceBundle } from '../../app/routePreload';
 import './AdminConsolePage.css';
 
 export interface AdminOutletContext {
@@ -72,6 +74,10 @@ const ADMIN_NAV_ITEMS: ReadonlyArray<{
   { path: '/admin/system', label: '系统与登录', icon: Cog6ToothIcon },
 ];
 
+function isPlainLeftClick(e: React.MouseEvent): boolean {
+  return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+}
+
 export function AdminLayout() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -111,7 +117,14 @@ export function AdminLayout() {
                 heading="Inkwash"
                 subheading="管理后台"
                 headingHref="/"
+                onMouseEnter={() => {
+                  void preloadWorkspaceBundle();
+                }}
+                onFocus={() => {
+                  void preloadWorkspaceBundle();
+                }}
                 onClick={(e) => {
+                  if (!isPlainLeftClick(e)) return;
                   e.preventDefault();
                   openWorkbench();
                 }}
@@ -127,6 +140,7 @@ export function AdminLayout() {
                     isSelected={location.pathname === item.path}
                     icon={<Icon icon={item.icon} size="sm" />}
                     onClick={(e) => {
+                      if (!isPlainLeftClick(e)) return;
                       e.preventDefault();
                       void navigate(item.path);
                       setIsMobileNavOpen(false);
@@ -141,6 +155,12 @@ export function AdminLayout() {
                   label="我的用量"
                   variant="ghost"
                   size="sm"
+                  onMouseEnter={() => {
+                    void preloadWorkspaceBundle();
+                  }}
+                  onFocus={() => {
+                    void preloadWorkspaceBundle();
+                  }}
                   onClick={() => {
                     void navigate('/account/credits');
                     setIsMobileNavOpen(false);
@@ -167,6 +187,12 @@ export function AdminLayout() {
                   variant="secondary"
                   size="sm"
                   icon={<Icon icon={ArrowLeftIcon} size="sm" />}
+                  onMouseEnter={() => {
+                    void preloadWorkspaceBundle();
+                  }}
+                  onFocus={() => {
+                    void preloadWorkspaceBundle();
+                  }}
                   onClick={openWorkbench}
                 />
                 <Avatar
@@ -180,7 +206,17 @@ export function AdminLayout() {
         }
       >
         <div className="inkwash-admin-viewport">
-          <Outlet context={{ refreshToken } satisfies AdminOutletContext} />
+          <Suspense
+            fallback={
+              <Center axis="both" style={{ flex: 1, minHeight: 240 }}>
+                <Text type="supporting" color="secondary">
+                  正在加载管理页面…
+                </Text>
+              </Center>
+            }
+          >
+            <Outlet context={{ refreshToken } satisfies AdminOutletContext} />
+          </Suspense>
         </div>
       </AppShell>
     </div>

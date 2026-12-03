@@ -1,7 +1,20 @@
 import type { ReactNode } from 'react';
+import { VStack } from '@astryxdesign/core/Layout';
 import { Pagination } from '@astryxdesign/core/Pagination';
+import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { Text } from '@astryxdesign/core/Text';
 import '../features/admin/AdminConsolePage.css';
+
+/** Compact inline skeleton rendered inside a Table on first-ever fetch (never flashes EmptyState). */
+export function TableLoadingSkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <VStack gap={2} style={{ padding: '16px 20px' }}>
+      {Array.from({ length: rows }, (_, idx) => (
+        <Skeleton key={idx} height={28} />
+      ))}
+    </VStack>
+  );
+}
 
 export interface DataTablePaginationConfig {
   page: number;

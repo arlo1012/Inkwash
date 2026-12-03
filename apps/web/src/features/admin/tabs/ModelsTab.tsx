@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { PencilSquareIcon, PlusIcon, SignalIcon } from '@heroicons/react/24/outline';
 import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Button } from '@astryxdesign/core/Button';
@@ -20,7 +20,7 @@ import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import type { AdminModelConfig, ModelAuthMode, ModelHealthLockState } from '@inkwash/core';
 import { useAppSession } from '../../../app/AppSessionContext';
-import { DataTableFrame } from '../../../components/DataTableFrame';
+import { DataTableFrame, TableLoadingSkeleton } from '../../../components/DataTableFrame';
 import {
   createAdminModel,
   deleteAdminModel,
@@ -28,6 +28,7 @@ import {
   healthTestAdminModel,
   updateAdminModel,
 } from '../../../infra/api/admin';
+import { invalidateSwrCache, useSwrData } from '../../../shared/swrCache';
 import { AdminTabHeader, useAdminRefreshToken } from '../AdminLayout';
 import {
   buildModelUpsertPayload,
@@ -60,28 +61,32 @@ export function ModelsTab() {
   const refreshToken = useAdminRefreshToken();
   const { refreshCapabilities } = useAppSession();
 
-  const [models, setModels] = useState<AdminModelConfig[]>([]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [testingModelId, setTestingModelId] = useState<string | null>(null);
   const [modelForm, setModelForm] = useState<ModelFormState | null>(null);
   const [savingModel, setSavingModel] = useState(false);
 
-  const loadModels = useCallback(async () => {
-    try {
-      const res = await fetchAdminModels();
-      setModels(res.items);
-    } catch (err) {
-      showToast({
-        body: err instanceof Error ? err.message : '加载模型列表失败',
-        uniqueID: 'adm-mod-err',
-      });
-    }
-  }, [showToast]);
+  const {
+    data,
+    isInitialLoading,
+    reload: loadModels,
+    mutate: mutateModels,
+  } = useSwrData<{ items: AdminModelConfig[] }>(
+    'admin:models',
+    () => fetchAdminModels(),
+    [refreshToken],
+    {
+      onError: (err) => {
+        showToast({
+          body: err instanceof Error ? err.message : '加载模型列表失败',
+          uniqueID: 'adm-mod-err',
+        });
+      },
+    },
+  );
 
-  useEffect(() => {
-    void loadModels();
-  }, [loadModels, refreshToken]);
+  const models = data?.items ?? [];
 
   const handleSaveModel = async () => {
     if (!modelForm) return;
@@ -100,6 +105,7 @@ export function ModelsTab() {
         showToast({ body: `已更新模型「${payload.name}」`, uniqueID: 'adm-mod-save' });
       }
       setModelForm(null);
+      invalidateSwrCache('admin:overview');
       await Promise.all([loadModels(), refreshCapabilities()]);
     } catch (err) {
       showToast({
@@ -121,6 +127,7 @@ export function ModelsTab() {
     try {
       await updateAdminModel(model.id, payload);
       showToast({ body: successMessage, uniqueID: `adm-mod-q-${model.id}` });
+      invalidateSwrCache('admin:overview');
       await Promise.all([loadModels(), refreshCapabilities()]);
     } catch (err) {
       showToast({
@@ -134,8 +141,14 @@ export function ModelsTab() {
     setTestingModelId(id);
     try {
       const res = await healthTestAdminModel(id);
-      setModels((prev) =>
-        prev.map((m) => (m.id === id ? { ...m, healthLockState: res.healthLockState } : m)),
+      mutateModels((prev) =>
+        prev
+          ? {
+              items: prev.items.map((m) =>
+                m.id === id ? { ...m, healthLockState: res.healthLockState } : m,
+              ),
+            }
+          : prev,
       );
       const version = res.service?.version ?? res.service?.rewriter ?? '在线';
       if (res.ok && res.status === 'ready') {
@@ -412,19 +425,23 @@ export function ModelsTab() {
           dividers="rows"
           hasHover
           emptyState={
-            <EmptyState
-              title="尚未配置模型"
-              description="点击右上角「新增模型」添加上游推理节点与积分费率。"
-              actions={
-                <Button
-                  label="新增模型"
-                  variant="primary"
-                  size="sm"
-                  icon={<Icon icon={PlusIcon} size="sm" />}
-                  onClick={() => setModelForm(emptyModelForm())}
-                />
-              }
-            />
+            isInitialLoading ? (
+              <TableLoadingSkeleton />
+            ) : (
+              <EmptyState
+                title="尚未配置模型"
+                description="点击右上角「新增模型」添加上游推理节点与积分费率。"
+                actions={
+                  <Button
+                    label="新增模型"
+                    variant="primary"
+                    size="sm"
+                    icon={<Icon icon={PlusIcon} size="sm" />}
+                    onClick={() => setModelForm(emptyModelForm())}
+                  />
+                }
+              />
+            )
           }
         />
       </DataTableFrame>

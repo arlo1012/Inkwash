@@ -62,6 +62,10 @@ export function useProjectRegistry(params: {
   persistPreferences: (patch: AppPreferencesPatch) => void;
   pushNotice: (message: string, tone?: StoreNotice['tone']) => void;
   removeProjectFromGroupsAndPins: (projectId: string) => void;
+  initial?: {
+    projectMetas: ProjectMeta[];
+    activeMeta: ProjectMeta | null;
+  };
 }) {
   const {
     fs,
@@ -78,10 +82,15 @@ export function useProjectRegistry(params: {
     persistPreferences,
     pushNotice,
     removeProjectFromGroupsAndPins,
+    initial,
   } = params;
 
-  const [projectMetas, setProjectMetas] = useState<ProjectMeta[]>([]);
-  const [activeMeta, setActiveMeta] = useState<ProjectMeta | null>(null);
+  const [projectMetas, setProjectMetas] = useState<ProjectMeta[]>(
+    () => initial?.projectMetas ?? [],
+  );
+  const [activeMeta, setActiveMeta] = useState<ProjectMeta | null>(
+    () => initial?.activeMeta ?? null,
+  );
   activeMetaRef.current = activeMeta;
 
   const activateProject = useCallback(

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { GiftIcon } from '@heroicons/react/24/outline';
 import { Badge } from '@astryxdesign/core/Badge';
@@ -18,9 +18,11 @@ import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import type { AccountOverview } from '@inkwash/core';
 import { useAppSession } from '../../app/AppSessionContext';
+import { TableLoadingSkeleton } from '../../components/DataTableFrame';
 import { TurnstileWidget } from '../../components/TurnstileWidget';
 import { fetchAccountOverview, performDailyCheckin } from '../../infra/api/account';
 import { OPERATION_LABELS } from '../../shared/format';
+import { invalidateSwrCache, useSwrData } from '../../shared/swrCache';
 import { AccountPageShell } from './AccountPageHeader';
 
 export function CreditsOverviewPage() {
@@ -28,26 +30,28 @@ export function CreditsOverviewPage() {
   const showToast = useToast();
   const { capabilities, refreshCapabilities } = useAppSession();
 
-  const [overview, setOverview] = useState<AccountOverview | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [checkingIn, setCheckingIn] = useState(false);
   const [turnstileOpen, setTurnstileOpen] = useState(false);
   const [turnstileReset, setTurnstileReset] = useState(0);
 
-  const loadOverview = useCallback(async () => {
-    try {
-      setOverview(await fetchAccountOverview());
-    } catch (err) {
-      showToast({
-        body: err instanceof Error ? err.message : '加载额度概览失败',
-        uniqueID: 'pa-ov-err',
-      });
-    }
-  }, [showToast]);
-
-  useEffect(() => {
-    void loadOverview();
-  }, [loadOverview]);
+  const {
+    data: overview,
+    isInitialLoading,
+    reload: loadOverview,
+  } = useSwrData<AccountOverview>(
+    'account:overview',
+    (signal) => fetchAccountOverview(signal),
+    [],
+    {
+      onError: (err) => {
+        showToast({
+          body: err instanceof Error ? err.message : '加载额度概览失败',
+          uniqueID: 'pa-ov-err',
+        });
+      },
+    },
+  );
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
@@ -75,6 +79,7 @@ export function CreditsOverviewPage() {
           : `签到成功！获得 +${res.creditsAwarded} 积分（已连续 ${res.streakDays} 天）`,
         uniqueID: 'pa-checkin-ok',
       });
+      invalidateSwrCache('account:');
       await Promise.all([loadOverview(), refreshCapabilities()]);
     } catch (err) {
       if (turnstileCheckinRequired) setTurnstileReset((k) => k + 1);
@@ -369,11 +374,15 @@ export function CreditsOverviewPage() {
                   dividers="rows"
                   hasHover
                   emptyState={
-                    <EmptyState
-                      title="暂无模型调用记录"
-                      description="在工作台执行检测或改写后将自动统计个人用量。"
-                      isCompact
-                    />
+                    isInitialLoading ? (
+                      <TableLoadingSkeleton rows={3} />
+                    ) : (
+                      <EmptyState
+                        title="暂无模型调用记录"
+                        description="在工作台执行检测或改写后将自动统计个人用量。"
+                        isCompact
+                      />
+                    )
                   }
                 />
               </VStack>
@@ -400,11 +409,15 @@ export function CreditsOverviewPage() {
                   dividers="rows"
                   hasHover
                   emptyState={
-                    <EmptyState
-                      title="暂无接口调用记录"
-                      description="完成扫描、局部精修或整章改写后将展示各环节消耗。"
-                      isCompact
-                    />
+                    isInitialLoading ? (
+                      <TableLoadingSkeleton rows={3} />
+                    ) : (
+                      <EmptyState
+                        title="暂无接口调用记录"
+                        description="完成扫描、局部精修或整章改写后将展示各环节消耗。"
+                        isCompact
+                      />
+                    )
                   }
                 />
               </VStack>

@@ -1,8 +1,9 @@
-import { useCallback, type CSSProperties } from 'react';
+import { Suspense, useCallback, type CSSProperties } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import { FolderOpenIcon, ViewColumnsIcon } from '@heroicons/react/24/outline';
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Button } from '@astryxdesign/core/Button';
+import { Center } from '@astryxdesign/core/Center';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Icon } from '@astryxdesign/core/Icon';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
@@ -345,7 +346,17 @@ function WorkspaceLayoutInner({
         <div className="inkwash-shell-main">
           {capabilities.user && activeView !== 'workspace' ? (
             <div className="inkwash-shell-body">
-              <Outlet />
+              <Suspense
+                fallback={
+                  <Center axis="both" style={{ flex: 1, minHeight: 240 }}>
+                    <Text type="supporting" color="secondary">
+                      正在加载视图…
+                    </Text>
+                  </Center>
+                }
+              >
+                <Outlet />
+              </Suspense>
             </div>
           ) : (
             <>

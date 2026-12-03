@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { TrashIcon } from '@heroicons/react/24/outline';
 import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Button } from '@astryxdesign/core/Button';
@@ -13,10 +13,11 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import type { UserApiKeyItem } from '@inkwash/core';
-import { DataTableFrame } from '../../../components/DataTableFrame';
+import { DataTableFrame, TableLoadingSkeleton } from '../../../components/DataTableFrame';
 import { fetchAdminApiKeys, revokeAdminApiKey } from '../../../infra/api/admin';
-import { isAbortError, useDebouncedValue } from '../../../shared/async';
+import { useDebouncedValue } from '../../../shared/async';
 import { formatTime } from '../../../shared/format';
+import { invalidateSwrCache, useSwrData } from '../../../shared/swrCache';
 import { AdminTabHeader, useAdminRefreshToken } from '../AdminLayout';
 
 export function ApiKeysTab() {
@@ -24,56 +25,41 @@ export function ApiKeysTab() {
   const confirmDialog = useImperativeAlertDialog();
   const refreshToken = useAdminRefreshToken();
 
-  const [items, setItems] = useState<UserApiKeyItem[]>([]);
-  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
 
   const debouncedQuery = useDebouncedValue(query, 300);
-  const abortRef = useRef<AbortController | null>(null);
+  const trimmedQuery = debouncedQuery.trim();
+  const cacheKey = `admin:api-keys:${trimmedQuery}:${status}:${page}:${pageSize}`;
 
-  useEffect(() => {
-    return () => abortRef.current?.abort();
-  }, []);
-
-  const loadApiKeys = useCallback(
-    async (
-      nextPage = page,
-      nextPageSize = pageSize,
-      filters?: { query?: string; status?: string },
-    ) => {
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-      const activeQuery = (filters?.query ?? debouncedQuery).trim();
-      const activeStatus = filters?.status ?? status;
-      try {
-        const res = await fetchAdminApiKeys({
-          query: activeQuery || undefined,
-          status: activeStatus === 'all' ? undefined : activeStatus,
-          limit: nextPageSize,
-          offset: (Math.max(1, nextPage) - 1) * nextPageSize,
-          signal: controller.signal,
-        });
-        if (controller.signal.aborted) return;
-        setItems(res.items);
-        setTotal(res.total);
-      } catch (err) {
-        if (isAbortError(err) || controller.signal.aborted) return;
+  const { data, isInitialLoading, reload } = useSwrData<{
+    items: UserApiKeyItem[];
+    total: number;
+  }>(
+    cacheKey,
+    (signal) =>
+      fetchAdminApiKeys({
+        query: trimmedQuery || undefined,
+        status: status === 'all' ? undefined : status,
+        limit: pageSize,
+        offset: (Math.max(1, page) - 1) * pageSize,
+        signal,
+      }),
+    [refreshToken],
+    {
+      onError: (err) => {
         showToast({
           body: err instanceof Error ? err.message : '加载全站 API 密钥失败',
           uniqueID: 'adm-ak-err',
         });
-      }
+      },
     },
-    [debouncedQuery, page, pageSize, showToast, status],
   );
 
-  useEffect(() => {
-    void loadApiKeys(page, pageSize);
-  }, [loadApiKeys, page, pageSize, refreshToken]);
+  const items = data?.items ?? [];
+  const total = data?.total ?? 0;
 
   const handleRevoke = (item: UserApiKeyItem) => {
     confirmDialog.show({
@@ -85,7 +71,9 @@ export function ApiKeysTab() {
         void revokeAdminApiKey(item.id)
           .then(() => {
             showToast({ body: `已吊销密钥「${item.name}」`, uniqueID: 'adm-ak-rev' });
-            void loadApiKeys(page, pageSize, { query, status });
+            invalidateSwrCache('admin:api-keys:');
+            invalidateSwrCache('account:api-keys');
+            void reload();
           })
           .catch((err) => {
             showToast({
@@ -212,7 +200,7 @@ export function ApiKeysTab() {
                 }}
                 onEnter={() => {
                   setPage(1);
-                  void loadApiKeys(1, pageSize, { query, status });
+                  void reload();
                 }}
                 width={260}
               />
@@ -238,7 +226,7 @@ export function ApiKeysTab() {
                 variant="secondary"
                 onClick={() => {
                   setPage(1);
-                  void loadApiKeys(1, pageSize, { query, status });
+                  void reload();
                 }}
               />
               {hasFilters && (
@@ -250,7 +238,6 @@ export function ApiKeysTab() {
                     setQuery('');
                     setStatus('all');
                     setPage(1);
-                    void loadApiKeys(1, pageSize, { query: '', status: 'all' });
                   }}
                 />
               )}
@@ -279,11 +266,15 @@ export function ApiKeysTab() {
           dividers="rows"
           hasHover
           emptyState={
-            <EmptyState
-              title="暂无用户 API 密钥"
-              description="用户在工作台「API 密钥」菜单签发密钥后将显示在此。"
-              isCompact
-            />
+            isInitialLoading ? (
+              <TableLoadingSkeleton />
+            ) : (
+              <EmptyState
+                title="暂无用户 API 密钥"
+                description="用户在工作台「API 密钥」菜单签发密钥后将显示在此。"
+                isCompact
+              />
+            )
           }
         />
       </DataTableFrame>

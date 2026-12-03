@@ -3,42 +3,66 @@ import type { AgentExecutionMode, ProjectMeta } from '@inkwash/core';
 import {
   ensureInitialProjects,
   loadAppPreferences,
+  loadDocumentVcsDetailed,
   patchAppPreferences,
 } from '../../../infra/storage/db';
 import { useLocalFsBridge } from './useLocalFsBridge';
-import type {
-  AppPreferencesPatch,
-  AutoRescanPrefs,
-  CommitResult,
-  DocBinding,
-  FileScanBadge,
-  StoreNotice,
+import {
+  applyEffectiveProjectDefaults,
+  type AppPreferencesPatch,
+  type AutoRescanPrefs,
+  type CommitResult,
+  type DocBinding,
+  type FileScanBadge,
+  type StoreNotice,
 } from './store/types';
 import { useChatBookState } from './store/useChatBookState';
 import { useDocumentDiskSync } from './store/useDocumentDiskSync';
 import { useProjectGroups } from './store/useProjectGroups';
 import { useProjectRegistry } from './store/useProjectRegistry';
 import { useProviderProfiles } from './store/useProviderProfiles';
+import {
+  clearWorkspaceSnapshotCache,
+  getWorkspaceSnapshot,
+  setWorkspaceSnapshot,
+  type WorkspaceStoreSnapshot,
+} from './store/workspaceSnapshotCache';
 
+export { clearWorkspaceSnapshotCache };
 export type { AutoRescanPrefs, CommitResult, FileScanBadge, StoreNotice };
 
 export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
+  const initialSnapRef = useRef<WorkspaceStoreSnapshot | null | undefined>(undefined);
+  if (initialSnapRef.current === undefined) {
+    initialSnapRef.current = getWorkspaceSnapshot();
+  }
+  const initialSnap = initialSnapRef.current;
+  const isWarmMount = Boolean(initialSnap?.hydrated && initialSnap.activeMeta);
+  const [isHydrated, setIsHydrated] = useState<boolean>(isWarmMount);
+  const hydratedRef = useRef<boolean>(isWarmMount);
+  hydratedRef.current = isHydrated;
+
   const fs = useLocalFsBridge();
 
-  const activeMetaRef = useRef<ProjectMeta | null>(null);
-  const docBindingRef = useRef(new Map<string, DocBinding>());
+  const activeMetaRef = useRef<ProjectMeta | null>(initialSnap?.activeMeta ?? null);
+  const docBindingRef = useRef(new Map<string, DocBinding>(initialSnap?.docBindings ?? []));
   const activationSeqRef = useRef(0);
 
-  const [executionMode, setExecutionMode] = useState<AgentExecutionMode>('auto');
-  const executionModeRef = useRef<AgentExecutionMode>('auto');
+  const [executionMode, setExecutionMode] = useState<AgentExecutionMode>(
+    () => initialSnap?.executionMode ?? 'auto',
+  );
+  const executionModeRef = useRef<AgentExecutionMode>(executionMode);
   executionModeRef.current = executionMode;
-  const [maxLoopSteps, setMaxLoopSteps] = useState<number>(0);
-  const [autoRescan, setAutoRescan] = useState<AutoRescanPrefs>({
-    afterManualEdit: false,
-    afterEnginePatch: true,
-  });
+  const [maxLoopSteps, setMaxLoopSteps] = useState<number>(() => initialSnap?.maxLoopSteps ?? 0);
+  const [autoRescan, setAutoRescan] = useState<AutoRescanPrefs>(
+    () =>
+      initialSnap?.autoRescan ?? {
+        afterManualEdit: false,
+        afterEnginePatch: true,
+      },
+  );
   const [selectedInkwashModelId, setSelectedInkwashModelId] = useState<string | undefined>(
-    undefined,
+    () => initialSnap?.selectedInkwashModelId,
   );
 
   const [notice, setNotice] = useState<StoreNotice | null>(null);
@@ -54,8 +78,27 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
   void themeMode;
 
   const { providerState, saveProfiles, selectProfile } = useProviderProfiles();
-  const groups = useProjectGroups(persistPreferences);
-  const chat = useChatBookState({ fs, docBindingRef });
+  const groups = useProjectGroups(
+    persistPreferences,
+    initialSnap
+      ? {
+          projectGroups: initialSnap.projectGroups,
+          projectGroupMap: initialSnap.projectGroupMap,
+          pinnedProjectIds: initialSnap.pinnedProjectIds,
+        }
+      : undefined,
+  );
+  const chat = useChatBookState({
+    fs,
+    docBindingRef,
+    initial: initialSnap
+      ? {
+          chatDocKey: initialSnap.chatDocKey,
+          chatBook: initialSnap.chatBook,
+          bookByDoc: initialSnap.bookByDoc,
+        }
+      : undefined,
+  });
   const docSync = useDocumentDiskSync({
     fs,
     activeMetaRef,
@@ -65,6 +108,15 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     bookFor: chat.bookFor,
     getPendingBook: chat.getPendingBook,
     resetOpenChat: chat.resetOpenChat,
+    initial: initialSnap
+      ? {
+          activeDocument: initialSnap.activeDocument,
+          fileBadges: initialSnap.fileBadges,
+          compareBaseId: initialSnap.compareBaseId,
+          compareTargetId: initialSnap.compareTargetId,
+          knownVersions: initialSnap.knownVersions,
+        }
+      : undefined,
   });
   const registry = useProjectRegistry({
     fs,
@@ -81,18 +133,121 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     persistPreferences,
     pushNotice,
     removeProjectFromGroupsAndPins: groups.removeProjectFromGroupsAndPins,
+    initial: initialSnap
+      ? {
+          projectMetas: initialSnap.projectMetas,
+          activeMeta: initialSnap.activeMeta,
+        }
+      : undefined,
   });
 
-  // Initial hydration (intentionally runs once on mount to match prior store lifecycle)
+  // Continuously capture latest hydrated snapshot so Workspace -> Admin -> Workspace restores at 0ms.
+  const latestSnapshotRef = useRef<WorkspaceStoreSnapshot | null>(null);
+  latestSnapshotRef.current = {
+    hydrated: hydratedRef.current,
+    projectMetas: registry.projectMetas,
+    activeMeta: registry.activeMeta,
+    activeDocument: docSync.activeDocument,
+    fileBadges: docSync.fileBadges,
+    chatDocKey: chat.turnsDocRef.current,
+    chatBook: chat.chatBook,
+    bookByDoc: new Map(chat.bookByDocRef.current),
+    compareBaseId: docSync.compareBaseId,
+    compareTargetId: docSync.compareTargetId,
+    executionMode,
+    maxLoopSteps,
+    autoRescan,
+    selectedInkwashModelId,
+    projectGroups: groups.projectGroups,
+    projectGroupMap: groups.projectGroupMap,
+    pinnedProjectIds: groups.pinnedProjectIds,
+    knownVersions: new Map(docSync.knownVersionRef.current),
+    docBindings: new Map(docBindingRef.current),
+  };
+
+  useEffect(() => {
+    if (isHydrated && latestSnapshotRef.current) {
+      setWorkspaceSnapshot(latestSnapshotRef.current);
+    }
+  }, [
+    autoRescan,
+    chat.chatBook,
+    docSync.activeDocument,
+    docSync.compareBaseId,
+    docSync.compareTargetId,
+    docSync.fileBadges,
+    executionMode,
+    groups.pinnedProjectIds,
+    groups.projectGroupMap,
+    groups.projectGroups,
+    isHydrated,
+    maxLoopSteps,
+    registry.activeMeta,
+    registry.projectMetas,
+    selectedInkwashModelId,
+  ]);
+
+  useEffect(
+    () => () => {
+      if (hydratedRef.current && latestSnapshotRef.current) {
+        setWorkspaceSnapshot({
+          ...latestSnapshotRef.current,
+          chatDocKey: chat.turnsDocRef.current,
+          bookByDoc: new Map(chat.bookByDocRef.current),
+          knownVersions: new Map(docSync.knownVersionRef.current),
+          docBindings: new Map(docBindingRef.current),
+        });
+      }
+    },
+    [chat.bookByDocRef, chat.turnsDocRef, docSync.knownVersionRef],
+  );
+
+  // Initial hydration on cold mount; silent non-blocking reconciliation on warm remount.
   const hydrateGroupsRef = useRef(groups.hydrateGroups);
   hydrateGroupsRef.current = groups.hydrateGroups;
   const setProjectMetasRef = useRef(registry.setProjectMetas);
   setProjectMetasRef.current = registry.setProjectMetas;
   const activateProjectRef = useRef(registry.activateProject);
   activateProjectRef.current = registry.activateProject;
+  const loadForProjectRef = useRef(fs.loadForProject);
+  loadForProjectRef.current = fs.loadForProject;
+  const readDiskFileRef = useRef(fs.readDiskFile);
+  readDiskFileRef.current = fs.readDiskFile;
+  const setActiveDocRef = useRef(docSync.setActiveDoc);
+  setActiveDocRef.current = docSync.setActiveDoc;
 
   useEffect(() => {
     let active = true;
+    const startSeq = activationSeqRef.current;
+
+    if (isWarmMount && initialSnap?.activeMeta) {
+      const warmMeta = initialSnap.activeMeta;
+      const warmDoc = initialSnap.activeDocument;
+      void (async () => {
+        if (warmMeta.sourceType !== 'manual') {
+          await loadForProjectRef.current(warmMeta);
+          if (active && activationSeqRef.current === startSeq) {
+            await readDiskFileRef.current(warmMeta, warmDoc?.relativePath ?? null);
+          }
+        }
+        if (!active || activationSeqRef.current !== startSeq || !warmDoc) return;
+        const res = await loadDocumentVcsDetailed(warmDoc.id);
+        if (!active || activationSeqRef.current !== startSeq) return;
+        if (
+          res.status === 'ok' &&
+          res.doc.updatedAt !== docSync.knownVersionRef.current.get(warmDoc.id) &&
+          docSync.projectRef.current?.id === warmDoc.id
+        ) {
+          docSync.knownVersionRef.current.set(warmDoc.id, res.doc.updatedAt);
+          const meta = activeMetaRef.current;
+          setActiveDocRef.current(meta ? applyEffectiveProjectDefaults(res.doc, meta) : res.doc);
+        }
+      })();
+      return () => {
+        active = false;
+      };
+    }
+
     void (async () => {
       const [{ projectMetas: list, activeMeta: initial }, prefs] = await Promise.all([
         ensureInitialProjects(),
@@ -109,11 +264,21 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
       });
       setSelectedInkwashModelId(prefs.selectedInkwashModelId);
       await activateProjectRef.current(initial);
+      if (!active) return;
+      hydratedRef.current = true;
+      setIsHydrated(true);
     })();
     return () => {
       active = false;
     };
-  }, []);
+  }, [
+    chat.bookByDocRef,
+    chat.turnsDocRef,
+    docSync.knownVersionRef,
+    docSync.projectRef,
+    initialSnap,
+    isWarmMount,
+  ]);
 
   const changeExecutionMode = useCallback(
     (mode: AgentExecutionMode) => {

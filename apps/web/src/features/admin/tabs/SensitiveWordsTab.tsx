@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   AdjustmentsHorizontalIcon,
   ArrowPathIcon,
@@ -31,7 +31,7 @@ import type {
   SensitiveWordSeverity,
   SensitiveWordStats,
 } from '@inkwash/core';
-import { DataTableFrame } from '../../../components/DataTableFrame';
+import { DataTableFrame, TableLoadingSkeleton } from '../../../components/DataTableFrame';
 import {
   createAdminSensitiveWord,
   deleteAdminSensitiveWord,
@@ -42,8 +42,9 @@ import {
   updateAdminSensitiveWord,
   updateAdminSensitiveWordPolicy,
 } from '../../../infra/api/admin';
-import { isAbortError, useDebouncedValue } from '../../../shared/async';
+import { useDebouncedValue } from '../../../shared/async';
 import { formatTime } from '../../../shared/format';
+import { invalidateSwrCache, useSwrData } from '../../../shared/swrCache';
 import { AdminTabHeader, useAdminRefreshToken } from '../AdminLayout';
 import {
   SensitiveWordCreateDialog,
@@ -66,10 +67,6 @@ export function SensitiveWordsTab() {
   const confirmDialog = useImperativeAlertDialog();
   const refreshToken = useAdminRefreshToken();
 
-  const [words, setWords] = useState<SensitiveWordItem[]>([]);
-  const [total, setTotal] = useState(0);
-  const [stats, setStats] = useState<SensitiveWordStats | null>(null);
-  const [policy, setPolicy] = useState<SensitiveWordPolicy | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(30);
   const [filterQuery, setFilterQuery] = useState('');
@@ -78,7 +75,6 @@ export function SensitiveWordsTab() {
 
   const [policyOpen, setPolicyOpen] = useState(false);
   const [policyDraft, setPolicyDraft] = useState<SensitiveWordPolicy | null>(null);
-  const effectivePolicy = policyDraft ?? policy;
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [reloadingCache, setReloadingCache] = useState(false);
 
@@ -101,63 +97,52 @@ export function SensitiveWordsTab() {
   const [importing, setImporting] = useState(false);
 
   const debouncedQuery = useDebouncedValue(filterQuery, 300);
-  const abortRef = useRef<AbortController | null>(null);
+  const trimmedQuery = debouncedQuery.trim();
+  const cacheKey = `admin:sensitive-words:${trimmedQuery}:${filterCategory}:${filterEnabled}:${page}:${pageSize}`;
 
-  useEffect(() => {
-    return () => abortRef.current?.abort();
-  }, []);
-
-  const loadWords = useCallback(
-    async (
-      nextPage = page,
-      nextPageSize = pageSize,
-      filters?: { query?: string; category?: string; enabled?: 'all' | 'true' | 'false' },
-    ) => {
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-      try {
-        const res = await fetchAdminSensitiveWords({
-          query: (filters?.query ?? debouncedQuery).trim() || undefined,
-          category: filters?.category ?? filterCategory,
-          enabled: filters?.enabled ?? filterEnabled,
-          limit: nextPageSize,
-          offset: (Math.max(1, nextPage) - 1) * nextPageSize,
-          signal: controller.signal,
-        });
-        if (controller.signal.aborted) return;
-        setWords(res.items);
-        setTotal(res.total);
-        setStats(res.stats);
-        setPolicy(res.policy);
-      } catch (err) {
-        if (isAbortError(err) || controller.signal.aborted) return;
+  const { data, isInitialLoading, reload } = useSwrData<{
+    items: SensitiveWordItem[];
+    total: number;
+    stats: SensitiveWordStats;
+    policy: SensitiveWordPolicy;
+  }>(
+    cacheKey,
+    (signal) =>
+      fetchAdminSensitiveWords({
+        query: trimmedQuery || undefined,
+        category: filterCategory,
+        enabled: filterEnabled,
+        limit: pageSize,
+        offset: (Math.max(1, page) - 1) * pageSize,
+        signal,
+      }),
+    [refreshToken],
+    {
+      onError: (err) => {
         showToast({
           body: err instanceof Error ? err.message : '加载敏感词库失败',
           uniqueID: 'adm-sw-err',
         });
-      }
+      },
     },
-    [debouncedQuery, filterCategory, filterEnabled, page, pageSize, showToast],
   );
 
-  useEffect(() => {
-    void loadWords(page, pageSize);
-  }, [loadWords, page, pageSize, refreshToken]);
+  const words = data?.items ?? [];
+  const total = data?.total ?? 0;
+  const stats = data?.stats ?? null;
+  const policy = data?.policy ?? null;
+  const effectivePolicy = policyDraft ?? policy;
 
-  const refreshNow = () =>
-    loadWords(page, pageSize, {
-      query: filterQuery,
-      category: filterCategory,
-      enabled: filterEnabled,
-    });
+  const refreshNow = () => {
+    invalidateSwrCache('admin:sensitive-words:');
+    return reload();
+  };
 
   const handleResetFilters = () => {
     setFilterQuery('');
     setFilterCategory('all');
     setFilterEnabled('all');
     setPage(1);
-    void loadWords(1, pageSize, { query: '', category: 'all', enabled: 'all' });
   };
 
   const handleSavePolicy = async () => {
@@ -687,25 +672,29 @@ export function SensitiveWordsTab() {
           dividers="rows"
           hasHover
           emptyState={
-            <EmptyState
-              title={hasActiveFilters ? '没有匹配的敏感词' : '敏感词库为空'}
-              description={
-                hasActiveFilters
-                  ? '可调整搜索关键词或分类筛选。'
-                  : '可通过「新增词条」或「批量导入」填充词库。'
-              }
-              actions={
-                hasActiveFilters ? (
-                  <Button
-                    label="重置筛选"
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleResetFilters}
-                  />
-                ) : undefined
-              }
-              isCompact
-            />
+            isInitialLoading ? (
+              <TableLoadingSkeleton />
+            ) : (
+              <EmptyState
+                title={hasActiveFilters ? '没有匹配的敏感词' : '敏感词库为空'}
+                description={
+                  hasActiveFilters
+                    ? '可调整搜索关键词或分类筛选。'
+                    : '可通过「新增词条」或「批量导入」填充词库。'
+                }
+                actions={
+                  hasActiveFilters ? (
+                    <Button
+                      label="重置筛选"
+                      variant="secondary"
+                      size="sm"
+                      onClick={handleResetFilters}
+                    />
+                  ) : undefined
+                }
+                isCompact
+              />
+            )
           }
         />
       </DataTableFrame>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Button } from '@astryxdesign/core/Button';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
@@ -9,10 +9,10 @@ import { Text } from '@astryxdesign/core/Text';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token, type TokenColor } from '@astryxdesign/core/Token';
 import type { CreditLedgerItem, CreditLedgerKind } from '@inkwash/core';
-import { DataTableFrame } from '../../components/DataTableFrame';
+import { DataTableFrame, TableLoadingSkeleton } from '../../components/DataTableFrame';
 import { fetchAccountLedger } from '../../infra/api/account';
-import { isAbortError } from '../../shared/async';
 import { formatDuration, formatTime, OPERATION_LABELS } from '../../shared/format';
+import { useSwrData } from '../../shared/swrCache';
 import { AccountPageShell } from './AccountPageHeader';
 
 const LEDGER_KIND_META: Record<CreditLedgerKind, { label: string; color: TokenColor }> = {
@@ -36,53 +36,42 @@ export function CreditLedgerPage() {
   const navigate = useNavigate();
   const showToast = useToast();
 
-  const [ledger, setLedger] = useState<CreditLedgerItem[]>([]);
-  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(30);
   const [filterKind, setFilterKind] = useState('all');
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const abortRef = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    return () => abortRef.current?.abort();
-  }, []);
-
-  const loadLedger = useCallback(
-    async (nextPage = page, nextPageSize = pageSize, nextKind = filterKind) => {
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-      try {
-        const res = await fetchAccountLedger({
-          kind: nextKind === 'all' ? undefined : (nextKind as CreditLedgerKind),
-          limit: nextPageSize,
-          offset: (Math.max(1, nextPage) - 1) * nextPageSize,
-          signal: controller.signal,
-        });
-        if (controller.signal.aborted) return;
-        setLedger(res.items);
-        setTotal(res.total);
-      } catch (err) {
-        if (isAbortError(err) || controller.signal.aborted) return;
+  const cacheKey = `account:ledger:${filterKind}:${page}:${pageSize}`;
+  const { data, isInitialLoading, reload } = useSwrData<{
+    items: CreditLedgerItem[];
+    total: number;
+  }>(
+    cacheKey,
+    (signal) =>
+      fetchAccountLedger({
+        kind: filterKind === 'all' ? undefined : (filterKind as CreditLedgerKind),
+        limit: pageSize,
+        offset: (Math.max(1, page) - 1) * pageSize,
+        signal,
+      }),
+    [],
+    {
+      onError: (err) => {
         showToast({
           body: err instanceof Error ? err.message : '加载积分流水失败',
           uniqueID: 'pa-led-err',
         });
-      }
+      },
     },
-    [filterKind, page, pageSize, showToast],
   );
 
-  useEffect(() => {
-    void loadLedger(page, pageSize, filterKind);
-  }, [filterKind, loadLedger, page, pageSize]);
+  const ledger = data?.items ?? [];
+  const total = data?.total ?? 0;
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
     try {
-      await loadLedger(page, pageSize, filterKind);
+      await reload();
     } finally {
       setIsRefreshing(false);
     }
@@ -233,11 +222,15 @@ export function CreditLedgerPage() {
           dividers="rows"
           hasHover
           emptyState={
-            <EmptyState
-              title={filterKind !== 'all' ? '该类型暂无积分流水' : '暂无积分变动流水'}
-              description="首次登录赠分、每日签到奖励、人工调账及模型调用扣费均会记录在此。"
-              isCompact
-            />
+            isInitialLoading ? (
+              <TableLoadingSkeleton />
+            ) : (
+              <EmptyState
+                title={filterKind !== 'all' ? '该类型暂无积分流水' : '暂无积分变动流水'}
+                description="首次登录赠分、每日签到奖励、人工调账及模型调用扣费均会记录在此。"
+                isCompact
+              />
+            )
           }
         />
       </DataTableFrame>

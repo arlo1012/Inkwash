@@ -18,6 +18,7 @@ import { NameDialog, type NameDialogRequest } from './NameDialog';
 import { ProjectTreeSection } from './ProjectTreeSection';
 import type { GroupDropPosition } from './projectGroupOps';
 import { useStableCallbacks } from '../../lib/useStableCallbacks';
+import { preloadAdminBundle } from '../routePreload';
 import './WorkspaceSideNav.css';
 
 export type WorkspaceSection = 'article' | 'diff' | 'history' | 'diagnostics';
@@ -196,6 +197,12 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
                 label="管理后台"
                 icon={ShieldCheckIcon}
                 href="/admin/overview"
+                onMouseEnter={() => {
+                  void preloadAdminBundle();
+                }}
+                onFocus={() => {
+                  void preloadAdminBundle();
+                }}
                 onClick={(e) => {
                   if (!isPlainLeftClick(e)) return;
                   e.preventDefault();

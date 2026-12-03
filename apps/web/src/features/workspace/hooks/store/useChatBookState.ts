@@ -19,16 +19,24 @@ const TURN_PERSIST_THROTTLE_MS = 900;
 export function useChatBookState(params: {
   fs: ReturnType<typeof useLocalFsBridge>;
   docBindingRef: MutableRefObject<Map<string, DocBinding>>;
+  initial?: {
+    chatDocKey: string | null;
+    chatBook: ChatBook;
+    bookByDoc: Map<string, ChatBook>;
+  };
 }) {
-  const { fs, docBindingRef } = params;
+  const { fs, docBindingRef, initial } = params;
 
-  const [turns, setTurns] = useState<ChatTurn[]>([]);
-  const turnsRef = useRef<ChatTurn[]>([]);
-  const turnsDocRef = useRef<string | null>(null);
-  const [chatBook, setChatBook] = useState<ChatBook>(() => createBook());
-  const chatBookRef = useRef<ChatBook>(chatBook);
+  const initialBook = initial?.chatBook ?? createBook();
+  const initialTurns = getActiveThread(initialBook).turns;
+
+  const [turns, setTurns] = useState<ChatTurn[]>(() => initialTurns);
+  const turnsRef = useRef<ChatTurn[]>(initialTurns);
+  const turnsDocRef = useRef<string | null>(initial?.chatDocKey ?? null);
+  const [chatBook, setChatBook] = useState<ChatBook>(() => initialBook);
+  const chatBookRef = useRef<ChatBook>(initialBook);
   /** Latest book per document key, so a run that outlives a switch still appends correctly. */
-  const bookByDocRef = useRef(new Map<string, ChatBook>());
+  const bookByDocRef = useRef(new Map<string, ChatBook>(initial?.bookByDoc ?? []));
   const pendingTurnsRef = useRef(new Map<string, { book: ChatBook; timer: number | null }>());
 
   const activeThreadIdRef = useRef<string>(chatBook.activeThreadId);
@@ -135,18 +143,24 @@ export function useChatBookState(params: {
     if (docKey) bookByDocRef.current.set(docKey, book);
   }, []);
 
-  useEffect(() => {
-    const flushAll = () => {
-      for (const key of [...pendingTurnsRef.current.keys()]) flushTurns(key);
-    };
-    window.addEventListener('pagehide', flushAll);
-    return () => window.removeEventListener('pagehide', flushAll);
+  const flushAllTurns = useCallback(() => {
+    for (const key of [...pendingTurnsRef.current.keys()]) flushTurns(key);
   }, [flushTurns]);
+
+  useEffect(() => {
+    window.addEventListener('pagehide', flushAllTurns);
+    return () => {
+      window.removeEventListener('pagehide', flushAllTurns);
+      flushAllTurns();
+    };
+  }, [flushAllTurns]);
 
   return {
     turns,
     turnsRef,
+    turnsDocRef,
     chatBook,
+    bookByDocRef,
     activeThreadIdRef,
     bookFor,
     getPendingBook,

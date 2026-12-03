@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { BanknotesIcon } from '@heroicons/react/24/outline';
 import { Avatar } from '@astryxdesign/core/Avatar';
 import { Button } from '@astryxdesign/core/Button';
@@ -15,10 +15,11 @@ import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import type { AdminUserItem } from '@inkwash/core';
 import { useAppSession } from '../../../app/AppSessionContext';
-import { DataTableFrame } from '../../../components/DataTableFrame';
+import { DataTableFrame, TableLoadingSkeleton } from '../../../components/DataTableFrame';
 import { adjustAdminUserCredits, fetchAdminUsers, updateAdminUser } from '../../../infra/api/admin';
-import { isAbortError, useDebouncedValue } from '../../../shared/async';
+import { useDebouncedValue } from '../../../shared/async';
 import { formatTime } from '../../../shared/format';
+import { invalidateSwrCache, useSwrData } from '../../../shared/swrCache';
 import { AdminTabHeader, useAdminRefreshToken } from '../AdminLayout';
 import { UserCreditDialog } from '../modals/UserCreditDialog';
 
@@ -28,8 +29,6 @@ export function UsersTab() {
   const { refreshCapabilities } = useAppSession();
 
   const [query, setQuery] = useState('');
-  const [users, setUsers] = useState<AdminUserItem[]>([]);
-  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
@@ -39,41 +38,34 @@ export function UsersTab() {
   const [savingAdjust, setSavingAdjust] = useState(false);
 
   const debouncedQuery = useDebouncedValue(query, 300);
-  const abortRef = useRef<AbortController | null>(null);
+  const trimmedQuery = debouncedQuery.trim();
+  const cacheKey = `admin:users:${trimmedQuery}:${page}:${pageSize}`;
 
-  useEffect(() => {
-    return () => abortRef.current?.abort();
-  }, []);
-
-  const loadUsers = useCallback(
-    async (nextPage = page, nextPageSize = pageSize, nextQuery = debouncedQuery) => {
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-      try {
-        const res = await fetchAdminUsers({
-          query: nextQuery.trim() || undefined,
-          limit: nextPageSize,
-          offset: (Math.max(1, nextPage) - 1) * nextPageSize,
-          signal: controller.signal,
-        });
-        if (controller.signal.aborted) return;
-        setUsers(res.items);
-        setTotal(res.total);
-      } catch (err) {
-        if (isAbortError(err) || controller.signal.aborted) return;
+  const { data, isInitialLoading, reload } = useSwrData<{
+    items: AdminUserItem[];
+    total: number;
+  }>(
+    cacheKey,
+    (signal) =>
+      fetchAdminUsers({
+        query: trimmedQuery || undefined,
+        limit: pageSize,
+        offset: (Math.max(1, page) - 1) * pageSize,
+        signal,
+      }),
+    [refreshToken],
+    {
+      onError: (err) => {
         showToast({
           body: err instanceof Error ? err.message : '加载用户失败',
           uniqueID: 'adm-usr-err',
         });
-      }
+      },
     },
-    [debouncedQuery, page, pageSize, showToast],
   );
 
-  useEffect(() => {
-    void loadUsers(page, pageSize);
-  }, [loadUsers, page, pageSize, refreshToken]);
+  const users = data?.items ?? [];
+  const total = data?.total ?? 0;
 
   const handleAdjustCredits = async () => {
     if (!adjustTarget) return;
@@ -99,7 +91,9 @@ export function UsersTab() {
         uniqueID: 'adm-adj-ok',
       });
       setAdjustTarget(null);
-      await Promise.all([loadUsers(page, pageSize, query), refreshCapabilities()]);
+      invalidateSwrCache('admin:users:');
+      invalidateSwrCache('account:');
+      await Promise.all([reload(), refreshCapabilities()]);
     } catch (err) {
       showToast({
         body: err instanceof Error ? err.message : '调账失败',
@@ -228,7 +222,8 @@ export function UsersTab() {
                         body: `已${nextStatus === 'disabled' ? '禁用' : '启用'} ${u.name}`,
                         uniqueID: 'adm-usr-st',
                       });
-                      void loadUsers(page, pageSize, query);
+                      invalidateSwrCache('admin:users:');
+                      void reload();
                     })
                     .catch((err) => {
                       showToast({
@@ -248,7 +243,8 @@ export function UsersTab() {
                         body: `已更新 ${u.name} 角色为 ${nextRole === 'admin' ? '管理员' : '成员'}`,
                         uniqueID: 'adm-usr-role',
                       });
-                      void loadUsers(page, pageSize, query);
+                      invalidateSwrCache('admin:users:');
+                      void reload();
                     })
                     .catch((err) => {
                       showToast({
@@ -291,7 +287,7 @@ export function UsersTab() {
                 }}
                 onEnter={() => {
                   setPage(1);
-                  void loadUsers(1, pageSize, query);
+                  void reload();
                 }}
                 width={300}
               />
@@ -301,7 +297,7 @@ export function UsersTab() {
                 variant="secondary"
                 onClick={() => {
                   setPage(1);
-                  void loadUsers(1, pageSize, query);
+                  void reload();
                 }}
               />
             </HStack>
@@ -342,27 +338,30 @@ export function UsersTab() {
           dividers="rows"
           hasHover
           emptyState={
-            <EmptyState
-              title={query.trim() ? '未找到匹配用户' : '暂无用户记录'}
-              description={
-                query.trim() ? '可清空搜索词后查看全部已注册成员。' : '用户首次登录后将自动建档。'
-              }
-              actions={
-                query.trim() ? (
-                  <Button
-                    label="清空搜索"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setQuery('');
-                      setPage(1);
-                      void loadUsers(1, pageSize, '');
-                    }}
-                  />
-                ) : undefined
-              }
-              isCompact
-            />
+            isInitialLoading ? (
+              <TableLoadingSkeleton />
+            ) : (
+              <EmptyState
+                title={query.trim() ? '未找到匹配用户' : '暂无用户记录'}
+                description={
+                  query.trim() ? '可清空搜索词后查看全部已注册成员。' : '用户首次登录后将自动建档。'
+                }
+                actions={
+                  query.trim() ? (
+                    <Button
+                      label="清空搜索"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setQuery('');
+                        setPage(1);
+                      }}
+                    />
+                  ) : undefined
+                }
+                isCompact
+              />
+            )
           }
         />
       </DataTableFrame>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
@@ -10,17 +10,16 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
 import type { CallLogItem } from '@inkwash/core';
-import { DataTableFrame } from '../../components/DataTableFrame';
+import { DataTableFrame, TableLoadingSkeleton } from '../../components/DataTableFrame';
 import { fetchAccountLogs } from '../../infra/api/account';
-import { isAbortError, useDebouncedValue } from '../../shared/async';
+import { useDebouncedValue } from '../../shared/async';
 import { formatDuration, formatTime, OPERATION_LABELS } from '../../shared/format';
+import { useSwrData } from '../../shared/swrCache';
 import { AccountPageShell } from './AccountPageHeader';
 
 export function EngineCallsPage() {
   const showToast = useToast();
 
-  const [logs, setLogs] = useState<CallLogItem[]>([]);
-  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(30);
   const [filterModelId, setFilterModelId] = useState('');
@@ -29,59 +28,41 @@ export function EngineCallsPage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const debouncedModelId = useDebouncedValue(filterModelId, 300);
-  const abortRef = useRef<AbortController | null>(null);
+  const trimmedModelId = debouncedModelId.trim();
+  const cacheKey = `account:logs:${trimmedModelId}:${filterOp}:${filterStatus}:${page}:${pageSize}`;
 
-  useEffect(() => {
-    return () => abortRef.current?.abort();
-  }, []);
-
-  const loadLogs = useCallback(
-    async (
-      nextPage = page,
-      nextPageSize = pageSize,
-      filters?: { modelId?: string; op?: string; status?: string },
-    ) => {
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-      const activeModelId = (filters?.modelId ?? debouncedModelId).trim();
-      const activeOp = filters?.op ?? filterOp;
-      const activeStatus = filters?.status ?? filterStatus;
-      try {
-        const res = await fetchAccountLogs({
-          modelId: activeModelId || undefined,
-          operation: activeOp === 'all' ? undefined : activeOp,
-          status: activeStatus === 'all' ? undefined : activeStatus,
-          limit: nextPageSize,
-          offset: (Math.max(1, nextPage) - 1) * nextPageSize,
-          signal: controller.signal,
-        });
-        if (controller.signal.aborted) return;
-        setLogs(res.items);
-        setTotal(res.total);
-      } catch (err) {
-        if (isAbortError(err) || controller.signal.aborted) return;
+  const { data, isInitialLoading, reload } = useSwrData<{
+    items: CallLogItem[];
+    total: number;
+  }>(
+    cacheKey,
+    (signal) =>
+      fetchAccountLogs({
+        modelId: trimmedModelId || undefined,
+        operation: filterOp === 'all' ? undefined : filterOp,
+        status: filterStatus === 'all' ? undefined : filterStatus,
+        limit: pageSize,
+        offset: (Math.max(1, page) - 1) * pageSize,
+        signal,
+      }),
+    [],
+    {
+      onError: (err) => {
         showToast({
           body: err instanceof Error ? err.message : '加载引擎调用失败',
           uniqueID: 'pa-log-err',
         });
-      }
+      },
     },
-    [debouncedModelId, filterOp, filterStatus, page, pageSize, showToast],
   );
 
-  useEffect(() => {
-    void loadLogs(page, pageSize);
-  }, [loadLogs, page, pageSize]);
+  const logs = data?.items ?? [];
+  const total = data?.total ?? 0;
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
     try {
-      await loadLogs(page, pageSize, {
-        modelId: filterModelId,
-        op: filterOp,
-        status: filterStatus,
-      });
+      await reload();
     } finally {
       setIsRefreshing(false);
     }
@@ -89,7 +70,7 @@ export function EngineCallsPage() {
 
   const handleApply = () => {
     setPage(1);
-    void loadLogs(1, pageSize, { modelId: filterModelId, op: filterOp, status: filterStatus });
+    void reload();
   };
 
   const handleReset = () => {
@@ -97,7 +78,6 @@ export function EngineCallsPage() {
     setFilterOp('all');
     setFilterStatus('all');
     setPage(1);
-    void loadLogs(1, pageSize, { modelId: '', op: 'all', status: 'all' });
   };
 
   const hasActiveFilters =
@@ -280,20 +260,24 @@ export function EngineCallsPage() {
           dividers="rows"
           hasHover
           emptyState={
-            <EmptyState
-              title={hasActiveFilters ? '没有匹配的调用日志' : '你还没有产生引擎调用记录'}
-              description={
-                hasActiveFilters
-                  ? '可放宽筛选条件或重置筛选后重新查询。'
-                  : '在工作台执行检测、局部精修或整章改写后，明细会显示在这里。'
-              }
-              actions={
-                hasActiveFilters ? (
-                  <Button label="重置筛选" variant="secondary" size="sm" onClick={handleReset} />
-                ) : undefined
-              }
-              isCompact
-            />
+            isInitialLoading ? (
+              <TableLoadingSkeleton />
+            ) : (
+              <EmptyState
+                title={hasActiveFilters ? '没有匹配的调用日志' : '你还没有产生引擎调用记录'}
+                description={
+                  hasActiveFilters
+                    ? '可放宽筛选条件或重置筛选后重新查询。'
+                    : '在工作台执行检测、局部精修或整章改写后，明细会显示在这里。'
+                }
+                actions={
+                  hasActiveFilters ? (
+                    <Button label="重置筛选" variant="secondary" size="sm" onClick={handleReset} />
+                  ) : undefined
+                }
+                isCompact
+              />
+            )
           }
         />
       </DataTableFrame>

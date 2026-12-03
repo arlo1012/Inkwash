@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Divider } from '@astryxdesign/core/Divider';
@@ -12,6 +12,7 @@ import { useToast } from '@astryxdesign/core/Toast';
 import type { CreditsPolicySettings } from '@inkwash/core';
 import { useAppSession } from '../../../app/AppSessionContext';
 import { fetchAdminSettings, updateAdminSettings } from '../../../infra/api/admin';
+import { setSwrCache, useSwrData } from '../../../shared/swrCache';
 import { AdminTabHeader, useAdminRefreshToken } from '../AdminLayout';
 
 export function BillingTab() {
@@ -19,30 +20,43 @@ export function BillingTab() {
   const refreshToken = useAdminRefreshToken();
   const { refreshCapabilities } = useAppSession();
 
-  const [settings, setSettings] = useState<CreditsPolicySettings | null>(null);
+  const { data: fetchedSettings, mutate } = useSwrData<CreditsPolicySettings>(
+    'admin:settings',
+    () => fetchAdminSettings(),
+    [refreshToken],
+    {
+      onError: (err) => {
+        showToast({
+          body: err instanceof Error ? err.message : '加载策略配置失败',
+          uniqueID: 'adm-set-err',
+        });
+      },
+    },
+  );
+
+  const [draft, setDraft] = useState<CreditsPolicySettings | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const loadSettings = useCallback(async () => {
-    try {
-      setSettings(await fetchAdminSettings());
-    } catch (err) {
-      showToast({
-        body: err instanceof Error ? err.message : '加载策略配置失败',
-        uniqueID: 'adm-set-err',
-      });
-    }
-  }, [showToast]);
-
+  // Reset local edits when server data refreshes via explicit refreshToken.
   useEffect(() => {
-    void loadSettings();
-  }, [loadSettings, refreshToken]);
+    setDraft(null);
+  }, [refreshToken]);
+
+  const settings = draft ?? fetchedSettings;
+  const setSettings = (
+    updater: (prev: CreditsPolicySettings | null) => CreditsPolicySettings | null,
+  ) => {
+    setDraft((prev) => updater(prev ?? fetchedSettings));
+  };
 
   const handleSave = async () => {
     if (!settings) return;
     setSaving(true);
     try {
       const updated = await updateAdminSettings(settings);
-      setSettings(updated);
+      setSwrCache('admin:settings', updated);
+      mutate(updated);
+      setDraft(null);
       showToast({ body: '积分与签到策略已保存', uniqueID: 'adm-set-ok' });
       await refreshCapabilities();
     } catch (err) {

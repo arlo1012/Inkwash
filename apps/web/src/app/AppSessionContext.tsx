@@ -16,6 +16,8 @@ import {
 } from '@inkwash/core';
 import { fetchCapabilities } from '../infra/api/auth';
 import { loadAppPreferences, patchAppPreferences } from '../infra/storage/db';
+import { invalidateSwrCache } from '../shared/swrCache';
+import { preloadAdminBundle, preloadLoginCardPage, preloadWorkspaceBundle } from './routePreload';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
@@ -58,6 +60,20 @@ export interface AppSessionValue {
 
 const AppSessionContext = createContext<AppSessionValue | null>(null);
 
+function scheduleIdle(task: () => void): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  const win = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+  };
+  if (typeof win.requestIdleCallback === 'function') {
+    const id = win.requestIdleCallback(task, { timeout: 1500 });
+    return () => win.cancelIdleCallback?.(id);
+  }
+  const timer = window.setTimeout(task, 600);
+  return () => window.clearTimeout(timer);
+}
+
 export function AppSessionProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -69,6 +85,7 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
 
   const locationRef = useRef(location);
   locationRef.current = location;
+  const lastUserIdRef = useRef<string | null>(null);
 
   // Map OAuth callback `?authError=<code>` to a known message and route to `/login`.
   useEffect(() => {
@@ -85,6 +102,11 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
   const refreshCapabilities = useCallback(async (): Promise<GatewayCapabilities> => {
     try {
       const caps = await fetchCapabilities();
+      const nextUserId = caps.user?.id ?? null;
+      if (lastUserIdRef.current !== nextUserId) {
+        invalidateSwrCache();
+        lastUserIdRef.current = nextUserId;
+      }
       setCapabilities(caps);
       if (!caps.user) {
         setEnteredOpenAccess(false);
@@ -92,6 +114,10 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
       return caps;
     } catch {
       // Allow UI to stay usable in pure client-side offline/local mode if gateway isn't started yet.
+      if (lastUserIdRef.current !== null) {
+        invalidateSwrCache();
+        lastUserIdRef.current = null;
+      }
       setCapabilities(FALLBACK_CAPABILITIES);
       setEnteredOpenAccess(false);
       return FALLBACK_CAPABILITIES;
@@ -102,6 +128,27 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
     void refreshCapabilities();
     void loadAppPreferences().then((prefs) => setThemeModeState(prefs.themeMode));
   }, [refreshCapabilities]);
+
+  const isAuthenticated = Boolean(capabilities?.user);
+  const isAdmin = Boolean(capabilities?.isAdmin && capabilities?.user);
+
+  // Preload likely next coarse bundles on idle so Workspace <-> Admin & Landing -> Login are instant.
+  useEffect(() => {
+    if (!capabilities) return;
+    return scheduleIdle(() => {
+      if (isAuthenticated) {
+        void preloadWorkspaceBundle();
+        if (isAdmin) {
+          void preloadAdminBundle();
+        }
+      } else if (capabilities.showLandingPage === false) {
+        void preloadWorkspaceBundle();
+        void preloadLoginCardPage();
+      } else {
+        void preloadLoginCardPage();
+      }
+    });
+  }, [capabilities, isAdmin, isAuthenticated]);
 
   const setThemeMode = useCallback((nextMode: ThemeMode) => {
     setThemeModeState(nextMode);
@@ -116,9 +163,6 @@ export function AppSessionProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
     setEnteredOpenAccess(true);
   }, []);
-
-  const isAuthenticated = Boolean(capabilities?.user);
-  const isAdmin = Boolean(capabilities?.isAdmin && capabilities?.user);
 
   const requireLogin = useCallback(
     (requestedMode: 'login' | 'register' = 'login') => {
