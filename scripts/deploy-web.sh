@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# Builds the web app and publishes it to the Nginx site on https://studio.example.test.
-# Nginx serves these static files directly and proxies /api to the gateway (127.0.0.1:18381);
-# see /etc/nginx/conf.d/inkwash.conf.
+# Builds the web app and atomically publishes static assets to a target directory.
 #
-#   scripts/deploy-web.sh            # build + publish
-#   SKIP_BUILD=1 scripts/deploy-web.sh
+# Usage:
+#   INKWASH_WEB_DEPLOY_DIR=/var/www/inkwash scripts/deploy-web.sh
+#   SKIP_BUILD=1 INKWASH_WEB_DEPLOY_DIR=/var/www/inkwash scripts/deploy-web.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TARGET="${INKWASH_WEB_DEPLOY_DIR:-/var/www/inkwash}"
+TARGET="${INKWASH_WEB_DEPLOY_DIR:-}"
+
+if [[ -z "$TARGET" ]]; then
+  echo "[deploy-web] Please set INKWASH_WEB_DEPLOY_DIR to the target static web directory." >&2
+  exit 1
+fi
 
 if [[ "${SKIP_BUILD:-}" != "1" ]]; then
   (cd "$ROOT" && pnpm --filter @inkwash/core build && pnpm --filter @inkwash/web build)
@@ -16,6 +20,8 @@ fi
 
 DIST="$ROOT/apps/web/dist"
 [[ -f "$DIST/index.html" ]] || { echo "[deploy-web] $DIST/index.html missing" >&2; exit 1; }
+
+mkdir -p "$TARGET/assets"
 
 # Assets first (hashed names, safe to add), index.html last so no page references missing files.
 rsync -a "$DIST/assets/" "$TARGET/assets/"

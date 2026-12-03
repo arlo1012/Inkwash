@@ -1,11 +1,12 @@
 import {
+  useEffect,
   useState,
   type ComponentType,
   type CSSProperties,
   type FormEvent,
   type SVGProps,
 } from 'react';
-import { KeyIcon, SparklesIcon } from '@heroicons/react/24/outline';
+import { ArrowLeftIcon, KeyIcon } from '@heroicons/react/24/outline';
 import { VStack } from '@astryxdesign/core/Layout';
 import { Center } from '@astryxdesign/core/Center';
 import { Text, Heading } from '@astryxdesign/core/Text';
@@ -14,6 +15,7 @@ import { Card } from '@astryxdesign/core/Card';
 import { Divider } from '@astryxdesign/core/Divider';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Banner } from '@astryxdesign/core/Banner';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import type { GatewayCapabilities } from '@inkwash/core';
 import { TurnstileWidget } from '../../components/TurnstileWidget';
@@ -77,28 +79,61 @@ const pageStyle: CSSProperties = {
 
 const contentStyle: CSSProperties = {
   width: '100%',
-  maxWidth: 420,
+  maxWidth: 440,
 };
+
+const brandButtonStyle: CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: '4px 8px',
+  border: 0,
+  background: 'transparent',
+  cursor: 'pointer',
+  color: 'var(--color-text-primary)',
+  fontSize: 20,
+  fontWeight: 700,
+  letterSpacing: '-0.02em',
+  lineHeight: 1.2,
+};
+
+export type AuthCardMode = 'login' | 'register';
 
 export interface LoginCardPageProps {
   capabilities: GatewayCapabilities;
+  initialMode?: AuthCardMode;
   authError?: string | null;
+  onModeChange?: (mode: AuthCardMode) => void;
   onLoginSuccess?: () => void | Promise<void>;
+  onBackToLanding?: () => void;
   onContinueOpenAccess?: () => void;
 }
 
 export default function LoginCardPage({
   capabilities,
+  initialMode = 'login',
   authError,
+  onModeChange,
   onLoginSuccess,
+  onBackToLanding,
   onContinueOpenAccess,
 }: LoginCardPageProps) {
+  const allowRegistration = capabilities.allowRegistration !== false;
+  const [requestedMode, setRequestedMode] = useState<AuthCardMode>(
+    allowRegistration ? initialMode : 'login',
+  );
   const [passcode, setPasscode] = useState('');
   const [passcodeError, setPasscodeError] = useState<string | null>(null);
   const [submittingPasscode, setSubmittingPasscode] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [startingOAuthId, setStartingOAuthId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRequestedMode(allowRegistration ? initialMode : 'login');
+  }, [allowRegistration, initialMode]);
+
+  const activeMode: AuthCardMode = allowRegistration ? requestedMode : 'login';
 
   const turnstileRequired = Boolean(
     capabilities.turnstile.enabled &&
@@ -111,6 +146,13 @@ export default function LoginCardPage({
   const anyLoginEnabled = anyOAuthEnabled || capabilities.passcodeEnabled;
   const visibleProviders = anyOAuthEnabled ? enabledProviders : providers;
   const displayError = passcodeError ?? authError ?? null;
+
+  const handleSwitchMode = (next: AuthCardMode) => {
+    if (!allowRegistration && next === 'register') return;
+    setRequestedMode(next);
+    setPasscodeError(null);
+    onModeChange?.(next);
+  };
 
   const startOAuth = async (providerId: string) => {
     if (startingOAuthId) return;
@@ -131,7 +173,10 @@ export default function LoginCardPage({
         return;
       }
     }
-    window.location.assign(`/api/auth/login/${encodeURIComponent(providerId)}?returnTo=/`);
+    const intentQuery = activeMode === 'register' ? '&intent=register' : '';
+    window.location.assign(
+      `/api/auth/login/${encodeURIComponent(providerId)}?returnTo=/${intentQuery}`,
+    );
   };
 
   const handlePasscodeSubmit = async (e?: FormEvent) => {
@@ -166,31 +211,68 @@ export default function LoginCardPage({
     }
   };
 
+  const isRegisterMode = activeMode === 'register';
+  const showModeToggle = allowRegistration && anyOAuthEnabled;
+
   return (
     <Center role="main" axis="both" padding={6} style={pageStyle}>
       <VStack gap={4} hAlign="center" style={contentStyle}>
-        <VStack gap={2} hAlign="center">
-          <Icon icon={SparklesIcon} size="lg" />
+        {onBackToLanding ? (
+          <button
+            type="button"
+            style={brandButtonStyle}
+            aria-label="返回 Inkwash 介绍首页"
+            onClick={onBackToLanding}
+          >
+            Inkwash
+          </button>
+        ) : (
           <Text type="large" weight="bold">
             Inkwash
           </Text>
-        </VStack>
+        )}
 
         <Card padding={8} width="100%">
           <VStack gap={4} hAlign="stretch">
+            {showModeToggle && (
+              <SegmentedControl
+                label="认证方式切换"
+                size="md"
+                value={activeMode}
+                onChange={(value) => {
+                  if (value === 'login' || value === 'register') {
+                    handleSwitchMode(value);
+                  }
+                }}
+              >
+                <SegmentedControlItem value="login" label="登录已有账号" />
+                <SegmentedControlItem value="register" label="注册新账号" />
+              </SegmentedControl>
+            )}
+
             <VStack gap={1} hAlign="center">
               <Heading level={2} accessibilityLevel={1}>
-                登录工作台
+                {isRegisterMode ? '注册新账号' : '登录工作台'}
               </Heading>
               <Text type="body" color="secondary" style={{ textAlign: 'center' }}>
-                {capabilities.passcodeEnabled && !anyOAuthEnabled
-                  ? '输入自用访问口令继续'
-                  : '请选择登录方式继续'}
+                {isRegisterMode
+                  ? '使用第三方账号一键完成注册并进入创作工作台'
+                  : capabilities.passcodeEnabled && !anyOAuthEnabled
+                    ? '输入自用访问口令继续'
+                    : '登录已有账号以进入创作工作台'}
               </Text>
             </VStack>
 
             {displayError && (
-              <Banner status="error" title="登录未完成" description={displayError} />
+              <Banner status="error" title="操作未完成" description={displayError} />
+            )}
+
+            {!allowRegistration && (
+              <Banner
+                status="info"
+                title="当前暂未开放自助注册"
+                description="当前暂未开放自助注册，请联系管理员或使用已有账号登录。"
+              />
             )}
 
             {!anyLoginEnabled && (
@@ -201,7 +283,7 @@ export default function LoginCardPage({
               />
             )}
 
-            {capabilities.passcodeEnabled && (
+            {!isRegisterMode && capabilities.passcodeEnabled && (
               <form onSubmit={(e) => void handlePasscodeSubmit(e)}>
                 <VStack gap={2} hAlign="stretch">
                   <TextInput
@@ -232,7 +314,7 @@ export default function LoginCardPage({
               </form>
             )}
 
-            {capabilities.passcodeEnabled && anyOAuthEnabled && (
+            {!isRegisterMode && capabilities.passcodeEnabled && anyOAuthEnabled && (
               <Divider label="或使用第三方账号登录" />
             )}
 
@@ -240,13 +322,19 @@ export default function LoginCardPage({
               <VStack gap={2} hAlign="stretch">
                 {visibleProviders.map((provider) => {
                   const IconComp = PROVIDER_ICON_MAP[provider.icon] ?? KeyIcon;
+                  const actionLabel =
+                    startingOAuthId === provider.id
+                      ? isRegisterMode
+                        ? '正在跳转注册…'
+                        : '正在跳转登录…'
+                      : isRegisterMode
+                        ? `使用 ${provider.label} 注册`
+                        : provider.buttonLabel;
                   return (
                     <Button
                       key={provider.id}
-                      label={
-                        startingOAuthId === provider.id ? '正在跳转登录…' : provider.buttonLabel
-                      }
-                      variant="secondary"
+                      label={actionLabel}
+                      variant={isRegisterMode ? 'primary' : 'secondary'}
                       size="lg"
                       width="100%"
                       icon={<Icon icon={IconComp} size="sm" />}
@@ -283,13 +371,28 @@ export default function LoginCardPage({
               你的对话模型配置、API Key 及文章版本历史均保存在本机浏览器，不会上传至服务器。
             </span>
 
-            {!capabilities.authRequired && onContinueOpenAccess && (
+            {onContinueOpenAccess && (
               <Button
-                label="返回工作台（当前已放开免登录）"
+                label={
+                  capabilities.authRequired
+                    ? '返回工作台（检测与精修仍需登录）'
+                    : '进入本地工作台（当前已放开免登录）'
+                }
                 variant="ghost"
                 size="md"
                 width="100%"
                 onClick={onContinueOpenAccess}
+              />
+            )}
+
+            {onBackToLanding && (
+              <Button
+                label="返回介绍首页"
+                variant="ghost"
+                size="md"
+                width="100%"
+                icon={<Icon icon={ArrowLeftIcon} size="sm" />}
+                onClick={onBackToLanding}
               />
             )}
           </VStack>

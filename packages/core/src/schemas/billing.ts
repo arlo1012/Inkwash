@@ -111,6 +111,26 @@ export const CreditLedgerKindSchema = z.enum([
 ]);
 export type CreditLedgerKind = z.infer<typeof CreditLedgerKindSchema>;
 
+export const TokenSourceSchema = z.enum(['upstream', 'estimated']);
+export type TokenSource = z.infer<typeof TokenSourceSchema>;
+
+export const EngineOperationSchema = z.enum(['scan', 'surgical', 'surgical-batch', 'rewrite']);
+export type EngineOperation = z.infer<typeof EngineOperationSchema>;
+
+export const CallLogStatusSchema = z.enum(['ok', 'error', 'cancelled']);
+export type CallLogStatus = z.infer<typeof CallLogStatusSchema>;
+
+export const CreditLedgerCallSummarySchema = z.object({
+  id: z.number().int(),
+  operation: EngineOperationSchema,
+  modelId: z.string().nullable().default(null),
+  modelName: z.string().nullable().default(null),
+  status: CallLogStatusSchema,
+  totalTokens: z.number().int().min(0),
+  elapsedMs: z.number().int().min(0),
+});
+export type CreditLedgerCallSummary = z.infer<typeof CreditLedgerCallSummarySchema>;
+
 export const CreditLedgerItemSchema = z.object({
   id: z.number().int(),
   userId: z.string(),
@@ -122,17 +142,9 @@ export const CreditLedgerItemSchema = z.object({
   note: z.string().default(''),
   actorUserId: z.string().nullable().default(null),
   createdAt: z.string(),
+  callLog: CreditLedgerCallSummarySchema.nullable().optional(),
 });
 export type CreditLedgerItem = z.infer<typeof CreditLedgerItemSchema>;
-
-export const TokenSourceSchema = z.enum(['upstream', 'estimated']);
-export type TokenSource = z.infer<typeof TokenSourceSchema>;
-
-export const EngineOperationSchema = z.enum(['scan', 'surgical', 'surgical-batch', 'rewrite']);
-export type EngineOperation = z.infer<typeof EngineOperationSchema>;
-
-export const CallLogStatusSchema = z.enum(['ok', 'error', 'cancelled']);
-export type CallLogStatus = z.infer<typeof CallLogStatusSchema>;
 
 export const CallLogItemSchema = z.object({
   id: z.number().int(),
@@ -287,6 +299,8 @@ export const AdminSystemConfigSchema = z.object({
   publicBaseUrl: HttpUrlWithoutCredsSchema,
   allowedOrigins: z.array(z.string()),
   authRequired: z.boolean(),
+  allowRegistration: z.boolean().default(true),
+  showLandingPage: z.boolean().default(true),
   sessionTtlSec: z.number().int().min(300).max(2592000),
   allowedUsers: z.array(z.string()),
   adminUsers: z.array(z.string()),
@@ -308,6 +322,8 @@ export const AdminSystemConfigUpdateSchema = z.object({
   publicBaseUrl: HttpUrlWithoutCredsSchema.optional(),
   allowedOrigins: z.array(z.string().trim().min(1)).optional(),
   authRequired: z.boolean().optional(),
+  allowRegistration: z.boolean().optional(),
+  showLandingPage: z.boolean().optional(),
   sessionTtlSec: z.number().int().min(300).max(2592000).optional(),
   allowedUsers: z.array(z.string().trim()).optional(),
   adminUsers: z.array(z.string().trim()).optional(),

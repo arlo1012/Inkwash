@@ -29,7 +29,6 @@ from typing import Any, Iterator
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 DEFAULTS_PATH = SKILL_ROOT / "config" / "defaults.json"
 GLOBAL_CONFIG_DEFAULT = Path.home() / ".config" / "inkwash" / "config.json"
-LEGACY_GLOBAL_CONFIG_DEFAULT = Path.home() / ".config" / "inkwash" / "config.json"
 DEFAULT_LOCK_FILE = Path.home() / ".cache" / "inkwash" / "service.lock"
 
 INKWASH_MODE_LABELS = {
@@ -121,45 +120,39 @@ def _parse_bool_env(val: str | None) -> bool | None:
 
 
 def _env_dict_to_config(env: dict[str, str]) -> dict[str, Any]:
-    """Map INKWASH_* (and legacy DEAI_*) env keys into canonical nested config structure."""
+    """Map INKWASH_* env keys into canonical nested config structure."""
     cfg: dict[str, Any] = {}
-    transport = env.get("INKWASH_TRANSPORT") or env.get("DEAI_TRANSPORT")
+    transport = env.get("INKWASH_TRANSPORT")
     if transport:
         cfg["transport"] = transport.strip()
-    base_url = (
-        env.get("INKWASH_BASE_URL")
-        or env.get("INKWASH_UPSTREAM_BASE_URL")
-        or env.get("DEAI_BASE_URL")
-    )
+    base_url = env.get("INKWASH_BASE_URL") or env.get("INKWASH_UPSTREAM_BASE_URL")
     if base_url:
         cfg["base_url"] = base_url.strip()
-    api_key = env.get("INKWASH_API_KEY") or env.get("DEAI_API_KEY")
+    api_key = env.get("INKWASH_API_KEY")
     if api_key:
         cfg["api_key"] = api_key.strip()
-    api_key_file = env.get("INKWASH_API_KEY_FILE") or env.get("DEAI_API_KEY_FILE")
+    api_key_file = env.get("INKWASH_API_KEY_FILE")
     if api_key_file:
         cfg["api_key_file"] = api_key_file.strip()
     allow_http = _parse_bool_env(env.get("INKWASH_ALLOW_INSECURE_HTTP"))
     if allow_http is not None:
         cfg["allow_insecure_http"] = allow_http
-    mode_val = env.get("INKWASH_MODE") or env.get("DEAI_MODE")
+    mode_val = env.get("INKWASH_MODE")
     if mode_val:
         cfg["inkwash_mode"] = mode_val.strip()
-    target_val = env.get("INKWASH_TARGET_LEVEL") or env.get("DEAI_TARGET_LEVEL")
+    target_val = env.get("INKWASH_TARGET_LEVEL")
     if target_val:
         cfg["target_level"] = target_val.strip()
-    lock_val = env.get("INKWASH_LOCK_FILE") or env.get("DEAI_LOCK_FILE")
+    lock_val = env.get("INKWASH_LOCK_FILE")
     if lock_val:
         cfg["lock_file"] = lock_val.strip()
-    attempts_val = env.get("INKWASH_MAX_LLM_ATTEMPTS") or env.get("DEAI_MAX_LLM_ATTEMPTS")
+    attempts_val = env.get("INKWASH_MAX_LLM_ATTEMPTS")
     if attempts_val:
         try:
             cfg["max_llm_attempts"] = int(attempts_val)
         except ValueError:
             pass
-    max_chars_val = (
-        env.get("INKWASH_SINGLE_CHAPTER_MAX_CHARS") or env.get("DEAI_SINGLE_CHAPTER_MAX_CHARS")
-    )
+    max_chars_val = env.get("INKWASH_SINGLE_CHAPTER_MAX_CHARS")
     if max_chars_val:
         try:
             cfg["single_chapter_max_chars"] = int(max_chars_val)
@@ -168,7 +161,6 @@ def _env_dict_to_config(env: dict[str, str]) -> dict[str, Any]:
 
     timeouts: dict[str, int] = {}
     for env_key, target_key in (
-        ("DEAI_HEALTH_TIMEOUT_MS", "health"),
         ("INKWASH_HEALTH_TIMEOUT_MS", "health"),
         ("INKWASH_SCAN_TIMEOUT_MS", "scan"),
         ("INKWASH_SURGICAL_TIMEOUT_MS", "surgical"),
@@ -198,14 +190,12 @@ def _find_project_config_files(start_dir: Path) -> list[tuple[str, Path]]:
     found: list[tuple[str, Path]] = []
     # Apply outermost first so closer directory overrides outer directory.
     for folder in reversed(chain):
-        for name in (".deai.json", ".inkwash.json"):
-            json_path = folder / name
-            if json_path.is_file():
-                found.append(("project_json", json_path))
-        for name in (".deai.env", ".inkwash.env"):
-            env_path = folder / name
-            if env_path.is_file():
-                found.append(("project_env", env_path))
+        json_path = folder / ".inkwash.json"
+        if json_path.is_file():
+            found.append(("project_json", json_path))
+        env_path = folder / ".inkwash.env"
+        if env_path.is_file():
+            found.append(("project_env", env_path))
     return found
 
 
@@ -221,24 +211,15 @@ def resolve_config(
     ignored_project_keys: list[str] = []
     global_data: dict[str, Any] = {}
 
-    env_cfg_override = os.environ.get("INKWASH_CONFIG") or os.environ.get("DEAI_CONFIG")
+    env_cfg_override = os.environ.get("INKWASH_CONFIG")
     global_candidate = (
         Path(config_path).expanduser()
         if config_path
         else Path(env_cfg_override or str(GLOBAL_CONFIG_DEFAULT)).expanduser()
     )
-    if (
-        not config_path
-        and not env_cfg_override
-        and not global_candidate.is_file()
-        and LEGACY_GLOBAL_CONFIG_DEFAULT.is_file()
-    ):
-        global_candidate = LEGACY_GLOBAL_CONFIG_DEFAULT
     if global_candidate.is_file():
         data = json.loads(global_candidate.read_text(encoding="utf-8"))
         if isinstance(data, dict):
-            if "inkwash_mode" not in data and "deai_mode" in data:
-                data = {**data, "inkwash_mode": data["deai_mode"]}
             global_data = dict(data)
             cfg = _deep_merge(cfg, data)
             sources.append({"layer": "global_json", "path": str(global_candidate)})
@@ -251,12 +232,8 @@ def resolve_config(
         if kind == "project_json":
             data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
-                if "inkwash_mode" not in data and "deai_mode" in data:
-                    data = {**data, "inkwash_mode": data["deai_mode"]}
                 safe_subset: dict[str, Any] = {}
                 for k, v in data.items():
-                    if k == "deai_mode":
-                        continue
                     if k in SAFE_PROJECT_CONFIG_KEYS:
                         safe_subset[k] = v
                     else:

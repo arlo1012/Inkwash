@@ -89,6 +89,8 @@ const RawEnvSchema = z.object({
   // Production must explicitly choose authenticated or anonymous access.
   AUTH_REQUIRED: BoolEnv.default(false),
   ALLOW_ANONYMOUS: BoolEnv.default(false),
+  ALLOW_REGISTRATION: BoolEnv.default(true),
+  SHOW_LANDING_PAGE: BoolEnv.default(true),
   DEV_AUTO_ADMIN: BoolEnv.default(false),
   SESSION_SECRET: z.string().optional(),
   SESSION_SECRET_FILE: z.string().optional(),
@@ -168,6 +170,8 @@ export interface GatewayConfig {
   isHttps: boolean;
   allowedOrigins: Set<string>;
   authRequired: boolean;
+  allowRegistration: boolean;
+  showLandingPage: boolean;
   devAutoAdmin: boolean;
   sessionSecret: string;
   hasExplicitSessionSecret: boolean;
@@ -622,6 +626,8 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
     authRequired:
       parsed.AUTH_REQUIRED ||
       (parsed.NODE_ENV === 'production' && Boolean(databaseUrl) && !parsed.ALLOW_ANONYMOUS),
+    allowRegistration: parsed.ALLOW_REGISTRATION,
+    showLandingPage: parsed.SHOW_LANDING_PAGE,
     devAutoAdmin: parsed.DEV_AUTO_ADMIN,
     sessionSecret,
     hasExplicitSessionSecret,

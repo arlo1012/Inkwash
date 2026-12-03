@@ -188,7 +188,7 @@ describe('Gateway security & reliability remediations (SEC-01..SEC-12, BUG-01, B
         'http://169.254.169.254/latest/meta-data',
         'http://192.168.1.10:8000',
         'http://host.docker.internal:8000',
-        'http://postgres:5432',
+        'http://internal-postgres:5432',
       ]) {
         const ssrfRes = await app.inject({
           method: 'POST',

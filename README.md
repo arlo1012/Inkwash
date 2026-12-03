@@ -1,92 +1,205 @@
 # Inkwash
 
-面向中文创作的 **文本去异精修与 Git 级版本对比工作台**。
+面向中文小说与长篇创作的 **去 AI 味诊断、局部精修与保真审计工作台**。
 
-## 核心能力
+Inkwash 将「AI 味检测与定位」「对话式 Agent 精修」「专用去味引擎局部重写」「确定性保真校验」以及「Git 级版本对比」整合到统一的工作台中，帮助创作者在保留原稿剧情、人称、专名与文风的前提下，高效消除书面腔与 AI 套话。
 
-1. **纯前端多协议 AI-Agent 对话与供应商管理**：
-   - 支持 **5 种底层接口格式**：OpenAI Chat Completions、OpenAI Responses API、Anthropic Messages API、Google Gemini API（Header 传 Key 不拼入 URL）、以及无原生 Tools 降级协议；
-   - 内置 **13 套供应商预设**（自定义代理 代理 `OpenAI-Compatible Proxy`、OpenAI、Anthropic、Google Gemini、DeepSeek、OpenRouter、xAI、阿里云百炼 Qwen、月之暗面 Kimi、智谱 GLM、硅基流动、Ollama 本地、自定义）；
-   - **隐私与零上传保证**：用户的 LLM 供应商地址、API Key（可选仅本次标签页 `sessionStorage` 或本地 `localStorage`）与对话请求全部留在浏览器端，绝不发送至本服务后端。
-2. **完整对齐去味策略闭环与可复用 Agent Skill**：
-   - 目标档位 `targetLevel`：`all-green` / `balanced` / `relaxed` / `off`；
-   - 处理模式 `inkwashMode`：默认 `llm-first`（优先对话助手自改、超限兜底调引擎，可配 `maxLlmAttempts` 1..5），支持随时切换为 `engine-auto` / `llm-only`；
-   - 5 条确定性路由：`keep` / `llm_self_fix` / `surgical_only` / `llm_trim_then_engine` / `engine_direct`；
-   - 支持「全自动闭环」与「步进审批（Human-in-the-loop）」切换，以及热力图手动勾选红段并发补刀/发给右侧 Agent 精修；
-   - 浏览器与本地 CLI 共享确定性保真雷达：退化检测、浅抄/保真崩坏门禁、第一人称视角防丢失、第三人称旁白漏「我」雷达（排除复合词误报）、双引号状态机闭合校验、停顿口癖激增预警、时段/空间方位漂移检测、专名/数字防丢失、糙词窜味与段落糊墙检测；
-   - 内置 [`skills/inkwash`](skills/inkwash/SKILL.md) 通用 Agent Skill 与零依赖 Python CLI（单次严格单章、配置驱动、动态识别后端版本），可供外部写作/Agent 引擎直接复用。
-3. **Git 级多轮版本树（DAG）与中文精细 Diff**：
-   - 每次修改自动记录不可变 Commit（含来源标签、策略快照、JEV 分数、相似度与保真告警）；
-   - 支持任意节点 Checkout、Fork 新分支横向对比不同策略、任意双版本并排/行内中文字级 Diff、折叠未动绿段、单段 Hunk 一键回滚、IndexedDB 持久化与脱敏 JSON 历史包导入导出。
-4. **Astryx Butter 主题 + 右侧聊天 + 移动端适配**：
-   - 基于 `@astryxdesign/core`、`@astryxdesign/theme-butter`、官方 `ai-chat`（镜像为聊天在右侧，支持 `ResizeHandle` 拖拽调宽）与 `login-card` 模板；
-   - 完整响应式布局：桌面三栏、平板 `Drawer` 抽屉、移动端 `100dvh` 底部安全区导航栏 + `BottomSheet` + `>= 44px` 触控目标。
-5. **面向外网的企业中转网关（`apps/gateway`）**：
-   - 统一代理远端推理与检测服务（`/api/inkwash/*`，通过 `/health` 动态探测服务与模型版本），服务端藏 Key、单卡 `max_containers=1` 串行队列、异步任务消化长耗时 `303` 重定向；
-   - **Google OAuth 2.0（PKCE）+ Linux.do Connect OAuth 2.0（含 `trust_level` 门槛）**：支持 `AUTH_REQUIRED=false` 先放开、填好 OAuth 凭据置 `true` 即开启登录门禁；
-   - 全套安全响应头（CSP、HSTS、X-Frame-Options、COOP、CORP、Fetch Metadata）、动态白名单 CORS 与分级限流。
+---
 
-## 快速启动
+## 核心特性
+
+### 1. 官网入口与可配置登录门禁
+
+- **项目首页（可开关）**：默认未登录访问根路径时展示中文官网首页，包含项目简介、双引擎工作流说明、中文字级改写 Diff 效果展示与代码仓库入口；可通过 `SHOW_LANDING_PAGE` 或管理后台开关直接进入工作台（正式环境执行检测与去味仍需登录）。
+- **灵活鉴权**：支持 Google、GitHub、Linux.do OAuth 2.0 登录以及站点管理员口令登录，支持本地开发免登录模式。
+- **注册开关热控**：支持通过环境变量 `ALLOW_REGISTRATION` 初始化，并在管理后台实时切换「允许新用户注册」开关；关闭后已有用户仍可正常登录，新账号注册入口将自动隐藏并由网关拦截。
+
+### 2. 对话式 Agent 精修与多协议自定义供应商
+
+- **多协议浏览器直连**：支持 OpenAI Chat Completions、OpenAI Responses API、Anthropic Messages API、Google Gemini API 以及无原生 Tools 降级协议；默认使用「自定义供应商」，默认输出上限为 64K（`65536` tokens），可按模型能力自由调整。
+- **浏览器端零中转隐私保护**：用户在业务设置中填写的 LLM 供应商地址与 API Key 仅存储在本地浏览器（可选仅当前标签页 `sessionStorage` 或本地 `localStorage`），对话请求由浏览器直连供应商，绝不上传至本服务后端。
+- **时间序步骤呈现与审批模式**：多步工具调用按真实时间顺序交替展示思考过程、回复正文与工具调用状态；支持「全自动闭环」与「步进审批（Human-in-the-loop）」随时切换。
+
+### 3. 正文审阅、页边批注与保真审计
+
+- **页边批注与问题气泡**：在正文右侧页边展示检测问题与自定义批注，不破坏正文排版；支持按段号勾选/拖拽连选段落、原地编辑、一键复制正文以及快捷跳转 [朱雀 AI 检测](https://matrix.tencent.com/ai-detect/) 交叉复核。
+- **策略可控，只改红段不动绿段**：支持「全绿 / 均衡 / 宽松 / 仅体检」四档目标阈值，以及「引擎自动（`engine-auto`）」「助手优先（`llm-first`）」「仅助手（`llm-only`）」三种处理模式；已达标绿段默认逐字锁定。
+- **确定性保真雷达**：内置人称视角防丢失、双引号配对闭合、数字/时间/专名守卫、改写退化拦截等校验规则，并在改后支持柔性子串修补与单段精准回滚。
+
+### 4. Git 级版本树（DAG）与中文字级 Diff
+
+- 每次手动编辑、对话精修或引擎改写均生成不可变版本提交，附带来源标签、检测指标与保真摘要。
+- 支持任意两个版本的并排 / 行内中文字级 Diff、折叠未变动绿段、单段 Hunk 一键回滚、多分支横向对比与诊断仪表盘。
+- 工作区文稿、对话与版本历史默认持久化在浏览器 IndexedDB，支持项目分组与本地历史包导入导出。
+
+### 5. 额度积分、每日签到与管理后台
+
+- **独立清晰的个人视图**：侧栏提供「额度与签到」「积分流水」「引擎调用」一级菜单，清晰追踪签到奖励、积分增减、关联调用耗时与 Token 消耗。
+- **一站式管理后台**：支持多上游推理节点动态管理（API Key 服务端 AES-256-GCM 加密落库）、用户角色与积分调整、运行时系统配置热更新（OAuth、注册开关、Cloudflare Turnstile 人机校验、限流阈值）与敏感词词库治理。
+
+### 6. 可复用 Agent Skill 与零依赖 CLI
+
+- 仓库内置 [`skills/inkwash`](skills/inkwash/SKILL.md) 通用 Skill 与零第三方依赖 Python CLI（`skills/inkwash/scripts/inkwash_cli.py`），与 Web 工作台共享单章校验、路由策略与保真审计逻辑，便于集成到外部写作或自动化工作流中。
+
+---
+
+## 系统架构
+
+```text
++-------------------------------------------------------------------+
+|  Browser (apps/web)                                               |
+|  - 官网首页 / 登录门禁 / 创作工作台 / Diff & 版本历史 / 管理后台      |
+|  - IndexedDB 本地文稿存储                                          |
+|  - 浏览器直连用户自定义 LLM 供应商（API Key 不经过本服务后端）          |
++-------------------------+-----------------------------------------+
+                          | /api/* (HTTPS / Same-Origin Cookie)
+                          v
++-------------------------------------------------------------------+
+|  Gateway (apps/gateway)                                           |
+|  - Fastify 安全网关：鉴权 / 注册开关 / 限流 / Turnstile / 敏感词     |
+|  - 计费与额度账本、多节点调度队列、异步长任务轮询                     |
+|  - PostgreSQL 持久化（用户、账本、调用日志、运行时配置与加密节点）     |
++-------------------------+-----------------------------------------+
+                          | 可插拔外部推理接口 (HTTP JSON + Bearer Key)
+                          v
++-------------------------------------------------------------------+
+|  Pluggable Inference Engine (外部自托管或第三方兼容服务)              |
+|  - GET  /health           服务健康与能力探测                        |
+|  - POST /v1/jev/scan      章节与段落级 AI 味检测                    |
+|  - POST /v1/surgical      指定段落局部去味精修                      |
+|  - POST /v1/rewrite       整章去味改写                              |
++-------------------------------------------------------------------+
+```
+
+### Monorepo 目录结构
+
+| 目录             | 说明                                                                             |
+| ---------------- | -------------------------------------------------------------------------------- |
+| `apps/web`       | 前端工作台（React 19 + TypeScript + Vite + Astryx + assistant-ui）               |
+| `apps/gateway`   | 后端安全网关与管理接口（Fastify + TypeScript + PostgreSQL）                      |
+| `packages/core`  | 共享核心库（Zod Schema、多协议 LLM 适配器、去味路由、保真校验、DAG 版本与 Diff） |
+| `skills/inkwash` | 通用 Agent Skill 与零依赖 Python CLI 工具                                        |
+| `deploy/`        | Docker 多阶段构建文件与 Nginx 反向代理安全头配置                                 |
+| `scripts/`       | 通用静态产物发布脚本与敏感词库导入脚本                                           |
+
+---
+
+## 快速开始
+
+### 环境要求
+
+- **Docker 部署**：Docker Engine 24+ 与 Docker Compose v2
+- **本地源码开发**：Node.js `>= 22.0.0`、pnpm `>= 10.0.0`、PostgreSQL 15+（可选；未配置 `DATABASE_URL` 时网关默认使用内存存储便于快速体验）
+
+### 方式一：Docker Compose 一键启动（推荐）
+
+1. 克隆仓库并准备环境变量：
+
+```bash
+git clone https://github.com/arlo1012/Inkwash.git
+cd Inkwash
+cp .env.example .env
+```
+
+2. 编辑 `.env`，按需配置以下核心项：
+   - `PUBLIC_BASE_URL` 与 `ALLOWED_ORIGINS`：浏览器实际访问的站点地址；
+   - `SESSION_SECRET`：生产环境必填，至少 32 位高熵随机字符串；
+   - `DATABASE_URL`：PostgreSQL 连接串（若使用内置 PostgreSQL profile，指向 `postgresql://inkwash:<password>@postgres:5432/inkwash`）；
+   - `INKWASH_UPSTREAM_BASE_URL` 与 `INKWASH_API_KEY`（或 `INKWASH_API_KEY_FILE`）：接入你的外部去味/检测引擎地址与密钥（也可启动后在管理后台动态添加多节点）。
+
+3. 启动服务：
+
+```bash
+# 含内置 PostgreSQL 容器一键启动
+docker compose --profile db up -d --build
+
+# 若连接外部已有 PostgreSQL，直接启动 web + gateway
+docker compose up -d --build
+```
+
+默认前端绑定在 `http://127.0.0.1:18380`（可通过 `WEB_BIND` / `WEB_PORT` 修改），建议在生产环境前置 HTTPS 反向代理（如 Nginx / Caddy / Traefik）。
+
+检查服务状态：
+
+```bash
+curl -fsS http://127.0.0.1:18380/api/health
+curl -fsS http://127.0.0.1:18380/api/capabilities
+```
+
+### 方式二：本地源码开发
 
 ```bash
 cp .env.example .env
-# 使用检测或去味时，填写 INKWASH_UPSTREAM_BASE_URL，并配置 INKWASH_API_KEY 或 INKWASH_API_KEY_FILE
-
 pnpm install
 pnpm dev
-# 前端工作台：http://127.0.0.1:18380
-# 中转网关：  http://127.0.0.1:18381
 ```
 
+默认开发端口：
 
-开发网关随 `pnpm dev` 读取共享库源码。需要向局域网提供已构建的版本时，先执行 `pnpm build`，再用 `pnpm start:lan` 同时运行网关与 Web 预览。
+- 前端工作台（Vite）：`http://127.0.0.1:18390`
+- 中转网关（Fastify）：`http://127.0.0.1:18391`
 
-### Compose 部署
+如需开发容器环境，可执行 `pnpm docker:dev:up`（对应 `compose.dev.yaml`）。
 
-1. 在 `.env` 设置 `PUBLIC_BASE_URL` 为浏览器实际访问的站点根地址。使用登录门禁时填写 OAuth 凭据、至少 32 个字符的随机 `SESSION_SECRET`，并设 `AUTH_REQUIRED=true`。生产环境要公开匿名使用时，显式设置 `AUTH_REQUIRED=false` 与 `ALLOW_ANONYMOUS=true`。
-2. 填写自己的 `INKWASH_UPSTREAM_BASE_URL`。密钥可通过 `INKWASH_API_KEY` 提供，或在 `INKWASH_API_KEY_FILE` 填写宿主机普通文件的绝对路径。Compose 将该文件只读挂载到网关的 `/run/secrets/inkwash_api_key`。文件权限需要允许容器内的 `node` 用户读取，推荐单独授予该用户读权限。使用内联密钥时将文件路径留空。
-3. 执行 `docker compose up -d --build`。默认 Web 端口绑定在 `127.0.0.1:18380`（容器内非特权 Nginx 监听 `8080`），可用 `WEB_BIND` 与 `WEB_PORT` 更改。网关只在回环和 Compose 网络内提供服务。请求 `/api/health` 检查本地进程，请求 `/api/capabilities` 查看鉴权和上游配置状态。
+---
 
-Nginx 根据实际连接地址重建转发头。Compose 为 Web 容器保留固定地址，网关只信任该地址。如果默认网段与已有网络冲突，成对设置 `INKWASH_PROXY_SUBNET` 和其中的 `INKWASH_PROXY_IP`。宿主机直连模式的 `TRUST_PROXY` 默认为 false。若前面还有独立的 TLS 入口，按其固定来源配置 Nginx real-IP 信任链，并在 TLS 入口设置页面的 HSTS。网关对 HTTPS 站点响应的 HSTS 有效期由 `HSTS_MAX_AGE_SEC` 指定，0 表示关闭。
+## 核心环境变量说明
 
-浏览器直连额外的局域网供应商时，可在 `INKWASH_CSP_CONNECT_SRC` 中填写可信 Origin，以空格分隔。Web 容器启动时将其加入 Nginx 的 `connect-src`。HTTPS 页面宜使用 HTTPS 供应商端点，浏览器仍会执行混合内容检查。
+完整模板请参考根目录 [`.env.example`](.env.example)。部分常用配置如下：
 
-每个网关进程独立维护任务与预算。`INKWASH_MAX_CONCURRENCY` 和 `INKWASH_MAX_QUEUE_DEPTH` 控制全局运行数与等待位，`INKWASH_ACTOR_MAX_CONCURRENT` 和 `INKWASH_ACTOR_MAX_QUEUED` 控制单个用户或匿名会话的运行数与等待位。`INKWASH_GLOBAL_REQUESTS_PER_MINUTE` 限制每分钟启动的上游请求数，远端预热也受调度约束。默认全局只执行一项上游工作。扫描、精修、整章改写分别使用 `INKWASH_SCAN_TIMEOUT_MS`、`INKWASH_SURGICAL_TIMEOUT_MS`、`INKWASH_REWRITE_TIMEOUT_MS`。
+| 变量名                        | 说明                                                                          | 默认值                                |
+| ----------------------------- | ----------------------------------------------------------------------------- | ------------------------------------- |
+| `DATABASE_URL`                | PostgreSQL 连接串（配置后自动建表并持久化运行时配置）                         | 空（回退内存模式）                    |
+| `PUBLIC_BASE_URL`             | 浏览器访问的站点根地址（用于 OAuth 回调与 Origin 校验）                       | `http://127.0.0.1:18390`              |
+| `ALLOWED_ORIGINS`             | 允许跨域/写请求的 Origin 白名单（逗号分隔）                                   | 同 `PUBLIC_BASE_URL`                  |
+| `AUTH_REQUIRED`               | 是否强制登录门禁（`true` / `false`）                                          | `false`（开发）                       |
+| `ALLOW_REGISTRATION`          | 是否允许新用户自助注册（可在管理后台热切换）                                  | `true`                                |
+| `SHOW_LANDING_PAGE`           | 未登录访问 `/` 时是否展示官网介绍首页（关闭则直达工作台，可在管理后台热切换） | `true`                                |
+| `SESSION_SECRET`              | 会话 Cookie 签名与密钥加密主密钥（生产环境建议 `>= 32` 位随机串）             | 自动生成（仅开发）                    |
+| `ADMIN_USERS`                 | 初始管理员标识（逗号分隔，如 `github:123456,admin@example.com`）              | 空                                    |
+| `INKWASH_UPSTREAM_BASE_URL`   | 默认外部检测/去味推理服务根地址                                               | 空                                    |
+| `INKWASH_API_KEY`             | 外部推理服务 API Key（也可用 `INKWASH_API_KEY_FILE` 指定只读密钥文件）        | 空                                    |
+| `INKWASH_CSP_CONNECT_SRC`     | 额外允许浏览器直连的自建 LLM 供应商 Origin（空格分隔，用于 Nginx CSP）        | 空                                    |
+| `VITE_GITHUB_URL`             | 官网首页展示的 Git 仓库链接                                                   | `https://github.com/arlo1012/Inkwash` |
+| `GOOGLE_CLIENT_ID` / `SECRET` | Google OAuth 2.0 凭据（同样支持 `GITHUB_*`、`LINUXDO_*`）                     | 空                                    |
 
-改写任务、客户端操作编号和待完成的 OAuth 登录事务都保存在进程内。已完成任务可在 30 分钟内按原编号查询。网关重启后，已有任务和幂等记录无法恢复，登录中的用户需要重新发起授权。
+> **安全提示**：切勿将包含真实密钥的 `.env` 文件提交到版本库；生产环境请务必设置强随机 `SESSION_SECRET` 并通过 HTTPS 对外提供服务。
 
-登录会话使用签名 Cookie，默认有效期为 7 天，可用 `SESSION_TTL_SEC` 调整。退出会清除本浏览器的工作台会话。已复制到别处的 Cookie 仍可使用到过期，当前没有按设备吊销会话的机制。轮换 `SESSION_SECRET` 会使旧签名的所有会话失效。
+---
 
-## 前端结构约定
-
-- 界面组件优先用 Astryx（侧栏 `SideNavItem`、文件树 `TreeList`、历史 `Table`、标签栏 `TabList`、工具栏 `Toolbar`、确认框 `useImperativeAlertDialog` 等）；正文画布、页边批注、浮动条等需要精确排版的部分自定义。
-- 样式就近放置：组件专用样式在同目录 `Component.css`，同目录多组件共用在 `<目录名>.css`，跨功能共享的只留 `src/styles/global.css`；Tailwind 仅用于 assistant-ui（`src/styles/tailwind.css`）。
-- 大文稿性能：正文段落为 memo 组件，侧栏 / 对话面板 / 阅读设置通过 `useStableCallbacks` + memo 避免随编辑器重渲染；输入框草稿不进页面状态。
-
-## 正文审阅操作
-
-- **布局**：AI 问题与批注只在正文右侧页边显示（Word 式），右侧栏只放 AI 助手；正文本身不插入任何操作控件，高度不会跳动。
-- **页边**：空间够时显示完整气泡，与段落对齐、重叠自动错开；不够时（右栏展开的窄屏、手机）换成小标记，点击后在段落下方弹出卡片。可在「Aa」→ 页边批注里固定为「完整气泡 / 简洁标记」。悬停气泡会高亮对应段落，反之亦然。
-- **审阅条**（正文上方）：检测结论、筛选（全部 / AI / 批注 / 已解决）、「选中问题段」、上一处 / 下一处（Alt+↑ / Alt+↓）；原段落已删除的批注收在「失效批注」里。
-- **选段**：左侧段号单击勾选、按住拖动连选、Shift+单击扩展；Ctrl/⌘+单击正文切换；气泡左上角的圆点悬停变为勾选框，可把该条的段落加入选区；底部悬浮条可批注 / 编辑 / 问助手 / 引擎精修，「选择」菜单可全选 / 反选。Esc 依次关闭工具条、批注框、选区、当前气泡。
-- **选中文字**：鼠标划选正文后弹出工具条，可「选中段落 / 批注（自动引用原文）/ 问助手 / 复制」。
-- **编辑**：双击段落原地修改（Ctrl+S 保存、Esc 取消）；选中连续多段后点「编辑」可一起改；「全文编辑」用于大段重排。
-- **批注**：保存在文档上，跨版本自动重新定位；点开气泡可让助手按批注修改、标记解决、编辑、删除。
-- **阅读设置**：顶栏「Aa」调整字体、字号、行距、段距、首行缩进、版心宽度、背景（素纸/纯白/护眼/羊皮/夜间）、段号、AI 热区高亮与页边批注模式。
-- **AI 助手**：使用 assistant-ui 官方组件（shadcn 注册表 `@assistant-ui/thread`、`thread-list`、`model-selector`、`markdown-text`、`reasoning`、`tool-fallback`，代码在 `apps/web/src/components/assistant-ui/` 与 `components/ui/`），由 `useExternalStoreRuntime` 接到本项目的工作台状态与助手循环。对话框内的模型选择器同时控制推理强度：OpenAI 系协议写 `reasoningEffort`，Claude / Gemini 写思考预算（2k/8k/16k，Claude 会同时把最大输出调到预算 + 4096）。支持重新生成、编辑后重发（截断其后的对话再运行）。每个文稿可有多段**历史对话**（右栏顶部「新对话」「历史对话」，支持搜索、切换、重命名、删除），保存在 IndexedDB `sessions` 记录的 `book` 字段与隐藏工作区 `chat.json`，旧的单段记录自动迁移为第一段对话。单轮自动步数默认**不限**（由助手决定何时结束，可随时停止），可在「业务设置 → 去味策略」开启上限。
-- **Tailwind 隔离**：Tailwind v4 只服务于上述组件（`src/styles/tailwind.css`）。所有工具类与主题变量带 `tw` 前缀（`tw:flex`、`--tw-*`），不加载 preflight（Astryx 的 `@layer reset` 已等效），shadcn 语义色映射到 Astryx token，深色模式跟随 `data-astryx-scheme`。`components.json` 已配置前缀，后续用 `npx shadcn@4.23.1 add @assistant-ui/<name>` 添加组件会自动加前缀；这些目录视为第三方代码，已排除在 ESLint / Prettier 之外。本地改动（中文文案、`FooterExtra` / `AssistantMessageFooter` 插槽、去掉附件与归档入口）需要在重新拉取组件时保留。
-- **修改后自动复检**：「业务设置 → 去味策略 → 修改后自动复检」可分别控制手动编辑保存后、正文中发起的引擎精修后是否自动重新检测（默认开启）。
-- **项目分组**：侧栏「我的项目」右侧可新建分组；项目菜单「分组」里移入/移出，分组菜单可重命名、排序、删除（删除分组不删项目）。分组只保存在本浏览器偏好中。
-- 从正文「问助手」会附带所选段落并限定只能修改这些段落；步进模式下审批卡展示每段改前 / 改后全文。右栏收起后可从顶栏「AI 助手」重新打开。
-
-## 文档
-
-
-## 质量检查命令
+## 常用开发与校验命令
 
 ```bash
+# 全量类型检查
 pnpm typecheck
+
+# 代码规范与格式检查
 pnpm lint
+pnpm format:check
+
+# 运行全部单元测试（Core + Gateway + Web + Python CLI）
 pnpm test
+
+# 构建全部产物
 pnpm build
 ```
+
+### 可选工具脚本
+
+- **导入开源中文敏感词库到数据库**（使用固定 Commit SHA 与哈希校验）：
+  ```bash
+  node --use-env-proxy scripts/import-sensitive-words.mjs --target prod
+  ```
+- **原子发布前端静态产物到指定目录**：
+  ```bash
+  INKWASH_WEB_DEPLOY_DIR=/var/www/inkwash scripts/deploy-web.sh
+  ```
+
+---
+
+## 开源与贡献
+
+欢迎提交 Issue 与 Pull Request 改进工作台体验、扩展协议适配或完善文档。在提交代码前，请先确保本地通过 `pnpm typecheck`、`pnpm lint` 与 `pnpm test`，并确认改动中不包含任何密钥、个人路径或私有环境配置。
+
+- 仓库地址：`https://github.com/arlo1012/Inkwash`
+- 许可证：请根据项目最终发布计划在仓库根目录补充对应 `LICENSE` 文件。

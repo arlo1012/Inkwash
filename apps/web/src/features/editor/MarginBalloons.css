@@ -4,6 +4,6 @@
   position: relative;
   min-width: 0;
   font-family: var(--font-family-body, system-ui);
-  font-size: 13.5px;
-  line-height: 1.55;
+  font-size: 12.5px;
+  line-height: 1.42;
 }

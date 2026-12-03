@@ -44,7 +44,7 @@ export function MarginBalloons({
   const [popTop, setPopTop] = useState<number | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
   const [tick, setTick] = useState(0);
-  const gap = mode === 'full' ? 8 : 4;
+  const gap = mode === 'full' ? 5 : 3;
 
   // Re-layout when the page or any balloon resizes.
   useLayoutEffect(() => {
@@ -120,7 +120,7 @@ export function MarginBalloons({
     if (mode === 'compact' && activeId) {
       const act = entries.find((e) => e.id === activeId);
       const endPara = act ? document.getElementById(`doc-para-${act.anchorEnd}`) : null;
-      const nextPop = endPara ? endPara.getBoundingClientRect().bottom - pageTop + 10 : null;
+      const nextPop = endPara ? endPara.getBoundingClientRect().bottom - pageTop + 6 : null;
       setPopTop((prev) => (prev === nextPop ? prev : nextPop));
     }
 

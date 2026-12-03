@@ -1,0 +1,780 @@
+/* Official Landing Page for Inkwash.
+ * Uses Astryx Stone theme tokens with subtle sumi-ink & cinnabar seal accents.
+ * Never overrides Astryx atom classes. */
+
+.inkwash-landing-root {
+  height: 100%;
+  min-height: 100dvh;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scroll-behavior: smooth;
+  background-color: var(--color-background-body);
+  color: var(--color-text-primary);
+  --landing-seal: #c84b31;
+  --landing-jade: #16a34a;
+  --landing-crimson: #dc2626;
+  --landing-serif: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', Georgia, serif;
+}
+
+/* ============================================================================
+ * Sticky Top Navigation
+ * ============================================================================ */
+.inkwash-landing-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
+  background-color: color-mix(in srgb, var(--color-background-surface) 88%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.inkwash-landing-header-inner {
+  max-width: 1120px;
+  margin-inline: auto;
+  padding: 0 24px;
+  height: 62px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.inkwash-landing-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-decoration: none;
+  color: var(--color-text-primary);
+  flex-shrink: 0;
+}
+
+.inkwash-landing-brand-title {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.inkwash-landing-nav {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
+.inkwash-landing-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  text-decoration: none;
+  transition: color 140ms ease;
+}
+
+.inkwash-landing-nav-link:hover {
+  color: var(--color-text-primary);
+}
+
+.inkwash-landing-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* ============================================================================
+ * Shared Page Container & Section Rhythm
+ * ============================================================================ */
+.inkwash-landing-container {
+  max-width: 1120px;
+  margin-inline: auto;
+  padding-inline: 24px;
+}
+
+.inkwash-landing-section {
+  padding-block: 72px;
+  scroll-margin-top: 68px;
+}
+
+.inkwash-landing-section-alt {
+  border-block: 1px solid color-mix(in srgb, var(--color-border) 68%, transparent);
+  background-color: color-mix(
+    in srgb,
+    var(--color-background-surface) 74%,
+    var(--color-background-body)
+  );
+}
+
+.inkwash-landing-section-head {
+  max-width: 680px;
+  margin-bottom: 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.inkwash-landing-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--color-text-secondary);
+}
+
+.inkwash-landing-eyebrow-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background-color: var(--landing-seal);
+  flex-shrink: 0;
+}
+
+.inkwash-landing-section-title {
+  margin: 0;
+  font-family: var(--landing-serif);
+  font-size: clamp(24px, 3vw, 32px);
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: var(--color-text-primary);
+}
+
+.inkwash-landing-section-desc {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--color-text-secondary);
+}
+
+/* ============================================================================
+ * Hero Section
+ * ============================================================================ */
+.inkwash-landing-hero {
+  position: relative;
+  padding-block: 76px 64px;
+  background:
+    radial-gradient(
+      900px 380px at 50% -60px,
+      color-mix(in srgb, var(--landing-seal) 8%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      640px 320px at 85% 20%,
+      color-mix(in srgb, var(--color-text-secondary) 7%, transparent),
+      transparent 75%
+    );
+}
+
+.inkwash-landing-hero-inner {
+  max-width: 820px;
+  margin-inline: auto;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.inkwash-landing-hero-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px;
+  border-radius: 9999px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  background-color: var(--color-background-surface);
+  border: 1px solid color-mix(in srgb, var(--color-border) 88%, transparent);
+}
+
+.inkwash-landing-hero-title {
+  margin: 0;
+  font-family: var(--landing-serif);
+  font-size: clamp(34px, 5vw, 52px);
+  font-weight: 700;
+  line-height: 1.22;
+  letter-spacing: -0.02em;
+  color: var(--color-text-primary);
+}
+
+.inkwash-landing-hero-subtitle {
+  margin: 0;
+  max-width: 660px;
+  font-size: 16px;
+  line-height: 1.75;
+  color: var(--color-text-secondary);
+}
+
+.inkwash-landing-hero-cta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.inkwash-landing-git-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+  background-color: var(--color-background-surface);
+  border: 1px solid var(--color-border-emphasized);
+  text-decoration: none;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.inkwash-landing-git-link:hover {
+  background-color: color-mix(
+    in srgb,
+    var(--color-text-primary) 5%,
+    var(--color-background-surface)
+  );
+  border-color: var(--color-text-secondary);
+}
+
+.inkwash-landing-reg-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+  background-color: color-mix(in srgb, var(--color-background-surface) 92%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-border) 85%, transparent);
+}
+
+.inkwash-landing-hero-facts {
+  margin-top: 16px;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  text-align: left;
+}
+
+.inkwash-landing-fact-card {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background-color: var(--color-background-surface);
+  border: 1px solid color-mix(in srgb, var(--color-border) 82%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inkwash-landing-fact-kicker {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.inkwash-landing-fact-desc {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+}
+
+/* ============================================================================
+ * Interactive Diff Showcase
+ * ============================================================================ */
+.inkwash-landing-diff-shell {
+  border-radius: 14px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-background-surface);
+  overflow: hidden;
+  box-shadow: 0 8px 28px -18px rgba(0, 0, 0, 0.16);
+}
+
+.inkwash-landing-diff-toolbar {
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--color-border);
+  background-color: color-mix(
+    in srgb,
+    var(--color-background-body) 58%,
+    var(--color-background-surface)
+  );
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.inkwash-landing-genre-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.inkwash-landing-genre-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 6px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.inkwash-landing-genre-tab:hover {
+  color: var(--color-text-primary);
+  background-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+}
+
+.inkwash-landing-genre-tab[data-active='true'] {
+  color: var(--color-text-primary);
+  font-weight: 600;
+  background-color: var(--color-background-surface);
+  border-color: var(--color-border-emphasized);
+}
+
+.inkwash-landing-diff-metrics {
+  padding: 14px 20px;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.inkwash-landing-diff-meta-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.inkwash-landing-diff-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.inkwash-landing-diff-chapter {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.inkwash-landing-score-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.inkwash-landing-score-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 82%, transparent);
+  background-color: var(--color-background-body);
+}
+
+.inkwash-landing-score-before {
+  color: var(--landing-crimson);
+  font-weight: 600;
+}
+
+.inkwash-landing-score-after {
+  color: var(--landing-jade);
+  font-weight: 700;
+}
+
+.inkwash-landing-score-drop {
+  color: var(--landing-jade);
+  font-weight: 600;
+  padding-left: 2px;
+}
+
+.inkwash-landing-diff-body {
+  padding: 22px 24px;
+}
+
+.inkwash-landing-inline-prose {
+  font-family: var(--landing-serif);
+  font-size: 16px;
+  line-height: 1.95;
+  color: var(--color-text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.inkwash-landing-inline-prose p {
+  margin: 0;
+  text-indent: 2em;
+}
+
+.inkwash-landing-del {
+  background-color: rgba(220, 38, 38, 0.16);
+  color: inherit;
+  border-radius: 4px;
+  padding: 1px 3px;
+  text-decoration: line-through;
+  text-decoration-color: rgba(220, 38, 38, 0.72);
+}
+
+.inkwash-landing-ins {
+  background-color: rgba(22, 163, 74, 0.18);
+  color: inherit;
+  border-radius: 4px;
+  padding: 1px 3px;
+  text-decoration: none;
+}
+
+.inkwash-landing-split-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.inkwash-landing-split-col {
+  padding: 18px 20px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent);
+  background-color: color-mix(
+    in srgb,
+    var(--color-background-body) 46%,
+    var(--color-background-surface)
+  );
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.inkwash-landing-split-col[data-side='after'] {
+  border-color: color-mix(in srgb, var(--landing-jade) 38%, var(--color-border));
+  background-color: color-mix(in srgb, var(--landing-jade) 4%, var(--color-background-surface));
+}
+
+.inkwash-landing-split-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  padding-bottom: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 62%, transparent);
+}
+
+.inkwash-landing-split-prose {
+  font-family: var(--landing-serif);
+  font-size: 15.5px;
+  line-height: 1.9;
+  color: var(--color-text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.inkwash-landing-split-prose p {
+  margin: 0;
+  text-indent: 2em;
+}
+
+.inkwash-landing-diff-footer {
+  padding: 14px 20px;
+  border-top: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
+  background-color: color-mix(
+    in srgb,
+    var(--color-background-body) 52%,
+    var(--color-background-surface)
+  );
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.inkwash-landing-patterns-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.inkwash-landing-pattern-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.inkwash-landing-pattern-chip {
+  font-size: 13px;
+  padding: 2px 9px;
+  border-radius: 6px;
+  color: var(--landing-crimson);
+  background-color: color-mix(in srgb, var(--landing-crimson) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--landing-crimson) 24%, transparent);
+}
+
+.inkwash-landing-editorial-note {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--color-text-secondary);
+}
+
+/* ============================================================================
+ * Dual-Engine Workflow Cards
+ * ============================================================================ */
+.inkwash-landing-engine-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.inkwash-landing-engine-card {
+  padding: 24px;
+  border-radius: 14px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-background-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.inkwash-landing-engine-step {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--landing-seal);
+}
+
+.inkwash-landing-engine-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--color-text-primary);
+}
+
+.inkwash-landing-engine-sub {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.inkwash-landing-engine-desc {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--color-text-secondary);
+  flex: 1;
+}
+
+.inkwash-landing-engine-list {
+  margin: 4px 0 0;
+  padding: 12px 0 0;
+  list-style: none;
+  border-top: 1px solid color-mix(in srgb, var(--color-border) 68%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inkwash-landing-engine-list li {
+  font-size: 13.5px;
+  color: var(--color-text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inkwash-landing-engine-list li::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background-color: var(--landing-seal);
+  flex-shrink: 0;
+}
+
+/* ============================================================================
+ * Open-Source Architecture Section
+ * ============================================================================ */
+.inkwash-landing-arch-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.inkwash-landing-module-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.inkwash-landing-module-card {
+  padding: 18px 20px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-background-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inkwash-landing-module-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.inkwash-landing-module-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.inkwash-landing-module-pkg {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  color: var(--color-text-secondary);
+  background-color: var(--color-background-body);
+  border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent);
+}
+
+.inkwash-landing-module-detail {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--color-text-secondary);
+}
+
+.inkwash-landing-repo-panel {
+  padding: 24px;
+  border-radius: 14px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-background-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.inkwash-landing-code-block {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background-color: var(--color-background-body);
+  border: 1px solid color-mix(in srgb, var(--color-border) 82%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--color-text-primary);
+  overflow-x: auto;
+}
+
+/* ============================================================================
+ * Bottom CTA & Footer
+ * ============================================================================ */
+.inkwash-landing-cta-box {
+  padding: 40px 28px;
+  border-radius: 16px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-background-surface);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.inkwash-landing-footer {
+  border-top: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
+  padding-block: 28px;
+}
+
+.inkwash-landing-footer-inner {
+  max-width: 1120px;
+  margin-inline: auto;
+  padding-inline: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 13.5px;
+  color: var(--color-text-secondary);
+}
+
+/* ============================================================================
+ * Responsive Adjustments
+ * ============================================================================ */
+@media (max-width: 900px) {
+  .inkwash-landing-nav {
+    display: none;
+  }
+
+  .inkwash-landing-hero-facts,
+  .inkwash-landing-engine-grid,
+  .inkwash-landing-split-grid,
+  .inkwash-landing-arch-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .inkwash-landing-header-inner,
+  .inkwash-landing-container,
+  .inkwash-landing-footer-inner {
+    padding-inline: 16px;
+  }
+
+  .inkwash-landing-hero {
+    padding-block: 48px 40px;
+  }
+
+  .inkwash-landing-section {
+    padding-block: 48px;
+  }
+
+  .inkwash-landing-diff-toolbar,
+  .inkwash-landing-diff-metrics,
+  .inkwash-landing-diff-body,
+  .inkwash-landing-diff-footer {
+    padding-inline: 16px;
+  }
+}

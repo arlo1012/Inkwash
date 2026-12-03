@@ -88,11 +88,11 @@ export function DiagnosticsDashboard({
   };
 
   const chartW = 640;
-  const chartH = 224;
-  const padL = 46;
-  const padR = 24;
-  const padT = 18;
-  const padB = 30;
+  const chartH = 188;
+  const padL = 44;
+  const padR = 20;
+  const padT = 14;
+  const padB = 26;
   const plotW = chartW - padL - padR;
   const plotH = chartH - padT - padB;
 
@@ -162,7 +162,7 @@ export function DiagnosticsDashboard({
   const modePreset = INKWASH_MODES[project.policy.inkwashMode];
 
   return (
-    <div className="inkwash-scroll-area">
+    <div className="inkwash-diag-scroll">
       <div className="inkwash-diag-shell">
         {/* Executive KPI Grid */}
         <div className="inkwash-diag-kpi-grid">

@@ -29,7 +29,7 @@ export const INKWASH_TARGET_LEVELS: Readonly<Record<TargetLevel, TargetLevelPres
       label: '全绿（严苛）',
       shortLabel: '严苛',
       description:
-        '追求全篇全绿通透：整段异味指数 < 0.08 且全部 265 字短窗 < 0.18（recommended 滑窗 4 轮 × 4 选 1 深度精修）',
+        '追求全篇全绿通透：整段异味指数 < 0.08 且全部 265 字短窗 < 0.18（滑窗 4 轮 × 4 选 1 深度精修）',
       thresholds: {
         skipThresholdSegment: 0.08,
         skipThresholdWindowMax: 0.18,
@@ -45,7 +45,8 @@ export const INKWASH_TARGET_LEVELS: Readonly<Record<TargetLevel, TargetLevelPres
       id: 'balanced',
       label: '均衡（推荐）',
       shortLabel: '均衡',
-      description: '整段异味指数 < 0.15、短窗过检率 >= 92% 且最高窗 < 0.28（recommended 甜点滑窗精修，兼顾效率与原味质感）',
+      description:
+        '整段异味指数 < 0.15、短窗过检率 >= 92% 且最高窗 < 0.28（推荐滑窗精修，兼顾效率与原味质感）',
       thresholds: {
         skipThresholdSegment: 0.15,
         skipThresholdWindowMax: 0.28,
@@ -211,7 +212,7 @@ export function applyTargetLevelPreset(
 }
 
 /**
- * Resets rewrite engine parameters to the current target level's recommended recommended defaults
+ * Resets rewrite engine parameters to the current target level's recommended defaults
  * while keeping the user's chosen `inkwashMode`, `targetLevel`, and `maxLlmAttempts`.
  */
 export function resetPolicyToRecommended(current: InkwashPolicyConfig): InkwashPolicyConfig {
@@ -223,23 +224,23 @@ export function resetPolicyToRecommended(current: InkwashPolicyConfig): InkwashP
   };
 }
 
-const LEGACY_V4_SURGICAL_THRESHOLDS = new Set([0.22, 0.28, 0.42]);
-const LEGACY_V4_TEMPERATURES = new Set([0.58, 0.62, 0.65]);
+const LEGACY_SURGICAL_THRESHOLDS = new Set([0.22, 0.28, 0.42]);
+const LEGACY_TEMPERATURES = new Set([0.58, 0.62, 0.65]);
 
 /**
- * Smoothly upgrades uncustomized legacy v1 engine defaults stored in IndexedDB
+ * Smoothly upgrades uncustomized legacy engine defaults stored in IndexedDB
  * (`chunkChars=1200, coalesceMicroParagraphs=true, surgicalMaxBlocks=12, surgicalMaxRounds<=2`)
- * to the Inkwash recommended sliding-window sweet-spot parameters, preserving user-chosen mode and gates.
+ * to the current sliding-window recommended parameters, preserving user-chosen mode and gates.
  */
 export function migrateLegacyPolicyDefaults(policy: InkwashPolicyConfig): {
   policy: InkwashPolicyConfig;
   changed: boolean;
 } {
-  const looksLikeLegacyV4 =
+  const looksLikeLegacyDefaults =
     policy.chunkChars === 1200 &&
     policy.coalesceMicroParagraphs === true &&
     policy.surgicalMaxBlocks === 12;
-  if (!looksLikeLegacyV4) {
+  if (!looksLikeLegacyDefaults) {
     return { policy, changed: false };
   }
   const preset = INKWASH_TARGET_LEVELS[policy.targetLevel].thresholds;
@@ -251,17 +252,15 @@ export function migrateLegacyPolicyDefaults(policy: InkwashPolicyConfig): {
       coalesceMicroParagraphs: false,
       surgicalMaxBlocks: 16,
       maxElapsedSec: policy.maxElapsedSec === 240 ? 300 : policy.maxElapsedSec,
-      temperature: LEGACY_V4_TEMPERATURES.has(policy.temperature)
+      temperature: LEGACY_TEMPERATURES.has(policy.temperature)
         ? (preset.temperature ?? 0.72)
         : policy.temperature,
-      surgicalThreshold: LEGACY_V4_SURGICAL_THRESHOLDS.has(policy.surgicalThreshold)
+      surgicalThreshold: LEGACY_SURGICAL_THRESHOLDS.has(policy.surgicalThreshold)
         ? (preset.surgicalThreshold ?? 0.35)
         : policy.surgicalThreshold,
       surgicalTemperature: preset.surgicalTemperature ?? 0.76,
       surgicalMaxRounds:
-        policy.surgicalMaxRounds <= 2
-          ? (preset.surgicalMaxRounds ?? 4)
-          : policy.surgicalMaxRounds,
+        policy.surgicalMaxRounds <= 2 ? (preset.surgicalMaxRounds ?? 4) : policy.surgicalMaxRounds,
       surgicalBestOf:
         policy.surgicalBestOf <= 3 ? (preset.surgicalBestOf ?? 4) : policy.surgicalBestOf,
     },

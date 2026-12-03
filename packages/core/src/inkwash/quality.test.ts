@@ -207,7 +207,7 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
     expect(rec.macroBloatParagraphs).toEqual([{ from: 2 }]);
   });
 
-  it('migrates legacy v1 policy defaults to recommended sweet spot while preserving user mode and custom configs', () => {
+  it('migrates legacy policy defaults to recommended sliding-window defaults while preserving user mode and custom configs', () => {
     const legacy = {
       ...defaultInkwashPolicy('balanced', 'engine-auto'),
       chunkChars: 1200,

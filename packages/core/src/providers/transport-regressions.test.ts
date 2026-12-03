@@ -1,9 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchProviderModels, streamLlmCompletion } from './client.js';
-import { createProfileFromPreset } from './registry.js';
+import {
+  createProfileFromPreset,
+  DEFAULT_PROVIDER_PRESET_ID,
+  PROVIDER_PRESETS,
+} from './registry.js';
 import { iterateSseFrames } from './sse.js';
 import { redactSecret } from './types.js';
-import { ProviderProfileSchema } from '../schemas/provider.js';
+import {
+  DEFAULT_MAX_TOKENS,
+  MAX_TOKENS_LIMIT,
+  ProviderProfileSchema,
+} from '../schemas/provider.js';
 
 function streamChunks(chunks: string[]): ReadableStream<Uint8Array> {
   return new ReadableStream({
@@ -216,6 +224,7 @@ describe('provider transport regressions', () => {
     vi.stubGlobal('fetch', fallbackSpy);
     const fbProfile = {
       ...createProfileFromPreset('custom', 'p-fb'),
+      model: 'test-model',
       wireFormat: 'prompt-fallback' as const,
     };
     const fbEvents = [];
@@ -242,5 +251,40 @@ describe('provider transport regressions', () => {
       messages: Array<{ content: string }>;
     };
     expect(sentBody.messages.some((m) => m.content.includes('<tool_call_escaped>'))).toBe(true);
+  });
+
+  it('defaults to custom provider with empty model and 64k maxTokens while validating up to 1M maxTokens', async () => {
+    expect(DEFAULT_PROVIDER_PRESET_ID).toBe('custom');
+    expect(PROVIDER_PRESETS[0]?.id).toBe('custom');
+    expect(DEFAULT_MAX_TOKENS).toBe(65536);
+
+    const profile = createProfileFromPreset(DEFAULT_PROVIDER_PRESET_ID, 'p-default');
+    expect(profile.presetId).toBe('custom');
+    expect(profile.model).toBe('');
+    expect(profile.parameters.maxTokens).toBe(65536);
+
+    expect(ProviderProfileSchema.safeParse(profile).success).toBe(true);
+    expect(
+      ProviderProfileSchema.safeParse({
+        ...profile,
+        parameters: { ...profile.parameters, maxTokens: 262144 },
+      }).success,
+    ).toBe(true);
+    expect(
+      ProviderProfileSchema.safeParse({
+        ...profile,
+        parameters: { ...profile.parameters, maxTokens: MAX_TOKENS_LIMIT },
+      }).success,
+    ).toBe(true);
+    expect(
+      ProviderProfileSchema.safeParse({
+        ...profile,
+        parameters: { ...profile.parameters, maxTokens: MAX_TOKENS_LIMIT + 1 },
+      }).success,
+    ).toBe(false);
+
+    await expect(
+      streamLlmCompletion({ profile, messages: [{ role: 'user', content: 'hi' }] }).next(),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
   });
 });

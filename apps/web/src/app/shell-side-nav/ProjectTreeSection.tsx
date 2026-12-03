@@ -78,7 +78,7 @@ export interface ProjectTreeSectionProps {
 }
 
 /**
- * Two-tier collapsible ChatGPT-inspired sidebar:
+ * Two-tier collapsible workspace sidebar:
  * - Top quick action ("新建") + instant search filter
  * - Optional "置顶" section when items are pinned
  * - Parent 1 「项目」 (collapsible, + opens NewProjectDialog):
@@ -574,12 +574,15 @@ export function ProjectTreeSection({
                     title={bucket.dateKey}
                     onClick={() => toggleDateBucket(bucket.dateKey)}
                   >
-                    <ChevronRightIcon
-                      className="inkwash-date-chevron"
-                      data-expanded={isDateExpanded || undefined}
-                      aria-hidden="true"
-                    />
-                    <span>{bucket.label}</span>
+                    <span className="inkwash-date-toggle-main">
+                      <ChevronRightIcon
+                        className="inkwash-date-chevron"
+                        data-expanded={isDateExpanded || undefined}
+                        aria-hidden="true"
+                      />
+                      <span className="inkwash-date-label">{bucket.label}</span>
+                    </span>
+                    <span className="inkwash-date-count">{bucket.items.length}</span>
                   </button>
                   {isDateExpanded && (
                     <div className="inkwash-date-items">

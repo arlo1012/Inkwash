@@ -7,11 +7,13 @@ import type {
   AdminUserItem,
   AuthUser,
   CallLogItem,
+  CallLogStatus,
   CheckinResponse,
   CreditLedgerItem,
   CreditLedgerKind,
   CreditsPolicySettings,
   CreditsSummary,
+  EngineOperation,
   ModelAuthMode,
   SensitiveWordCategory,
   SensitiveWordCreate,
@@ -689,13 +691,22 @@ export class PostgresGatewayRepository implements GatewayRepository {
     });
   }
 
-  async listLedger(userId: string, limit = 30, offset = 0): Promise<PagedResult<CreditLedgerItem>> {
+  async listLedger(
+    userId: string,
+    limit = 30,
+    offset = 0,
+    kind?: CreditLedgerKind,
+  ): Promise<PagedResult<CreditLedgerItem>> {
     const safeLimit = Math.min(100, Math.max(1, limit));
     const safeOffset = Math.max(0, offset);
+    const filterParams: unknown[] = [userId];
+    const kindClause = kind ? ` AND l.kind = $${filterParams.push(kind)}` : '';
     const countRes = await this.pool.query<{ count: string }>(
-      'SELECT COUNT(*) AS count FROM credit_ledger WHERE user_id = $1',
-      [userId],
+      `SELECT COUNT(*) AS count FROM credit_ledger l WHERE l.user_id = $1${kindClause}`,
+      filterParams,
     );
+    const limitIdx = filterParams.length + 1;
+    const offsetIdx = filterParams.length + 2;
     const rowsRes = await this.pool.query<{
       id: string;
       user_id: string;
@@ -707,12 +718,31 @@ export class PostgresGatewayRepository implements GatewayRepository {
       note: string;
       actor_user_id: string | null;
       created_at: Date | string;
+      call_log_id: string | null;
+      call_operation: string | null;
+      call_model_id: string | null;
+      call_model_name: string | null;
+      call_status: string | null;
+      call_total_tokens: number | null;
+      call_elapsed_ms: number | null;
     }>(
-      `SELECT * FROM credit_ledger
-       WHERE user_id = $1
-       ORDER BY created_at DESC, id DESC
-       LIMIT $2 OFFSET $3`,
-      [userId, safeLimit, safeOffset],
+      `SELECT l.*,
+              cl.id AS call_log_id,
+              cl.operation AS call_operation,
+              cl.model_id AS call_model_id,
+              cl.model_name AS call_model_name,
+              cl.status AS call_status,
+              cl.total_tokens AS call_total_tokens,
+              cl.elapsed_ms AS call_elapsed_ms
+       FROM credit_ledger l
+       LEFT JOIN call_logs cl
+         ON l.ref_type = 'call_log'
+        AND l.ref_id ~ '^[0-9]+$'
+        AND cl.id = l.ref_id::bigint
+       WHERE l.user_id = $1${kindClause}
+       ORDER BY l.created_at DESC, l.id DESC
+       LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+      [...filterParams, safeLimit, safeOffset],
     );
     return {
       total: Number(countRes.rows[0]?.count ?? '0'),
@@ -727,6 +757,18 @@ export class PostgresGatewayRepository implements GatewayRepository {
         note: r.note,
         actorUserId: r.actor_user_id,
         createdAt: toIso(r.created_at),
+        callLog:
+          r.call_log_id && r.call_operation && r.call_status
+            ? {
+                id: Number(r.call_log_id),
+                operation: r.call_operation as EngineOperation,
+                modelId: r.call_model_id,
+                modelName: r.call_model_name,
+                status: r.call_status as CallLogStatus,
+                totalTokens: Number(r.call_total_tokens ?? 0),
+                elapsedMs: Number(r.call_elapsed_ms ?? 0),
+              }
+            : null,
       })),
     };
   }

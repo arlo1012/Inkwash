@@ -1,11 +1,13 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowPathIcon, CheckCircleIcon } from '@heroicons/react/24/outline';
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { ArrowPathIcon, CheckCircleIcon, EyeIcon, EyeSlashIcon } from '@heroicons/react/24/outline';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Heading } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Card } from '@astryxdesign/core/Card';
+import { Field } from '@astryxdesign/core/Field';
 import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Selector } from '@astryxdesign/core/Selector';
 import {
@@ -84,10 +86,12 @@ export function ProviderProfileForm({
   onTestConnection,
   actionIcons,
 }: ProviderProfileFormProps) {
+  const apiKeyInputId = useId();
   const [showKey, setShowKey] = useState(false);
   const [nameDraft, setNameDraft] = useState(profile.name);
   const [baseUrlDraft, setBaseUrlDraft] = useState(profile.baseUrl);
   const [modelDraft, setModelDraft] = useState(profile.model);
+  const [modelTouched, setModelTouched] = useState(false);
 
   useEffect(() => {
     setNameDraft(profile.name);
@@ -99,11 +103,13 @@ export function ProviderProfileForm({
 
   useEffect(() => {
     setModelDraft(profile.model);
+    setModelTouched(false);
   }, [profile.id, profile.model]);
 
   const nameError = validateProviderName(nameDraft);
   const baseUrlError = validateProviderBaseUrl(baseUrlDraft);
   const modelError = validateProviderModel(modelDraft);
+  const visibleModelError = modelTouched ? modelError : null;
   const hasDraftErrors = Boolean(nameError || baseUrlError || modelError);
 
   const presetInfo = findProviderPreset(profile.presetId);
@@ -207,20 +213,43 @@ export function ProviderProfileForm({
 
         <HStack gap={2} vAlign="end" style={{ flexWrap: 'wrap' }}>
           <div style={{ flex: 2, minWidth: 220 }}>
-            <TextInput
-              label="API Key（仅存本机浏览器）"
-              type={showKey ? 'text' : 'password'}
-              placeholder="sk-...（本机免密服务可留空）"
-              value={profile.apiKey}
-              autoComplete="off"
-              onChange={(v) => onUpdate({ apiKey: v })}
-            />
+            <Field label="API Key（仅存本机浏览器）" inputID={apiKeyInputId}>
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                <TextInput
+                  id={apiKeyInputId}
+                  label="API Key（仅存本机浏览器）"
+                  isLabelHidden
+                  width="100%"
+                  type={showKey ? 'text' : 'password'}
+                  placeholder="sk-...（本机免密服务可留空）"
+                  value={profile.apiKey}
+                  autoComplete="off"
+                  controlStyle={{ paddingRight: 36 }}
+                  onChange={(v) => onUpdate({ apiKey: v })}
+                />
+                <span
+                  style={{
+                    position: 'absolute',
+                    right: 4,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                  }}
+                >
+                  <IconButton
+                    size="sm"
+                    variant="ghost"
+                    label={showKey ? '隐藏 API Key' : '显示 API Key'}
+                    tooltip={showKey ? '隐藏 API Key' : '显示 API Key'}
+                    aria-pressed={showKey}
+                    icon={<Icon icon={showKey ? EyeSlashIcon : EyeIcon} size="sm" />}
+                    onClick={() => setShowKey((s) => !s)}
+                  />
+                </span>
+              </div>
+            </Field>
           </div>
-          <Button
-            label={showKey ? '隐藏' : '显示'}
-            variant="ghost"
-            onClick={() => setShowKey((s) => !s)}
-          />
           <div style={{ flex: 1, minWidth: 160 }}>
             <Selector
               label="密钥存储策略"
@@ -241,15 +270,15 @@ export function ProviderProfileForm({
         <HStack gap={2} vAlign="end" style={{ flexWrap: 'wrap' }}>
           <div style={{ flex: 1, minWidth: 200 }}>
             <TextInput
-              label="模型 ID（可直接手填或从右侧选择）"
+              label="模型 ID（请手动填写或点击右侧拉取）"
+              placeholder="请输入模型 ID，或点击「拉取模型」获取"
               value={modelDraft}
-              status={modelError ? { type: 'error', message: modelError } : undefined}
+              status={visibleModelError ? { type: 'error', message: visibleModelError } : undefined}
               statusVariant="detached"
               onChange={(v) => {
+                setModelTouched(true);
                 setModelDraft(v);
-                if (!validateProviderModel(v)) {
-                  onUpdate({ model: v.trim() });
-                }
+                onUpdate({ model: v.trim() });
               }}
             />
           </div>

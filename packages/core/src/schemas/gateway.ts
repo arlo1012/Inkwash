@@ -178,6 +178,8 @@ export type PublicTurnstileConfig = z.infer<typeof PublicTurnstileConfigSchema>;
 
 export const GatewayCapabilitiesSchema = z.object({
   authRequired: z.boolean(),
+  allowRegistration: z.boolean().default(true),
+  showLandingPage: z.boolean().default(true),
   passcodeEnabled: z.boolean().default(false),
   oauthProviders: z.array(OAuthProviderDescriptorSchema),
   engineConfigured: z.boolean(),

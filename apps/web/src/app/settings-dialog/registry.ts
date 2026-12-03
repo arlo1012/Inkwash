@@ -96,7 +96,7 @@ export interface SearchableSetting {
 export const SEARCHABLE_SETTINGS: SearchableSetting[] = [
   {
     title: 'API Key 与供应商端点',
-    description: '配置 自定义代理、OpenAI、Anthropic、Gemini、DeepSeek、Ollama 等端点',
+    description: '配置自定义供应商、OpenAI、Anthropic、Gemini、DeepSeek、Ollama 等端点',
     panel: 'providers',
     icon: CpuChipIcon,
   },

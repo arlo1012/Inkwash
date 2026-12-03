@@ -199,7 +199,7 @@ export function getAgentToolSpecs(inkwashMode: InkwashMode): LlmToolSpec[] {
       {
         name: 'run_inkwash_patch',
         description:
-          '调用局部精修服务（inkwash-rewriter）并发洗味 1..12 个段落范围（其余绿段逐字不动），创建新版本并返回保真差分雷达结果。既可用于孤立红窗补刀，也可在助手把中/大事实硬伤彻底修对后，仅针对这 1..3 个刚修过事实的段号执行 1 轮定点洗味（自动透传 source_reference 锁死事实）。严禁把事实本身仍写错的残稿直接送进来指望引擎改对事实。',
+          '调用局部精修服务并发洗味 1..12 个段落范围（其余绿段逐字不动），创建新版本并返回保真差分雷达结果。既可用于孤立红窗补刀，也可在助手把中/大事实硬伤彻底修对后，仅针对这 1..3 个刚修过事实的段号执行 1 轮定点洗味（自动透传 source_reference 锁死事实）。严禁把事实本身仍写错的残稿直接送进来指望引擎改对事实。',
         parameters: {
           type: 'object',
           required: ['segments'],

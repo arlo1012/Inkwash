@@ -99,7 +99,7 @@ export function ThresholdsPanel({ policy, onChangePolicy }: ThresholdsPanelProps
         <SettingsRow
           icon={AdjustmentsHorizontalIcon}
           title="整章改写分块字数"
-          description="整章精修第一轮的单块目标字数（400～2200 字，recommended 推荐 750 字；过大易浅抄或缩水）。"
+          description="整章精修第一轮的单块目标字数（400～2200 字，推荐 750 字；过大易浅抄或缩水）。"
           control={
             <div style={{ width: 190 }}>
               <Slider
@@ -111,9 +111,7 @@ export function ThresholdsPanel({ policy, onChangePolicy }: ThresholdsPanelProps
                 value={policy.chunkChars}
                 valueDisplay="text"
                 formatValue={(v: number) => `${Math.round(v)} 字`}
-                onChange={(v: number) =>
-                  onChangePolicy({ ...policy, chunkChars: Math.round(v) })
-                }
+                onChange={(v: number) => onChangePolicy({ ...policy, chunkChars: Math.round(v) })}
               />
             </div>
           }
@@ -168,7 +166,7 @@ export function ThresholdsPanel({ policy, onChangePolicy }: ThresholdsPanelProps
         <SettingsRow
           icon={Bars3BottomLeftIcon}
           title="合并零碎单句微段"
-          description="改写前自动合并过短碎片段落（recommended 默认关闭，避免糊墙；仅在极端每句一行稿件时按需开启）。"
+          description="改写前自动合并过短碎片段落（默认关闭，避免糊墙；仅在极端每句一行稿件时按需开启）。"
           control={
             <Switch
               label="合并零碎单句微段"
@@ -199,8 +197,8 @@ export function ThresholdsPanel({ policy, onChangePolicy }: ThresholdsPanelProps
 
         <SettingsRow
           icon={ArrowPathIcon}
-          title="重置为当前档位推荐参数（recommended 甜点）"
-          description="将分块字数（750）、滑窗轮次（4 轮 × 4 选 1）、关闭预合段与阈值一键恢复到 recommended 推荐值，保留当前处理模式与严格档位。"
+          title="重置为当前档位推荐参数"
+          description="将分块字数（750）、滑窗轮次（4 轮 × 4 选 1）、关闭预合段与阈值一键恢复到默认推荐值，保留当前处理模式与严格档位。"
           control={
             <Button
               label="恢复推荐参数"

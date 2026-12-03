@@ -4,7 +4,7 @@ import stylex from '@stylexjs/unplugin';
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
 
-// G14: only listed host names are accepted (IP addresses and localhost always work).
+// Only listed host names are accepted (IP addresses and localhost always work).
 // Set INKWASH_VITE_ALLOWED_HOSTS="a.example.com,.example.org" to allow more; "*" disables the check.
 const allowedHostsEnv = (process.env.INKWASH_VITE_ALLOWED_HOSTS ?? '').trim();
 const allowedHosts: true | string[] =

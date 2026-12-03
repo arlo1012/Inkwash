@@ -1,6 +1,27 @@
 name: inkwash-dev
 
 services:
+  postgres:
+    container_name: inkwash-postgres-dev
+    image: postgres:16-alpine
+    profiles:
+      - db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-inkwash}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_dev}
+      POSTGRES_DB: ${DEV_POSTGRES_DB:-inkwash_dev}
+    ports:
+      - '127.0.0.1:${DEV_POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - inkwash_pgdata_dev:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-inkwash} -d ${DEV_POSTGRES_DB:-inkwash_dev}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   gateway:
     container_name: inkwash-gateway-dev
     build:
@@ -14,8 +35,8 @@ services:
       HOST: 0.0.0.0
       PORT: 18381
       TRUST_PROXY: ${DEV_TRUST_PROXY:-loopback,172.29.0.1,172.29.0.254}
-      DATABASE_URL: ${DEV_DOCKER_DATABASE_URL}
-      DEV_DATABASE_URL: ${DEV_DOCKER_DATABASE_URL}
+      DATABASE_URL: ${DEV_DOCKER_DATABASE_URL:-}
+      DEV_DATABASE_URL: ${DEV_DOCKER_DATABASE_URL:-}
       AUTH_REQUIRED: 'false'
       DEV_AUTO_ADMIN: ${DEV_AUTO_ADMIN:-false}
       INKWASH_API_KEY_FILE: ${INKWASH_API_KEY_FILE:+/run/secrets/inkwash_api_key}
@@ -25,8 +46,8 @@ services:
       HTTPS_PROXY: ${GATEWAY_HTTP_PROXY:-}
       http_proxy: ${GATEWAY_HTTP_PROXY:-}
       https_proxy: ${GATEWAY_HTTP_PROXY:-}
-      NO_PROXY: ${DEV_GATEWAY_NO_PROXY:-localhost,127.0.0.1,postgres,172.18.0.0/16,172.29.0.0/24}
-      no_proxy: ${DEV_GATEWAY_NO_PROXY:-localhost,127.0.0.1,postgres,172.18.0.0/16,172.29.0.0/24}
+      NO_PROXY: ${DEV_GATEWAY_NO_PROXY:-localhost,127.0.0.1,postgres,172.16.0.0/12}
+      no_proxy: ${DEV_GATEWAY_NO_PROXY:-localhost,127.0.0.1,postgres,172.16.0.0/12}
     volumes:
       - '${INKWASH_API_KEY_FILE:-./deploy/empty-secret}:/run/secrets/inkwash_api_key:ro'
     extra_hosts:
@@ -35,7 +56,6 @@ services:
       - '127.0.0.1:18391:18381'
     networks:
       - default
-      - app-network
     healthcheck:
       test:
         [
@@ -70,5 +90,6 @@ networks:
     ipam:
       config:
         - subnet: ${DEV_PROXY_SUBNET:-172.29.0.0/24}
-  app-network:
-    external: true
+
+volumes:
+  inkwash_pgdata_dev:

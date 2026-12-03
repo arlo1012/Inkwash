@@ -1,6 +1,24 @@
 name: inkwash
 
 services:
+  postgres:
+    container_name: inkwash-postgres
+    image: postgres:16-alpine
+    profiles:
+      - db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-inkwash}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_production}
+      POSTGRES_DB: ${POSTGRES_DB:-inkwash}
+    volumes:
+      - inkwash_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-inkwash} -d ${POSTGRES_DB:-inkwash}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   gateway:
     container_name: inkwash-gateway
     build:
@@ -19,8 +37,8 @@ services:
       HTTPS_PROXY: ${GATEWAY_HTTP_PROXY:-}
       http_proxy: ${GATEWAY_HTTP_PROXY:-}
       https_proxy: ${GATEWAY_HTTP_PROXY:-}
-      NO_PROXY: ${GATEWAY_NO_PROXY:-localhost,127.0.0.1,postgres,172.18.0.0/16,172.28.0.0/24}
-      no_proxy: ${GATEWAY_NO_PROXY:-localhost,127.0.0.1,postgres,172.18.0.0/16,172.28.0.0/24}
+      NO_PROXY: ${GATEWAY_NO_PROXY:-localhost,127.0.0.1,postgres,172.16.0.0/12}
+      no_proxy: ${GATEWAY_NO_PROXY:-localhost,127.0.0.1,postgres,172.16.0.0/12}
     volumes:
       - '${INKWASH_API_KEY_FILE:-./deploy/empty-secret}:/run/secrets/inkwash_api_key:ro'
     extra_hosts:
@@ -29,7 +47,6 @@ services:
       - '127.0.0.1:18381:18381'
     networks:
       - default
-      - app-network
     healthcheck:
       test:
         [
@@ -64,5 +81,6 @@ networks:
     ipam:
       config:
         - subnet: ${INKWASH_PROXY_SUBNET:-172.28.0.0/24}
-  app-network:
-    external: true
+
+volumes:
+  inkwash_pgdata:

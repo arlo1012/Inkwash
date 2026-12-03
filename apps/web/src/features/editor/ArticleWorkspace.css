@@ -1,8 +1,126 @@
 /* Styles used only by ArticleWorkspace.tsx. */
 
-@container topbar (max-width: 1080px) {
+@container topbar (max-width: 1180px) {
   .inkwash-topbar-meta {
     display: none;
+  }
+}
+
+/* ---------- Compact native editorial controls (toolbar / review bar / dock) ---------- */
+.inkwash-topbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.inkwash-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease,
+    border-color 110ms ease,
+    opacity 110ms ease;
+}
+
+.inkwash-act svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.inkwash-act:hover:not(:disabled),
+.inkwash-act[aria-expanded='true'] {
+  background: var(--color-background-muted);
+  color: var(--color-text-primary);
+}
+
+.inkwash-act[data-active='true'] {
+  background: color-mix(in srgb, var(--color-text-primary) 9%, transparent);
+  color: var(--color-text-primary);
+}
+
+.inkwash-act:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
+}
+
+.inkwash-act:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.inkwash-act[data-tone='primary'] {
+  padding: 0 8px;
+  background: var(--color-text-primary);
+  color: var(--color-background-surface);
+  border-color: transparent;
+}
+
+.inkwash-act[data-tone='primary']:hover:not(:disabled) {
+  background: var(--color-text-primary);
+  color: var(--color-background-surface);
+  opacity: 0.86;
+}
+
+.inkwash-act[data-tone='subtle'] {
+  padding: 0 7px;
+  background: var(--color-background-surface);
+  color: var(--color-text-primary);
+  border-color: color-mix(
+    in srgb,
+    var(--color-border-emphasized, var(--color-border)) 82%,
+    transparent
+  );
+}
+
+.inkwash-act[data-tone='subtle']:hover:not(:disabled) {
+  background: var(--color-background-muted);
+  border-color: var(--color-border-emphasized, var(--color-border));
+}
+
+.inkwash-act[data-icon-only='true'] {
+  width: 24px;
+  padding: 0;
+}
+
+.inkwash-act-spin {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  animation: inkwash-act-spin 0.7s linear infinite;
+}
+
+@keyframes inkwash-act-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inkwash-act-spin {
+    animation: none;
   }
 }
 
@@ -10,49 +128,116 @@
  * Scheme A: Pure Editorial Document Canvas + Unified Right Inspector Sidebar
  * ============================================================================ */
 .inkwash-review-strip {
-  min-block-size: 36px;
+  min-block-size: 30px;
   box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 0 20px;
+  gap: 8px;
+  padding: 2px 12px;
   border-bottom: 1px solid color-mix(in srgb, var(--color-border) 48%, transparent);
   background-color: var(--color-background-body);
   flex-shrink: 0;
-  /* Dock TabList's active underline cleanly onto the strip's bottom border. */
-  --_tab-indicator-bottom: -4px;
 }
 
 .inkwash-review-strip-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
 }
 
 .inkwash-review-label {
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--color-text-primary);
 }
 
 .inkwash-review-strip-right {
-  align-self: stretch;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-shrink: 0;
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
 }
 
+.inkwash-filter-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.inkwash-filter-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease;
+}
+
+.inkwash-filter-tab:hover {
+  background: var(--color-background-muted);
+  color: var(--color-text-primary);
+}
+
+.inkwash-filter-tab[data-active='true'] {
+  background: color-mix(in srgb, var(--color-text-primary) 9%, transparent);
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+
+.inkwash-filter-tab:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
+}
+
+.inkwash-filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  box-sizing: border-box;
+}
+
+.inkwash-strip-sep {
+  display: inline-block;
+  width: 0;
+  height: 13px;
+  border-inline-start: 1px solid
+    color-mix(in srgb, var(--color-border-emphasized, var(--color-border)) 80%, transparent);
+  margin-inline: 2px;
+  flex-shrink: 0;
+}
+
 @container workspace (max-width: 767px) {
   .inkwash-review-strip {
-    padding: 0 8px;
+    padding: 2px 8px;
   }
   .inkwash-review-strip-left {
     display: none;
@@ -83,18 +268,54 @@
 .inkwash-review-jumper {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
+}
+
+.inkwash-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease;
+}
+
+.inkwash-jump-btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+.inkwash-jump-btn:hover:not(:disabled) {
+  background: var(--color-background-muted);
+  color: var(--color-text-primary);
+}
+
+.inkwash-jump-btn:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
+}
+
+.inkwash-jump-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .inkwash-strip-jump-count {
-  min-width: 38px;
+  min-width: 26px;
   text-align: center;
   border: none;
   background: transparent;
-  padding: 2px 4px;
-  border-radius: 6px;
+  padding: 0 2px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   color: var(--color-text-secondary);
 }
@@ -122,7 +343,7 @@
 /* ---------- docked bottom action bar (selection / paragraph editing) ---------- */
 .inkwash-dock-bar {
   flex-shrink: 0;
-  min-block-size: 46px;
+  min-block-size: 38px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;

@@ -17,7 +17,7 @@
 }
 
 /* Collapse segmented switcher to a single compact dropdown inside narrow split panes */
-@container topbar (max-width: 720px) {
+@container topbar (max-width: 860px) {
   .inkwash-view-switcher-seg {
     display: none;
   }

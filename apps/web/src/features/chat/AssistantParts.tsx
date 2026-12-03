@@ -29,27 +29,49 @@ function useLookup(): ChatTurnLookup {
   return ctx;
 }
 
-/** Official ToolFallback with our tool names, plus a jump to the version the call created. */
+/** Official ToolFallback primitives with concise Chinese labels, status, and inline revision jump. */
 export const InkwashToolFallback: ToolCallMessagePartComponent = (props) => {
   const { toolsById, onInspectRevisionDiff } = useLookup();
   const record = toolsById.get(props.toolCallId);
   const label = TOOL_LABELS[props.toolName as ToolCallRecord['name']] ?? props.toolName;
-  const title = record?.summary ? `${label} · ${record.summary}` : label;
+  const statusOverride =
+    record?.status === 'awaiting_approval'
+      ? ('awaiting_approval' as const)
+      : record?.status === 'rejected'
+        ? ('rejected' as const)
+        : undefined;
+
   return (
-    <div>
-      <ToolFallback {...props} toolName={title} />
-      {record?.createdRevisionId && (
-        <Button
-          variant="ghost"
-          size="xs"
-          className="tw:text-muted-foreground tw:mb-1 tw:ms-1"
-          onClick={() => onInspectRevisionDiff(record.createdRevisionId!)}
-        >
-          <GitCompareArrowsIcon />
-          查看此版本对比
-        </Button>
-      )}
-    </div>
+    <ToolFallback.Root>
+      <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-1.5">
+        <ToolFallback.Trigger
+          toolName={label}
+          summary={record?.summary}
+          status={props.status}
+          statusOverride={statusOverride}
+          isError={props.isError}
+          responseDeliveryStatus={props.responseDeliveryStatus}
+          className="tw:flex-1"
+        />
+        {record?.createdRevisionId && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="tw:text-muted-foreground tw:hover:text-foreground tw:h-6 tw:shrink-0 tw:px-1.5 tw:text-xs"
+            onClick={() => onInspectRevisionDiff(record.createdRevisionId!)}
+          >
+            <GitCompareArrowsIcon className="tw:size-3" />
+            查看对比
+          </Button>
+        )}
+      </div>
+      <ToolFallback.Content>
+        <ToolFallback.Error status={props.status} />
+        <ToolFallback.Args argsText={props.argsText} />
+        <ToolFallback.Result result={props.result as unknown} />
+      </ToolFallback.Content>
+    </ToolFallback.Root>
   );
 };
 

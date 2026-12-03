@@ -32,6 +32,7 @@ import {
   type CallLogItem,
   type CheckinResponse,
   type CreditLedgerItem,
+  type CreditLedgerKind,
   type CreditsPolicySettings,
   type CreditsSummary,
   type GatewayCapabilities,
@@ -356,12 +357,30 @@ export function performDailyCheckin(turnstileToken?: string): Promise<CheckinRes
 }
 
 export function fetchAccountLedger(
-  limit = 30,
-  offset = 0,
-  signal?: AbortSignal,
+  limitOrParams?:
+    | number
+    | {
+        kind?: CreditLedgerKind;
+        limit?: number;
+        offset?: number;
+        signal?: AbortSignal;
+      },
+  offsetArg?: number,
+  signalArg?: AbortSignal,
 ): Promise<{ items: CreditLedgerItem[]; total: number }> {
+  const qs = new URLSearchParams();
+  let signal: AbortSignal | undefined = signalArg;
+  if (typeof limitOrParams === 'number' || limitOrParams === undefined) {
+    qs.set('limit', String(limitOrParams ?? 30));
+    qs.set('offset', String(offsetArg ?? 0));
+  } else {
+    if (limitOrParams.kind) qs.set('kind', limitOrParams.kind);
+    qs.set('limit', String(limitOrParams.limit ?? 30));
+    qs.set('offset', String(limitOrParams.offset ?? 0));
+    signal = limitOrParams.signal;
+  }
   return requestGateway(
-    `/api/account/ledger?limit=${limit}&offset=${offset}`,
+    `/api/account/ledger?${qs.toString()}`,
     z.object({ items: z.array(CreditLedgerItemSchema), total: z.number().int() }),
     { signal },
   );

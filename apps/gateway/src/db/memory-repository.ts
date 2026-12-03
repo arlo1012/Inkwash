@@ -8,6 +8,7 @@ import type {
   CallLogItem,
   CheckinResponse,
   CreditLedgerItem,
+  CreditLedgerKind,
   CreditsPolicySettings,
   CreditsSummary,
   SensitiveWordCreate,
@@ -503,13 +504,40 @@ export class MemoryGatewayRepository implements GatewayRepository {
     return Promise.resolve({ balanceAfter: nextBalance });
   }
 
-  listLedger(userId: string, limit = 30, offset = 0): Promise<PagedResult<CreditLedgerItem>> {
-    const filtered = this.ledger.filter((item) => item.userId === userId);
+  listLedger(
+    userId: string,
+    limit = 30,
+    offset = 0,
+    kind?: CreditLedgerKind,
+  ): Promise<PagedResult<CreditLedgerItem>> {
+    const filtered = this.ledger.filter(
+      (item) => item.userId === userId && (!kind || item.kind === kind),
+    );
     const safeLimit = Math.min(100, Math.max(1, limit));
     const safeOffset = Math.max(0, offset);
+    const page = filtered.slice(safeOffset, safeOffset + safeLimit).map((item) => {
+      if (item.refType === 'call_log' && item.refId) {
+        const matchedLog = this.logs.find((log) => String(log.id) === item.refId);
+        if (matchedLog) {
+          return {
+            ...item,
+            callLog: {
+              id: matchedLog.id,
+              operation: matchedLog.operation,
+              modelId: matchedLog.modelId,
+              modelName: matchedLog.modelName,
+              status: matchedLog.status,
+              totalTokens: matchedLog.totalTokens,
+              elapsedMs: matchedLog.elapsedMs,
+            },
+          };
+        }
+      }
+      return { ...item, callLog: null };
+    });
     return Promise.resolve({
       total: filtered.length,
-      items: filtered.slice(safeOffset, safeOffset + safeLimit),
+      items: page,
     });
   }
 

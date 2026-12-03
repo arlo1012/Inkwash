@@ -18,7 +18,7 @@ describe('href security helpers (SEC-07)', () => {
 
     it('allows safe http(s), mailto, and genuine relative paths', () => {
       expect(safeHref('https://example.com/docs?x=1')).toBe('https://example.com/docs?x=1');
-      expect(safeHref('http://127.0.0.1:8317/v1')).toBe('http://127.0.0.1:8317/v1');
+      expect(safeHref('http://127.0.0.1:8080/v1')).toBe('http://127.0.0.1:8080/v1');
       expect(safeHref('mailto:support@example.com')).toBe('mailto:support@example.com');
       expect(safeHref('/docs/guide')).toBe('/docs/guide');
       expect(safeHref('#section-2')).toBe('#section-2');

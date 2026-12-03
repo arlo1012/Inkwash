@@ -1,4 +1,4 @@
-/* Styles used only by WorkspaceSideNav and its two-parent (项目 / 更多) ChatGPT-style tree. */
+/* Styles used only by WorkspaceSideNav and its two-parent (项目 / 更多) tree. */
 
 /* ============================================================================
  * Top controls (lightweight quick de-AI row + compact search)
@@ -9,6 +9,7 @@
   gap: 10px;
   min-width: 0;
   width: 100%;
+  align-self: stretch;
 }
 
 .inkwash-sidebar-top {
@@ -16,6 +17,7 @@
   flex-direction: column;
   gap: 6px;
   padding-block: 2px;
+  width: 100%;
 }
 
 .inkwash-nav-action-row {
@@ -100,17 +102,29 @@
   align-items: center;
   justify-content: space-between;
   gap: 4px;
+  width: 100%;
   min-width: 0;
   min-block-size: var(--inkwash-target-size, 28px);
   padding-inline: 2px;
+  border-radius: var(--radius-element);
+  box-sizing: border-box;
+  transition: background-color var(--duration-fast, 125ms) ease-out;
+}
+
+@media (hover: hover) {
+  .inkwash-parent-header:hover {
+    background-color: var(--color-overlay-hover);
+  }
 }
 
 .inkwash-parent-toggle {
   flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
   min-block-size: var(--inkwash-target-size, 28px);
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 5px;
   padding: 0 6px;
   border: 0;
@@ -122,6 +136,7 @@
   font-weight: 600;
   line-height: 1.3;
   text-align: start;
+  box-sizing: border-box;
   cursor: pointer;
   transition:
     background-color var(--duration-fast, 125ms) ease-out,
@@ -129,8 +144,8 @@
 }
 
 @media (hover: hover) {
+  .inkwash-parent-header:hover .inkwash-parent-toggle,
   .inkwash-parent-toggle:hover {
-    background-color: var(--color-overlay-hover);
     color: var(--color-text-primary);
   }
 }
@@ -215,35 +230,64 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
+  width: 100%;
   min-width: 0;
   margin-bottom: 4px;
 }
 
 .inkwash-date-toggle {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 4px;
-  align-self: flex-start;
-  min-block-size: 24px;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-block-size: max(26px, var(--inkwash-target-size, 26px));
   padding: 2px 8px;
   border: 0;
-  border-radius: var(--radius-inner);
+  border-radius: var(--radius-element);
   background: transparent;
   color: var(--color-text-secondary);
-  opacity: 0.78;
+  opacity: 0.82;
   font-family: inherit;
   font-size: 12px;
   font-weight: 500;
   line-height: 1.3;
+  text-align: start;
+  box-sizing: border-box;
   cursor: pointer;
   transition:
     background-color var(--duration-fast, 125ms) ease-out,
+    color var(--duration-fast, 125ms) ease-out,
     opacity var(--duration-fast, 125ms) ease-out;
+}
+
+.inkwash-date-toggle-main {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.inkwash-date-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inkwash-date-count {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.65;
 }
 
 @media (hover: hover) {
   .inkwash-date-toggle:hover {
     background-color: var(--color-overlay-hover);
+    color: var(--color-text-primary);
     opacity: 1;
   }
 }
@@ -341,6 +385,7 @@
 
 .inkwash-group-toggle {
   flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
   min-block-size: max(30px, var(--inkwash-target-size, 28px));
   display: flex;
@@ -464,7 +509,7 @@
 }
 
 /* ============================================================================
- * Minimal minimal sidebar style item row
+ * Minimal sidebar item row
  * ============================================================================ */
 .inkwash-project-row {
   display: flex;

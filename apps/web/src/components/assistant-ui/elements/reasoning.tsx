@@ -24,12 +24,12 @@ export const ANIMATION_DURATION = 200;
 
 const ReasoningPreviewContext = createContext(false);
 
-const reasoningVariants = cva("tw:aui-reasoning-root tw:mb-4 tw:w-full", {
+const reasoningVariants = cva("tw:aui-reasoning-root tw:w-full", {
   variants: {
     variant: {
-      outline: "tw:rounded-lg tw:border tw:px-3 tw:py-2",
-      ghost: "tw:",
-      muted: "tw:bg-muted/50 tw:rounded-lg tw:px-3 tw:py-2",
+      outline: "tw:mb-2 tw:rounded-lg tw:border tw:px-3 tw:py-2",
+      ghost: "",
+      muted: "tw:bg-muted/50 tw:mb-2 tw:rounded-lg tw:px-3 tw:py-2",
     },
   },
   defaultVariants: {
@@ -173,7 +173,7 @@ function ReasoningFade({
 function ReasoningTrigger({
   active,
   duration,
-  label = "思考过程",
+  label,
   className,
   ...props
 }: Omit<React.ComponentProps<typeof CollapsibleTrigger>, "children"> & {
@@ -181,20 +181,34 @@ function ReasoningTrigger({
   duration?: number | undefined;
   label?: ReactNode;
 }) {
-  const durationText = duration ? ` (${duration}s)` : "";
+  const defaultLabel = active
+    ? "正在思考"
+    : duration !== undefined && duration >= 1
+      ? `已思考 ${duration}s`
+      : "思考过程";
+  const displayLabel =
+    label !== undefined
+      ? duration !== undefined && duration >= 1
+        ? (
+            <>
+              {label} ({duration}s)
+            </>
+          )
+        : label
+      : defaultLabel;
 
   return (
     <CollapsibleTrigger
       data-slot="reasoning-trigger"
       className={cn(
-        "tw:aui-reasoning-trigger tw:group/trigger tw:text-muted-foreground tw:hover:text-foreground tw:flex tw:max-w-[75%] tw:origin-left tw:items-center tw:gap-2 tw:py-1.5 tw:text-sm tw:transition-[color,scale] tw:active:scale-[0.98]",
+        "tw:aui-reasoning-trigger tw:group/trigger tw:text-muted-foreground tw:hover:text-foreground tw:flex tw:max-w-full tw:origin-left tw:items-center tw:gap-1.5 tw:py-1 tw:text-xs tw:transition-[color,scale] tw:active:scale-[0.98]",
         className,
       )}
       {...props}
     >
       <BrainIcon
         data-slot="reasoning-trigger-icon"
-        className="tw:aui-reasoning-trigger-icon tw:size-4 tw:shrink-0"
+        className="tw:aui-reasoning-trigger-icon tw:size-3.5 tw:shrink-0"
       />
       <span
         data-slot="reasoning-trigger-label"
@@ -203,13 +217,12 @@ function ReasoningTrigger({
           active && "tw:shimmer tw:motion-reduce:animate-none",
         )}
       >
-        {label}
-        {durationText}
+        {displayLabel}
       </span>
       <ChevronDownIcon
         data-slot="reasoning-trigger-chevron"
         className={cn(
-          "tw:aui-reasoning-trigger-chevron tw:mt-0.5 tw:size-4 tw:shrink-0",
+          "tw:aui-reasoning-trigger-chevron tw:size-3.5 tw:shrink-0",
           "tw:transition-transform tw:duration-(--animation-duration) tw:ease-[cubic-bezier(0.32,0.72,0,1)] tw:motion-reduce:transition-none",
           "tw:-rotate-90",
           "tw:group-data-open/trigger:rotate-0",
@@ -307,7 +320,7 @@ function ReasoningText({
       ref={scrollRef}
       data-slot="reasoning-text"
       className={cn(
-        "tw:aui-reasoning-text tw:relative tw:z-0 tw:max-h-64 tw:overflow-y-auto tw:ps-6 tw:pt-2 tw:pb-2 tw:leading-relaxed tw:text-pretty",
+        "tw:aui-reasoning-text tw:border-border/70 tw:relative tw:z-0 tw:ms-1.5 tw:max-h-56 tw:overflow-y-auto tw:border-l tw:ps-3 tw:pt-1 tw:pb-1.5 tw:text-xs tw:leading-relaxed tw:text-pretty",
         "tw:transform-gpu tw:transition-[transform,opacity] tw:ease-[cubic-bezier(0.32,0.72,0,1)]",
         "tw:motion-reduce:animate-none",
         "tw:group-data-open/collapsible-content:animate-in",
@@ -324,7 +337,7 @@ function ReasoningText({
       )}
       {...props}
     >
-      <div ref={contentRef} className="tw:aui-reasoning-text-content tw:space-y-4">
+      <div ref={contentRef} className="tw:aui-reasoning-text-content tw:space-y-2">
         {children}
       </div>
     </div>

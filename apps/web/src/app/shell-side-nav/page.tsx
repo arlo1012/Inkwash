@@ -45,9 +45,17 @@ import {
 import { RightInspectorPane } from '../../features/workspace/components/RightInspectorPane';
 import { NewProjectDialog } from '../../features/workspace/components/NewProjectDialog';
 import { WorkspaceViewSwitcher } from '../../features/workspace/components/WorkspaceViewSwitcher';
+import {
+  PersonalAccountPane,
+  type PersonalConsoleView,
+} from '../../features/admin/UserConsoleSections';
 import BusinessSettingsDialog from '../settings-dialog/page';
 import type { SettingsPanelId } from '../settings-dialog/registry';
-import { WorkspaceSideNav, type WorkspaceSection } from './WorkspaceSideNav';
+import {
+  WorkspaceSideNav,
+  type SidebarActiveView,
+  type WorkspaceSection,
+} from './WorkspaceSideNav';
 import { RenameProjectDialog } from './RenameProjectDialog';
 import { DiskSyncBanner, DiskSyncControl, hasInlineDiskSyncControl } from './DiskSyncBar';
 import './page.css';
@@ -57,6 +65,7 @@ export interface ShellSideNavWorkbenchProps {
   themeMode: 'light' | 'dark' | 'system';
   onChangeThemeMode: (mode: 'light' | 'dark' | 'system') => void;
   onRequireLogin: () => void;
+  onOpenLanding?: () => void;
   onCapabilitiesRefresh: () => Promise<void>;
   onOpenAdmin?: () => void;
 }
@@ -69,6 +78,7 @@ export default function ShellSideNavWorkbench({
   themeMode,
   onChangeThemeMode,
   onRequireLogin,
+  onOpenLanding,
   onCapabilitiesRefresh,
   onOpenAdmin,
 }: ShellSideNavWorkbenchProps) {
@@ -76,6 +86,7 @@ export default function ShellSideNavWorkbench({
   const confirmDialog = useImperativeAlertDialog();
 
   const store = useWorkspaceStore(themeMode);
+  const [activeView, setActiveView] = useState<SidebarActiveView>('workspace');
   const [section, setSection] = useState<WorkspaceSection>('article');
   const [mobileTab, setMobileTab] = useState<MobileTab>('article');
   const handleSelectSection = useCallback((next: WorkspaceSection) => {
@@ -154,8 +165,12 @@ export default function ShellSideNavWorkbench({
           return '请先登录后再使用该服务';
         }
         if (err.status === 402 || err.code === 'INSUFFICIENT_CREDITS') {
-          openSettings('account');
-          return err.message || '积分不足，请先前往账号设置签到或联系管理员充值';
+          if (capabilities.user) {
+            setActiveView('credits');
+          } else {
+            openSettings('account');
+          }
+          return err.message || '积分不足，请先前往「额度与签到」签到或联系管理员充值';
         }
         if (err.status === 403 && err.code === 'ACCOUNT_DISABLED') {
           return '当前账号已被禁用，请联系管理员';
@@ -163,7 +178,7 @@ export default function ShellSideNavWorkbench({
       }
       return err instanceof Error ? err.message : String(err);
     },
-    [onRequireLogin, openSettings],
+    [capabilities.user, onRequireLogin, openSettings],
   );
 
   const effectiveSelectedModelId =
@@ -177,6 +192,9 @@ export default function ShellSideNavWorkbench({
     setCompareBaseId: store.setCompareBaseId,
     setCompareTargetId: store.setCompareTargetId,
     selectedModelId: effectiveSelectedModelId,
+    authRequired: capabilities.authRequired,
+    isAuthenticated: Boolean(capabilities.user),
+    onRequireLogin,
     onBillingChanged: () => {
       void onCapabilitiesRefresh();
     },
@@ -687,6 +705,7 @@ export default function ShellSideNavWorkbench({
           <WorkspaceSideNav
             projects={store.projectMetas}
             activeProjectId={activeMeta.id}
+            activeView={capabilities.user ? activeView : 'workspace'}
             capabilities={capabilities}
             groups={store.projectGroups}
             groupMap={store.projectGroupMap}
@@ -705,6 +724,7 @@ export default function ShellSideNavWorkbench({
             onNewQuickDoc={() => {
               guardNavigation(() => {
                 void store.createManualProject('未命名文稿', '').then(() => {
+                  setActiveView('workspace');
                   setSection('article');
                 });
               });
@@ -716,13 +736,18 @@ export default function ShellSideNavWorkbench({
                 ).length;
                 void store.createManualProject(`会话 ${existingCount + 1}`, '').then((created) => {
                   store.moveProjectToGroup(created.id, groupId);
+                  setActiveView('workspace');
                   setSection('article');
                 });
               });
             }}
             onSwitchProject={(id) => {
-              if (id === activeMeta.id) return;
+              if (id === activeMeta.id) {
+                setActiveView('workspace');
+                return;
+              }
               guardNavigation(() => {
+                setActiveView('workspace');
                 void store.switchProject(id);
               });
             }}
@@ -740,6 +765,14 @@ export default function ShellSideNavWorkbench({
                 remove();
               }
             }}
+            onSelectPersonalView={(nextView: PersonalConsoleView) => setActiveView(nextView)}
+            onClickBrand={() => {
+              if (capabilities.user) {
+                setActiveView('workspace');
+              } else {
+                onOpenLanding?.();
+              }
+            }}
             onOpenSettings={openSettings}
             onRequireLogin={onRequireLogin}
             onOpenAdmin={onOpenAdmin ? () => guardNavigation(() => onOpenAdmin()) : undefined}
@@ -747,271 +780,304 @@ export default function ShellSideNavWorkbench({
         }
       >
         <div className="inkwash-shell-main">
-          <div className="inkwash-shell-body">
-            {/* Folder Project File Tree on the LEFT of the content area */}
-            {isFolderProject && (
-              <>
-                <div
-                  className="inkwash-tree-desktop-slot"
-                  style={{ '--inkwash-tree-width': `${treeResize.size}px` } as CSSProperties}
-                >
-                  {renderFileTree()}
-                </div>
-                <span className="inkwash-tree-desktop-slot-handle">
-                  <ResizeHandle
-                    direction="horizontal"
-                    resizable={treeResize.props}
-                    pillPlacement="end"
-                    label="调整文件树宽度"
-                    className="inkwash-resize-handle"
-                  />
-                </span>
-              </>
-            )}
-
-            {/* Center Workspace Canvas */}
-            <section
-              className={`inkwash-main-pane ${mobileTab !== 'chat' ? 'inkwash-mobile-visible' : 'inkwash-mobile-hidden'}`}
-              aria-label="主工作区"
-            >
-              {isArticleView && activeDoc && headRevision ? (
-                <ArticleWorkspace
-                  key={activeDoc.id}
-                  activeSection={section}
-                  onSelectSection={handleSelectSection}
-                  revision={headRevision}
-                  versionTag={headVersionTag}
-                  policy={effectivePolicy}
-                  windowThreshold={effectivePolicy.skipThresholdWindowMax}
-                  isBusy={isLocked}
-                  busyLabel={agent.isAgentRunning ? '助手正在处理' : engine.busyLabel}
-                  docTitle={activeDoc.title}
-                  isFolderProject={isFolderProject}
-                  isInspectorOpen={isInspectorOpen}
-                  review={review}
-                  fullDocDraft={activeFullDocDraft}
-                  onFullDocDraftChange={(next) => setActiveFullDocDraft(activeDoc.id, next)}
-                  diskSyncControl={diskSyncControl}
-                  diskSyncBar={diskSyncBanner}
-                  onOpenTreeDrawer={() => setIsTreeDrawerOpen(true)}
-                  onToggleInspector={() => setIsInspectorOpen((v) => !v)}
-                  onChangePolicy={(nextPolicy) =>
-                    store.updatePolicy(
-                      nextPolicy,
-                      isFolderProject && activeDoc?.hasPolicyOverride ? 'file' : 'project',
-                    )
-                  }
-                  onOpenPolicySettings={() => openSettings('policy')}
-                  onSaveEdit={handleCommitEdit}
-                  onFormatText={handleFormatText}
-                  onScanNow={handleScanNow}
-                  onRewriteViaEngine={handleRewriteViaEngine}
-                />
-              ) : (
-                <>
-                  <Toolbar
-                    label="工作区标题栏"
-                    className="inkwash-pane-topbar"
-                    startContent={
-                      <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
-                        {isFolderProject && (
-                          <span className="inkwash-tree-mobile-trigger">
-                            <Button
-                              label="目录"
-                              variant="secondary"
-                              icon={<Icon icon={FolderOpenIcon} size="sm" />}
-                              onClick={() => setIsTreeDrawerOpen(true)}
-                            />
-                          </span>
-                        )}
-                        <Text type="body" weight="semibold" maxLines={1} style={{ minWidth: 0 }}>
-                          {activeDoc ? activeDoc.title : activeMeta.title}
-                        </Text>
-                        <span
-                          className="inkwash-toolbar-sep"
-                          role="separator"
-                          aria-orientation="vertical"
-                        />
-                        <WorkspaceViewSwitcher
-                          activeSection={section}
-                          onSelectSection={handleSelectSection}
-                        />
-                      </HStack>
-                    }
-                    endContent={
-                      <HStack gap={1} vAlign="center" style={{ flexShrink: 0 }}>
-                        {diskSyncControl}
-                        <span className="inkwash-desktop-only">
-                          <Button
-                            label={isInspectorOpen ? '收起侧栏' : '展开侧栏'}
-                            size="sm"
-                            variant="ghost"
-                            icon={<Icon icon={ViewColumnsIcon} size="sm" />}
-                            onClick={() => setIsInspectorOpen((v) => !v)}
-                          />
-                        </span>
-                      </HStack>
-                    }
-                  />
-
-                  {diskSyncBanner}
-
-                  {!activeDoc || !headRevision ? (
-                    <div className="inkwash-scroll-area">
-                      <EmptyState
-                        icon={<Icon icon={FolderOpenIcon} size="lg" />}
-                        title="请从左侧目录选择一个文件"
-                        description="每个文件的对话记录、修改历史与收敛趋势均严格独立，互不干扰。"
-                        actions={
-                          isFolderProject ? (
-                            <Button
-                              label="打开目录树"
-                              variant="secondary"
-                              onClick={() => setIsTreeDrawerOpen(true)}
-                            />
-                          ) : undefined
-                        }
-                      />
+          {capabilities.user && activeView !== 'workspace' ? (
+            <div className="inkwash-shell-body">
+              <PersonalAccountPane
+                view={activeView}
+                capabilities={capabilities}
+                onChangeView={setActiveView}
+                onBackToWorkspace={() => setActiveView('workspace')}
+                onCapabilitiesRefresh={onCapabilitiesRefresh}
+              />
+            </div>
+          ) : (
+            <>
+              <div className="inkwash-shell-body">
+                {/* Folder Project File Tree on the LEFT of the content area */}
+                {isFolderProject && (
+                  <>
+                    <div
+                      className="inkwash-tree-desktop-slot"
+                      style={{ '--inkwash-tree-width': `${treeResize.size}px` } as CSSProperties}
+                    >
+                      {renderFileTree()}
                     </div>
+                    <span className="inkwash-tree-desktop-slot-handle">
+                      <ResizeHandle
+                        direction="horizontal"
+                        resizable={treeResize.props}
+                        pillPlacement="end"
+                        label="调整文件树宽度"
+                        className="inkwash-resize-handle"
+                      />
+                    </span>
+                  </>
+                )}
+
+                {/* Center Workspace Canvas */}
+                <section
+                  className={`inkwash-main-pane ${mobileTab !== 'chat' ? 'inkwash-mobile-visible' : 'inkwash-mobile-hidden'}`}
+                  aria-label="主工作区"
+                >
+                  {isArticleView && activeDoc && headRevision ? (
+                    <ArticleWorkspace
+                      key={activeDoc.id}
+                      activeSection={section}
+                      onSelectSection={handleSelectSection}
+                      revision={headRevision}
+                      versionTag={headVersionTag}
+                      policy={effectivePolicy}
+                      windowThreshold={effectivePolicy.skipThresholdWindowMax}
+                      isBusy={isLocked}
+                      busyLabel={agent.isAgentRunning ? '助手正在处理' : engine.busyLabel}
+                      docTitle={activeDoc.title}
+                      isFolderProject={isFolderProject}
+                      isInspectorOpen={isInspectorOpen}
+                      review={review}
+                      fullDocDraft={activeFullDocDraft}
+                      onFullDocDraftChange={(next) => setActiveFullDocDraft(activeDoc.id, next)}
+                      diskSyncControl={diskSyncControl}
+                      diskSyncBar={diskSyncBanner}
+                      onOpenTreeDrawer={() => setIsTreeDrawerOpen(true)}
+                      onToggleInspector={() => setIsInspectorOpen((v) => !v)}
+                      onChangePolicy={(nextPolicy) =>
+                        store.updatePolicy(
+                          nextPolicy,
+                          isFolderProject && activeDoc?.hasPolicyOverride ? 'file' : 'project',
+                        )
+                      }
+                      onOpenPolicySettings={() => openSettings('policy')}
+                      onSaveEdit={handleCommitEdit}
+                      onFormatText={handleFormatText}
+                      onScanNow={handleScanNow}
+                      onRewriteViaEngine={handleRewriteViaEngine}
+                    />
                   ) : (
                     <>
-                      {section === 'diff' && (
-                        <DiffViewer
-                          project={activeDoc}
-                          baseRevisionId={store.compareBaseId}
-                          targetRevisionId={store.compareTargetId}
-                          diskContent={store.fs.diskContent}
-                          isBusy={isLocked}
-                          onChangeCompare={(baseId, targetId) => {
-                            store.setCompareBaseId(baseId);
-                            store.setCompareTargetId(targetId);
-                          }}
-                          onRevertHunk={(revertedContent, label) => {
-                            if (isLocked) return;
-                            const res = store.commitUserEdit(revertedContent, label, 'hunk-revert');
-                            if (!res) return;
-                            void res.saved.then((ok) => {
-                              if (!ok) return;
-                              if (store.autoRescan.afterManualEdit) {
-                                rescanAfterChange(`已完成${label}`);
-                                return;
-                              }
-                              showToast({ body: `已完成${label}`, uniqueID: 'hunk-revert' });
-                            });
-                          }}
-                        />
-                      )}
+                      <Toolbar
+                        label="工作区标题栏"
+                        className="inkwash-pane-topbar"
+                        startContent={
+                          <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
+                            {isFolderProject && (
+                              <span className="inkwash-tree-mobile-trigger">
+                                <Button
+                                  label="目录"
+                                  variant="secondary"
+                                  icon={<Icon icon={FolderOpenIcon} size="sm" />}
+                                  onClick={() => setIsTreeDrawerOpen(true)}
+                                />
+                              </span>
+                            )}
+                            <Text
+                              type="body"
+                              weight="semibold"
+                              maxLines={1}
+                              style={{ minWidth: 0 }}
+                            >
+                              {activeDoc ? activeDoc.title : activeMeta.title}
+                            </Text>
+                            <span
+                              className="inkwash-toolbar-sep"
+                              role="separator"
+                              aria-orientation="vertical"
+                            />
+                            <WorkspaceViewSwitcher
+                              activeSection={section}
+                              onSelectSection={handleSelectSection}
+                            />
+                          </HStack>
+                        }
+                        endContent={
+                          <HStack gap={1} vAlign="center" style={{ flexShrink: 0 }}>
+                            {diskSyncControl}
+                            <span className="inkwash-desktop-only">
+                              <Button
+                                label={isInspectorOpen ? '收起侧栏' : '展开侧栏'}
+                                size="sm"
+                                variant="ghost"
+                                icon={<Icon icon={ViewColumnsIcon} size="sm" />}
+                                onClick={() => setIsInspectorOpen((v) => !v)}
+                              />
+                            </span>
+                          </HStack>
+                        }
+                      />
 
-                      {section === 'history' && (
-                        <CommitGraphPanel
-                          project={activeDoc}
-                          isBusy={isLocked}
-                          onRestoreRevision={(revId) => {
-                            if (isLocked) return;
-                            const tag = formatVersionTag({ id: revId }, versionMap);
-                            store.checkout(revId);
-                            showToast({ body: `已恢复当前正文至 ${tag}`, uniqueID: 'restore-ver' });
-                            setSection('article');
-                            if (isMobileViewport) setMobileTab('article');
-                          }}
-                          onSelectCompare={(baseId, targetId) => {
-                            store.setCompareBaseId(baseId);
-                            store.setCompareTargetId(targetId);
-                            setSection('diff');
-                            if (isMobileViewport) setMobileTab('diff');
-                          }}
-                          onImportProjectBundle={(imported) => {
-                            guardNavigation(() => {
-                              void store.importBundle(imported).then((res) => {
-                                showToast({ body: res.message, uniqueID: 'import-res' });
-                              });
-                            });
-                          }}
-                          onRevertHunk={(revertedContent, label) => {
-                            if (isLocked) return;
-                            const res = store.commitUserEdit(revertedContent, label, 'hunk-revert');
-                            if (!res) return;
-                            void res.saved.then((ok) => {
-                              if (!ok) return;
-                              if (store.autoRescan.afterManualEdit) {
-                                rescanAfterChange(`已完成${label}`);
-                                return;
-                              }
-                              showToast({ body: `已完成${label}`, uniqueID: 'hunk-revert-log' });
-                            });
-                          }}
-                        />
-                      )}
+                      {diskSyncBanner}
 
-                      {section === 'diagnostics' && (
-                        <DiagnosticsDashboard
-                          project={activeDoc}
-                          isFolderProject={isFolderProject}
-                          sharedEntities={activeMeta.sharedEntities}
-                          fileEntities={activeDoc.fileEntities}
-                          onUpdateEntities={store.updateKnownEntities}
-                        />
+                      {!activeDoc || !headRevision ? (
+                        <div className="inkwash-scroll-area">
+                          <EmptyState
+                            icon={<Icon icon={FolderOpenIcon} size="lg" />}
+                            title="请从左侧目录选择一个文件"
+                            description="每个文件的对话记录、修改历史与收敛趋势均严格独立，互不干扰。"
+                            actions={
+                              isFolderProject ? (
+                                <Button
+                                  label="打开目录树"
+                                  variant="secondary"
+                                  onClick={() => setIsTreeDrawerOpen(true)}
+                                />
+                              ) : undefined
+                            }
+                          />
+                        </div>
+                      ) : (
+                        <>
+                          {section === 'diff' && (
+                            <DiffViewer
+                              project={activeDoc}
+                              baseRevisionId={store.compareBaseId}
+                              targetRevisionId={store.compareTargetId}
+                              diskContent={store.fs.diskContent}
+                              isBusy={isLocked}
+                              onChangeCompare={(baseId, targetId) => {
+                                store.setCompareBaseId(baseId);
+                                store.setCompareTargetId(targetId);
+                              }}
+                              onRevertHunk={(revertedContent, label) => {
+                                if (isLocked) return;
+                                const res = store.commitUserEdit(
+                                  revertedContent,
+                                  label,
+                                  'hunk-revert',
+                                );
+                                if (!res) return;
+                                void res.saved.then((ok) => {
+                                  if (!ok) return;
+                                  if (store.autoRescan.afterManualEdit) {
+                                    rescanAfterChange(`已完成${label}`);
+                                    return;
+                                  }
+                                  showToast({ body: `已完成${label}`, uniqueID: 'hunk-revert' });
+                                });
+                              }}
+                            />
+                          )}
+
+                          {section === 'history' && (
+                            <CommitGraphPanel
+                              project={activeDoc}
+                              isBusy={isLocked}
+                              onRestoreRevision={(revId) => {
+                                if (isLocked) return;
+                                const tag = formatVersionTag({ id: revId }, versionMap);
+                                store.checkout(revId);
+                                showToast({
+                                  body: `已恢复当前正文至 ${tag}`,
+                                  uniqueID: 'restore-ver',
+                                });
+                                setSection('article');
+                                if (isMobileViewport) setMobileTab('article');
+                              }}
+                              onSelectCompare={(baseId, targetId) => {
+                                store.setCompareBaseId(baseId);
+                                store.setCompareTargetId(targetId);
+                                setSection('diff');
+                                if (isMobileViewport) setMobileTab('diff');
+                              }}
+                              onImportProjectBundle={(imported) => {
+                                guardNavigation(() => {
+                                  void store.importBundle(imported).then((res) => {
+                                    showToast({ body: res.message, uniqueID: 'import-res' });
+                                  });
+                                });
+                              }}
+                              onRevertHunk={(revertedContent, label) => {
+                                if (isLocked) return;
+                                const res = store.commitUserEdit(
+                                  revertedContent,
+                                  label,
+                                  'hunk-revert',
+                                );
+                                if (!res) return;
+                                void res.saved.then((ok) => {
+                                  if (!ok) return;
+                                  if (store.autoRescan.afterManualEdit) {
+                                    rescanAfterChange(`已完成${label}`);
+                                    return;
+                                  }
+                                  showToast({
+                                    body: `已完成${label}`,
+                                    uniqueID: 'hunk-revert-log',
+                                  });
+                                });
+                              }}
+                            />
+                          )}
+
+                          {section === 'diagnostics' && (
+                            <DiagnosticsDashboard
+                              project={activeDoc}
+                              isFolderProject={isFolderProject}
+                              sharedEntities={activeMeta.sharedEntities}
+                              fileEntities={activeDoc.fileEntities}
+                              onUpdateEntities={store.updateKnownEntities}
+                            />
+                          )}
+                        </>
                       )}
                     </>
                   )}
-                </>
-              )}
-            </section>
+                </section>
 
-            {/* Right sidebar: AI assistant (review lives in the page margin) */}
-            {isInspectorOpen && (
-              <ResizeHandle
-                direction="horizontal"
-                resizable={activeResize.props}
-                isReversed
-                pillPlacement="start"
-                label="调整右侧栏宽度"
-                className="inkwash-resize-handle"
-              />
-            )}
+                {/* Right sidebar: AI assistant (review lives in the page margin) */}
+                {isInspectorOpen && (
+                  <ResizeHandle
+                    direction="horizontal"
+                    resizable={activeResize.props}
+                    isReversed
+                    pillPlacement="start"
+                    label="调整右侧栏宽度"
+                    className="inkwash-resize-handle"
+                  />
+                )}
 
-            {(isInspectorOpen || isMobileViewport) && (
-              <aside
-                className={`inkwash-inspector-pane ${mobileTab === 'chat' ? 'inkwash-mobile-visible' : 'inkwash-mobile-hidden'}`}
-                style={inspectorWidthVar(activeResize.size)}
-                aria-label="助手"
-              >
-                <RightInspectorPane
-                  isAgentRunning={agent.isAgentRunning}
-                  threadTitle={activeThread.title}
-                  threadCount={store.chatBook.threads.length}
-                  isHistoryOpen={isChatHistoryOpen}
-                  onToggleHistory={() => setIsChatHistoryOpen((v) => !v)}
-                  onNewThread={() => {
-                    store.newChatThread();
-                    setIsChatHistoryOpen(false);
-                    setChatFocusToken((t) => t + 1);
-                  }}
-                  onClose={() => setIsInspectorOpen(false)}
-                >
-                  {chatPanelNode}
-                </RightInspectorPane>
-              </aside>
-            )}
-          </div>
+                {(isInspectorOpen || isMobileViewport) && (
+                  <aside
+                    className={`inkwash-inspector-pane ${mobileTab === 'chat' ? 'inkwash-mobile-visible' : 'inkwash-mobile-hidden'}`}
+                    style={inspectorWidthVar(activeResize.size)}
+                    aria-label="助手"
+                  >
+                    <RightInspectorPane
+                      isAgentRunning={agent.isAgentRunning}
+                      threadTitle={activeThread.title}
+                      threadCount={store.chatBook.threads.length}
+                      isHistoryOpen={isChatHistoryOpen}
+                      onToggleHistory={() => setIsChatHistoryOpen((v) => !v)}
+                      onNewThread={() => {
+                        store.newChatThread();
+                        setIsChatHistoryOpen(false);
+                        setChatFocusToken((t) => t + 1);
+                      }}
+                      onClose={() => setIsInspectorOpen(false)}
+                    >
+                      {chatPanelNode}
+                    </RightInspectorPane>
+                  </aside>
+                )}
+              </div>
 
-          <MobileBottomNav
-            activeTab={mobileTab}
-            onSelectTab={(tab) => {
-              if (tab === mobileTab) return;
-              if (tab === 'diff' || tab === 'history') {
-                confirmDiscardUnsaved(() => {
+              <MobileBottomNav
+                activeTab={mobileTab}
+                onSelectTab={(tab) => {
+                  if (tab === mobileTab) return;
+                  if (tab === 'diff' || tab === 'history') {
+                    confirmDiscardUnsaved(() => {
+                      setMobileTab(tab);
+                      setSection(tab);
+                    });
+                    return;
+                  }
                   setMobileTab(tab);
-                  setSection(tab);
-                });
-                return;
-              }
-              setMobileTab(tab);
-              if (tab === 'article') {
-                setSection('article');
-              }
-            }}
-          />
+                  if (tab === 'article') {
+                    setSection('article');
+                  }
+                }}
+              />
+            </>
+          )}
         </div>
       </AppShell>
 
@@ -1086,6 +1152,10 @@ export default function ShellSideNavWorkbench({
           onToggleChatOpen={setIsInspectorOpen}
           onRequireLogin={onRequireLogin}
           onLogout={() => void handleLogout()}
+          onNavigatePersonalView={(v) => {
+            setIsSettingsOpen(false);
+            setActiveView(v);
+          }}
         />
       )}
 
@@ -1098,18 +1168,21 @@ export default function ShellSideNavWorkbench({
             const created = await store.createManualProject(sessionTitle, initialContent);
             if (gid) store.moveProjectToGroup(created.id, gid);
             setIsNewProjectOpen(false);
+            setActiveView('workspace');
             setSection('article');
             showToast({ body: `已创建手动项目「${projectName}」`, uniqueID: 'new-manual' });
           }}
           onCreateLinkedFile={async (params) => {
             const created = await store.createLinkedFileProject(params);
             setIsNewProjectOpen(false);
+            setActiveView('workspace');
             setSection('article');
             showToast({ body: `已关联本地文件「${created.title}」`, uniqueID: 'new-file' });
           }}
           onCreateLinkedFolder={async (params) => {
             const created = await store.createLinkedFolderProject(params);
             setIsNewProjectOpen(false);
+            setActiveView('workspace');
             setSection('article');
             showToast({ body: `已关联本地文件夹「${created.title}」`, uniqueID: 'new-folder' });
           }}

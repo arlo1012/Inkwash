@@ -13,6 +13,7 @@ import {
   type CallLogStatus,
   type CheckinResponse,
   type CreditLedgerItem,
+  type CreditLedgerKind,
   type CreditsPolicySettings,
   type CreditsSummary,
   type EngineOperation,
@@ -50,6 +51,8 @@ export interface StoredSystemConfig {
   publicBaseUrl: string;
   allowedOrigins: string[];
   authRequired: boolean;
+  allowRegistration: boolean;
+  showLandingPage: boolean;
   sessionTtlSec: number;
   allowedUsers: string[];
   adminUsers: string[];
@@ -85,6 +88,8 @@ export const StoredSystemConfigSchema: z.ZodType<StoredSystemConfig> = z.object(
   publicBaseUrl: HttpUrlWithoutCredsSchema,
   allowedOrigins: z.array(z.string()).default([]),
   authRequired: z.boolean().default(false),
+  allowRegistration: z.boolean().default(true),
+  showLandingPage: z.boolean().default(true),
   sessionTtlSec: z.number().int().min(300).max(2592000).default(604800),
   allowedUsers: z.array(z.string()).default([]),
   adminUsers: z.array(z.string()).default([]),
@@ -327,6 +332,7 @@ export interface GatewayRepository {
     userId: string,
     limit?: number,
     offset?: number,
+    kind?: CreditLedgerKind,
   ): Promise<PagedResult<CreditLedgerItem>>;
 
   recordCallLog(entry: CallLogInput): Promise<number>;

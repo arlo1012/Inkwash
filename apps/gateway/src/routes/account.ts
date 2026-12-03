@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { CallLogStatusSchema, EngineOperationSchema } from '@inkwash/core';
+import { CallLogStatusSchema, CreditLedgerKindSchema, EngineOperationSchema } from '@inkwash/core';
 import { RepositoryError, type GatewayRepository } from '../db/repository.js';
 import type { RuntimeConfigManager } from '../runtime-config.js';
 import {
@@ -10,7 +10,8 @@ import {
 } from '../security/middleware.js';
 import { buildExpectedTurnstileHostnames, verifyTurnstileToken } from '../security/turnstile.js';
 
-const PagingQuerySchema = z.object({
+const LedgerQuerySchema = z.object({
+  kind: CreditLedgerKindSchema.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(30),
   offset: z.coerce.number().int().min(0).max(100000).default(0),
 });
@@ -111,9 +112,11 @@ export function registerAccountRoutes(
     if (!enforceRateLimit(limiter, req, reply, 'account', 60)) return;
     const user = await requireSignedIn(req, reply);
     if (!user) return;
-    const q = PagingQuerySchema.safeParse(req.query);
-    const { limit, offset } = q.success ? q.data : { limit: 30, offset: 0 };
-    return repository.listLedger(user.id, limit, offset);
+    const q = LedgerQuerySchema.safeParse(req.query);
+    if (!q.success) {
+      return reply.code(400).send({ error: '流水筛选参数无效', code: 'VALIDATION_ERROR' });
+    }
+    return repository.listLedger(user.id, q.data.limit, q.data.offset, q.data.kind);
   });
 
   app.get('/api/account/logs', async (req, reply) => {

@@ -52,7 +52,7 @@ export interface ProjectNavItemProps {
 }
 
 /**
- * Clean minimal sidebar style sidebar item:
+ * Compact sidebar item:
  * - Linked files & folders under 「项目」 show crisp source icons; manual sessions stay icon-free
  * - Trailing relative timestamp swaps smoothly to [Pin][...] on hover / focus / open menu
  * - Supports drag-and-drop between manual projects and 「更多」, plus right-click ContextMenu

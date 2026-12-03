@@ -19,10 +19,13 @@ export const CustomHeaderSchema = z.object({
 });
 export type CustomHeader = z.infer<typeof CustomHeaderSchema>;
 
+export const DEFAULT_MAX_TOKENS = 65536;
+export const MAX_TOKENS_LIMIT = 1000000;
+
 export const ModelParametersSchema = z.object({
   temperature: z.number().min(0).max(2).default(0.7),
   topP: z.number().min(0.05).max(1).optional(),
-  maxTokens: z.number().int().min(256).max(65536).default(4096),
+  maxTokens: z.number().int().min(256).max(MAX_TOKENS_LIMIT).default(DEFAULT_MAX_TOKENS),
   reasoningEffort: z.enum(['none', 'low', 'medium', 'high']).optional(),
   thinkingBudget: z.number().int().min(0).max(32768).optional(),
   sendSamplingParameters: z.boolean().optional(),
@@ -49,14 +52,14 @@ export const ProviderProfileSchema = z.object({
   baseUrl: HttpUrlWithoutCredsSchema,
   apiKey: z.string().default(''),
   keyStorage: KeyStorageModeSchema.default('session'),
-  model: z.string().min(1),
+  model: z.string().default(''),
   availableModels: z.array(ModelDescriptorSchema).default([]),
   customHeaders: z.array(CustomHeaderSchema).default([]),
   anthropicDirectBrowserAccess: z.boolean().default(true),
   supportsTools: z.boolean().default(true),
   parameters: ModelParametersSchema.default({
     temperature: 0.7,
-    maxTokens: 4096,
+    maxTokens: DEFAULT_MAX_TOKENS,
   }),
   createdAt: z.string(),
   updatedAt: z.string(),

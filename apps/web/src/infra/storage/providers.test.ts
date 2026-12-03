@@ -59,14 +59,19 @@ describe('provider storage security & resilience (SEC-13, BUG-03)', () => {
     });
   });
 
-  it('defaults preset/new profiles to session keyStorage and keeps custom-proxy on 127.0.0.1', () => {
+  it('defaults initial profile to custom provider with empty model, 64k maxTokens, and session keyStorage', () => {
     const loaded = loadProviderProfiles();
     expect(loaded.profiles).toHaveLength(1);
+    expect(loaded.profiles[0]!.presetId).toBe('custom');
+    expect(loaded.profiles[0]!.name).toBe('自定义供应商');
+    expect(loaded.profiles[0]!.model).toBe('');
+    expect(loaded.profiles[0]!.parameters.maxTokens).toBe(65536);
     expect(loaded.profiles[0]!.keyStorage).toBe('session');
-    expect(loaded.profiles[0]!.baseUrl).toBe('http://127.0.0.1:8317/v1');
 
     const created = createBrowserProviderProfile('openai', 'llm_test');
     expect(created.keyStorage).toBe('session');
+    expect(created.model).toBe('');
+    expect(created.parameters.maxTokens).toBe(65536);
   });
 
   it('migrates legacy deai-studio:* keys and deletes the legacy entries', () => {

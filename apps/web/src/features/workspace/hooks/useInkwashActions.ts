@@ -22,6 +22,7 @@ import {
   type WorkspaceProject,
 } from '@inkwash/core';
 import {
+  GatewayApiError,
   requestInkwashScan,
   requestInkwashSurgicalBatch,
   runAndPollInkwashRewriteJob,
@@ -103,6 +104,9 @@ export function useInkwashActions(params: {
   setCompareBaseId: (id: string) => void;
   setCompareTargetId: (id: string) => void;
   selectedModelId?: string;
+  authRequired?: boolean;
+  isAuthenticated?: boolean;
+  onRequireLogin?: () => void;
   onBillingChanged?: () => void;
 }) {
   const {
@@ -111,11 +115,31 @@ export function useInkwashActions(params: {
     setCompareBaseId,
     setCompareTargetId,
     selectedModelId,
+    authRequired = false,
+    isAuthenticated = true,
+    onRequireLogin,
     onBillingChanged,
   } = params;
   const [busy, setBusy] = useState<BusyKind[]>([]);
   const busyRef = useRef<BusyKind[]>([]);
   const activeControllersRef = useRef(new Set<AbortController>());
+
+  const assertEngineAuth = useCallback(() => {
+    if (authRequired && !isAuthenticated) {
+      onRequireLogin?.();
+      throw new GatewayApiError('请先登录后再执行检测或精修', 401, 'AUTH_REQUIRED');
+    }
+  }, [authRequired, isAuthenticated, onRequireLogin]);
+
+  const handleEngineAuthError = useCallback(
+    (err: unknown): never => {
+      if (err instanceof GatewayApiError && err.status === 401) {
+        onRequireLogin?.();
+      }
+      throw err;
+    },
+    [onRequireLogin],
+  );
 
   useEffect(() => {
     const controllers = activeControllersRef.current;
@@ -180,6 +204,7 @@ export function useInkwashActions(params: {
       includeParagraphs?: boolean;
       signal?: AbortSignal;
     }): Promise<ScanReport> => {
+      assertEngineAuth();
       const proj = await resolveProject(options?.docId);
       const head = getHeadRevision(proj);
       const trimmed = head.content.trim();
@@ -231,6 +256,8 @@ export function useInkwashActions(params: {
             latest.revisions[head.id] ? attachScanToRevision(latest, head.id, report) : null,
           );
           return report;
+        } catch (err) {
+          return handleEngineAuthError(err);
         } finally {
           release();
           onBillingChanged?.();
@@ -238,7 +265,9 @@ export function useInkwashActions(params: {
       });
     },
     [
+      assertEngineAuth,
       createManagedController,
+      handleEngineAuthError,
       mutateDocument,
       onBillingChanged,
       resolveProject,
@@ -259,6 +288,7 @@ export function useInkwashActions(params: {
         actor?: RevisionActor;
       },
     ): Promise<InkwashActionResult> => {
+      assertEngineAuth();
       const proj = await resolveProject(options?.docId);
       const head = getHeadRevision(proj);
       const blocks = parseParagraphs(head.content);
@@ -495,6 +525,8 @@ export function useInkwashActions(params: {
             revisionId: committedId,
             ...(forkedBranch ? { forkedBranch } : {}),
           };
+        } catch (err) {
+          return handleEngineAuthError(err);
         } finally {
           release();
           onBillingChanged?.();
@@ -502,7 +534,9 @@ export function useInkwashActions(params: {
       });
     },
     [
+      assertEngineAuth,
       createManagedController,
+      handleEngineAuthError,
       mutateDocument,
       onBillingChanged,
       projectRef,
@@ -521,6 +555,7 @@ export function useInkwashActions(params: {
       linkedTurnId?: string;
       signal?: AbortSignal;
     }): Promise<InkwashActionResult> => {
+      assertEngineAuth();
       const proj = await resolveProject(options?.docId);
       const head = getHeadRevision(proj);
       const body = head.content.trim();
@@ -720,6 +755,8 @@ export function useInkwashActions(params: {
             revisionId: committedId,
             ...(forkedBranch ? { forkedBranch } : {}),
           };
+        } catch (err) {
+          return handleEngineAuthError(err);
         } finally {
           release();
           onBillingChanged?.();
@@ -727,7 +764,9 @@ export function useInkwashActions(params: {
       });
     },
     [
+      assertEngineAuth,
       createManagedController,
+      handleEngineAuthError,
       mutateDocument,
       onBillingChanged,
       projectRef,

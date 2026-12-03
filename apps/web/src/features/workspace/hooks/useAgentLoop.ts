@@ -1302,15 +1302,26 @@ export function useAgentLoop(params: {
             ? err.message
             : String(err);
         const live = lastLiveTurn as ChatTurn | null;
+        const settledAt = Date.now();
         const failedTurn: ChatTurn = live
           ? {
               ...live,
               error: msg,
+              parts: live.parts?.map((p) =>
+                p.type === 'reasoning' && p.completedAt === undefined
+                  ? { ...p, completedAt: settledAt }
+                  : p,
+              ),
               toolCalls: live.toolCalls.map((tc) =>
                 tc.status === 'running' ||
                 tc.status === 'pending' ||
                 tc.status === 'awaiting_approval'
-                  ? { ...tc, status: 'failed' as const, error: tc.error ?? msg }
+                  ? {
+                      ...tc,
+                      status: 'failed' as const,
+                      error: tc.error ?? msg,
+                      completedAt: tc.completedAt ?? settledAt,
+                    }
                   : tc,
               ),
             }
@@ -1319,6 +1330,7 @@ export function useAgentLoop(params: {
               role: 'assistant',
               content: '',
               error: msg,
+              parts: [],
               toolCalls: [],
               linkedRevisionIds: [],
               createdAt: new Date().toISOString(),

@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   AdjustmentsHorizontalIcon,
   ArrowDownTrayIcon,
+  ArrowTopRightOnSquareIcon,
   ArrowUpTrayIcon,
   ChatBubbleLeftEllipsisIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronUpIcon,
   ClipboardDocumentIcon,
@@ -28,10 +30,8 @@ import { useToast } from '@astryxdesign/core/Toast';
 import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
-import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
-import { IconButton } from '@astryxdesign/core/IconButton';
 import { Popover } from '@astryxdesign/core/Popover';
 import {
   computeRoutingRecommendation,
@@ -45,6 +45,7 @@ import {
 import { ReaderSettingsPanel } from '../reader/ReaderSettingsPanel';
 import { readerCssVars, useReaderSettings } from '../reader/readerSettings';
 import type { WorkspaceSection } from '../../app/shell-side-nav/WorkspaceSideNav';
+import { useCopyToClipboard } from '../../hooks/use-copy-to-clipboard';
 import { WorkspaceViewSwitcher } from '../workspace/components/WorkspaceViewSwitcher';
 import { PolicyQuickPanel } from './PolicyQuickPanel';
 import type { ReviewItem } from './annotations';
@@ -96,9 +97,10 @@ export interface ArticleWorkspaceProps {
 
 type ReviewFilter = 'all' | 'ai' | 'note' | 'resolved';
 
-/** Stage paddings (left gutter + right) and column gap, see reader.css. */
-const STAGE_CHROME = 72 + 24 + 24;
+/** Stage paddings (left gutter + right) and column gap, see DocumentCanvas.css. */
+const STAGE_CHROME = 64 + 18 + 18;
 const MIN_TEXT_W = 440;
+const ZHUQUE_DETECT_URL = 'https://matrix.tencent.com/ai-detect/';
 
 export function ArticleWorkspace({
   activeSection,
@@ -127,6 +129,9 @@ export function ArticleWorkspace({
   onRewriteViaEngine,
 }: ArticleWorkspaceProps) {
   const showToast = useToast();
+  const { isCopied: isBodyCopied, copyToClipboard: copyBodyToClipboard } = useCopyToClipboard({
+    copiedDuration: 2000,
+  });
   const { settings, update, reset } = useReaderSettings();
   const [localFullDocDraft, setLocalFullDocDraft] = useState<ControlledFullDocDraft | null>(null);
   const activeDraft = onFullDocDraftChange ? (fullDocDraft ?? null) : localFullDocDraft;
@@ -188,7 +193,7 @@ export function ArticleWorkspace({
   const [filter, setFilter] = useState<ReviewFilter>('all');
 
   // Review lives in the page margin: full balloons when there is room, else compact markers.
-  const marginWidth = canvasWidth >= 1180 ? 300 : 268;
+  const marginWidth = canvasWidth >= 1180 ? 264 : 236;
   const isNarrow = canvasWidth < 640;
   const fitsFull = canvasWidth >= MIN_TEXT_W + STAGE_CHROME + marginWidth;
   const marginMode: MarginMode = isNarrow
@@ -215,7 +220,7 @@ export function ArticleWorkspace({
     });
   };
 
-  // E01: never silently drop or misplace an unsaved full-text draft.
+  // Never silently drop or misplace an unsaved full-text draft.
   const leaveFullDocEdit = (afterLeave?: () => void) => {
     if (draftText === revision.content) {
       updateFullDocDraft(null);
@@ -318,15 +323,18 @@ export function ArticleWorkspace({
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
-  const handleCopyFullText = async () => {
-    const text = revision.content.trim();
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(revision.content);
-      showToast({ body: `已复制全文（${text.length} 字）`, uniqueID: 'copy-full' });
-    } catch {
+  const currentBodyText = isFullDocEdit ? draftText : revision.content;
+  const hasCopyableBody = currentBodyText.trim().length > 0;
+
+  const handleCopyFullText = () => {
+    const trimmed = currentBodyText.trim();
+    if (!trimmed) return;
+    if (typeof navigator === 'undefined' || !navigator.clipboard) {
       showToast({ body: '剪贴板写入失败，请手动全选复制', uniqueID: 'copy-full-err' });
+      return;
     }
+    copyBodyToClipboard(currentBodyText);
+    showToast({ body: `已复制正文（${trimmed.length} 字）`, uniqueID: 'copy-full' });
   };
 
   const isEmptyDoc = paragraphs.length === 0 && !isFullDocEdit;
@@ -442,13 +450,16 @@ export function ArticleWorkspace({
           <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
             {isFolderProject && (
               <span className="inkwash-tree-mobile-trigger">
-                <IconButton
-                  label="目录"
-                  tooltip="打开目录"
-                  variant="ghost"
-                  icon={<Icon icon={FolderOpenIcon} size="sm" />}
+                <button
+                  type="button"
+                  className="inkwash-act"
+                  data-icon-only="true"
+                  aria-label="目录"
+                  title="打开目录"
                   onClick={onOpenTreeDrawer}
-                />
+                >
+                  <FolderOpenIcon aria-hidden />
+                </button>
               </span>
             )}
             <Text type="body" weight="semibold" maxLines={1} style={{ minWidth: 0 }}>
@@ -470,37 +481,67 @@ export function ArticleWorkspace({
           </HStack>
         }
         endContent={
-          <HStack gap={1} vAlign="center" style={{ flexShrink: 0 }}>
+          <div className="inkwash-topbar-actions">
             {diskSyncControl}
             {diskSyncControl && !isEmptyDoc && (
               <span className="inkwash-toolbar-sep" role="separator" aria-orientation="vertical" />
             )}
             {!isEmptyDoc && (
               <>
-                <Button
-                  label={scan ? '重新检测' : '开始检测'}
-                  variant="primary"
-                  size="sm"
-                  isLoading={isBusy}
-                  isDisabled={isFullDocEdit || paragraphs.length === 0 || isBusy}
-                  icon={<Icon icon={SparklesIcon} size="sm" />}
+                <button
+                  type="button"
+                  className="inkwash-act"
+                  data-tone="primary"
+                  disabled={isFullDocEdit || paragraphs.length === 0 || isBusy}
+                  aria-busy={isBusy || undefined}
                   onClick={onScanNow}
-                />
-                <Button
-                  label={isFullDocEdit ? '阅读审阅' : '全文编辑'}
-                  variant="ghost"
-                  size="sm"
-                  isDisabled={isBusy && !isFullDocEdit}
-                  icon={
-                    <Icon icon={isFullDocEdit ? DocumentTextIcon : PencilSquareIcon} size="sm" />
-                  }
+                >
+                  {isBusy ? (
+                    <span className="inkwash-act-spin" aria-hidden />
+                  ) : (
+                    <SparklesIcon aria-hidden />
+                  )}
+                  <span>{scan ? '重新检测' : '开始检测'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="inkwash-act"
+                  disabled={isBusy && !isFullDocEdit}
                   onClick={() => {
                     if (isFullDocEdit) leaveFullDocEdit();
                     else enterFullDocEdit();
                   }}
-                />
+                >
+                  {isFullDocEdit ? (
+                    <DocumentTextIcon aria-hidden />
+                  ) : (
+                    <PencilSquareIcon aria-hidden />
+                  )}
+                  <span>{isFullDocEdit ? '阅读审阅' : '全文编辑'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="inkwash-act"
+                  data-active={isBodyCopied ? 'true' : undefined}
+                  disabled={!hasCopyableBody}
+                  title="复制当前正文内容到剪贴板"
+                  onClick={handleCopyFullText}
+                >
+                  {isBodyCopied ? <CheckIcon aria-hidden /> : <ClipboardDocumentIcon aria-hidden />}
+                  <span>{isBodyCopied ? '已复制' : '复制正文'}</span>
+                </button>
               </>
             )}
+            <a
+              className="inkwash-act"
+              href={ZHUQUE_DETECT_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="前往腾讯朱雀 AI 文本检测（新标签页）"
+            >
+              <ArrowTopRightOnSquareIcon aria-hidden />
+              <span>朱雀检测</span>
+            </a>
             <Popover
               label="策略速调"
               placement="below"
@@ -513,13 +554,17 @@ export function ArticleWorkspace({
                 />
               }
             >
-              <Button
-                label={`策略 · ${INKWASH_TARGET_LEVELS[policy.targetLevel].shortLabel}`}
-                variant="ghost"
-                size="sm"
-                icon={<Icon icon={AdjustmentsHorizontalIcon} size="sm" />}
-                tooltip="快速调整处理模式、严格档位与异味阈值"
-              />
+              {(triggerProps) => (
+                <button
+                  type="button"
+                  {...triggerProps}
+                  className="inkwash-act"
+                  title="快速调整处理模式、严格档位与异味阈值"
+                >
+                  <AdjustmentsHorizontalIcon aria-hidden />
+                  <span>策略·{INKWASH_TARGET_LEVELS[policy.targetLevel].shortLabel}</span>
+                </button>
+              )}
             </Popover>
             <Popover
               label="阅读设置"
@@ -536,24 +581,33 @@ export function ArticleWorkspace({
                 />
               }
             >
-              <Button
-                label="Aa"
-                variant="ghost"
-                size="sm"
-                tooltip="阅读设置：字体、字号、行距、版心、背景、格式化文本"
-              />
+              {(triggerProps) => (
+                <button
+                  type="button"
+                  {...triggerProps}
+                  className="inkwash-act"
+                  title="阅读设置：字体、字号、行距、版心、背景、格式化文本"
+                >
+                  Aa
+                </button>
+              )}
             </Popover>
             {!isEmptyDoc && (
               <DropdownMenu
                 alignment="end"
                 hasChevron={false}
-                button={{
-                  label: '更多操作',
-                  variant: 'ghost',
-                  size: 'sm',
-                  isIconOnly: true,
-                  icon: <Icon icon={EllipsisHorizontalIcon} size="sm" />,
-                }}
+                renderTrigger={(triggerProps) => (
+                  <button
+                    type="button"
+                    {...triggerProps}
+                    className="inkwash-act"
+                    data-icon-only="true"
+                    aria-label="更多操作"
+                    title="更多操作"
+                  >
+                    <EllipsisHorizontalIcon aria-hidden />
+                  </button>
+                )}
                 items={[
                   ...(onRewriteViaEngine
                     ? [
@@ -571,10 +625,10 @@ export function ArticleWorkspace({
                       ]
                     : []),
                   {
-                    label: '复制全文',
+                    label: '复制正文',
                     icon: <Icon icon={ClipboardDocumentIcon} size="sm" />,
-                    isDisabled: paragraphs.length === 0,
-                    onClick: () => void handleCopyFullText(),
+                    isDisabled: !hasCopyableBody,
+                    onClick: handleCopyFullText,
                   },
                   {
                     label: '导入本地文件（覆盖为新版本）',
@@ -599,17 +653,18 @@ export function ArticleWorkspace({
             )}
             <span className="inkwash-desktop-only">
               {!isInspectorOpen && (
-                <Button
-                  label="助手"
-                  variant="ghost"
-                  size="sm"
-                  tooltip="打开助手"
-                  icon={<Icon icon={SparklesIcon} size="sm" />}
+                <button
+                  type="button"
+                  className="inkwash-act"
+                  title="打开助手"
                   onClick={onToggleInspector}
-                />
+                >
+                  <SparklesIcon aria-hidden />
+                  <span>助手</span>
+                </button>
               )}
             </span>
-          </HStack>
+          </div>
         }
       />
 
@@ -658,24 +713,35 @@ export function ArticleWorkspace({
 
           <div className="inkwash-review-strip-right">
             {built.items.length + built.resolvedNotes.length > 0 && (
-              <TabList
-                size="sm"
-                value={effectiveFilter}
-                onChange={(v) => {
-                  setFilter(v as ReviewFilter);
-                  review.clearActive();
-                }}
-              >
+              <div className="inkwash-filter-tabs" role="tablist" aria-label="批注与异味筛选">
                 {filterChips.map((c) => (
-                  <Tab
+                  <button
                     key={c.id}
-                    value={c.id}
-                    label={c.label}
-                    endContent={<Badge label={String(c.count)} variant="neutral" />}
-                  />
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveFilter === c.id}
+                    className="inkwash-filter-tab"
+                    data-active={effectiveFilter === c.id ? 'true' : 'false'}
+                    onClick={() => {
+                      setFilter(c.id);
+                      review.clearActive();
+                    }}
+                  >
+                    <span>{c.label}</span>
+                    <span className="inkwash-filter-count">{c.count}</span>
+                  </button>
                 ))}
-              </TabList>
+              </div>
             )}
+            {built.items.length + built.resolvedNotes.length > 0 &&
+              (built.orphanedNotes.length > 0 ||
+                built.problemNums.length > 0 ||
+                (!isBusy &&
+                  liveRouting &&
+                  !liveRouting.targetMet &&
+                  (aiProblemNums.length > 0 || policy.inkwashMode === 'engine-auto'))) && (
+                <span className="inkwash-strip-sep" aria-hidden="true" />
+              )}
             {built.orphanedNotes.length > 0 && (
               <Popover
                 label="失去原文的批注"
@@ -699,114 +765,124 @@ export function ArticleWorkspace({
                             原位置 P{n.anchorFrom}
                           </Text>
                         </VStack>
-                        <IconButton
-                          label="删除批注"
-                          tooltip="删除"
-                          size="sm"
-                          variant="ghost"
-                          icon={<Icon icon={TrashIcon} size="sm" />}
+                        <button
+                          type="button"
+                          className="inkwash-act"
+                          data-icon-only="true"
+                          aria-label="删除批注"
+                          title="删除"
                           onClick={() => review.deleteNote(n.id)}
-                        />
+                        >
+                          <TrashIcon aria-hidden />
+                        </button>
                       </HStack>
                     ))}
                   </VStack>
                 }
               >
-                <Button
-                  label={`失效批注 ${built.orphanedNotes.length}`}
-                  size="sm"
-                  variant="ghost"
-                  tooltip="这些批注引用的段落已被删除"
-                />
+                {(triggerProps) => (
+                  <button
+                    type="button"
+                    {...triggerProps}
+                    className="inkwash-act"
+                    title="这些批注引用的段落已被删除"
+                  >
+                    失效批注 {built.orphanedNotes.length}
+                  </button>
+                )}
               </Popover>
             )}
             {built.problemNums.length > 0 && (
-              <Button
-                label="选中问题段"
-                size="sm"
-                variant="ghost"
-                tooltip={`选中全部 ${built.problemNums.length} 个有问题或批注的段落，再批量精修 / 问助手`}
-                icon={<Icon icon={CursorArrowRaysIcon} size="sm" />}
+              <button
+                type="button"
+                className="inkwash-act"
+                title={`选中全部 ${built.problemNums.length} 个有问题或批注的段落，再批量精修 / 问助手`}
                 onClick={review.selectAllProblems}
-              />
+              >
+                <CursorArrowRaysIcon aria-hidden />
+                <span>选中问题段</span>
+              </button>
             )}
-            {!isBusy && liveRouting && !liveRouting.targetMet && (aiProblemNums.length > 0 || policy.inkwashMode === 'engine-auto') && (
-              <Button
-                label={
-                  policy.inkwashMode === 'engine-auto'
-                    ? liveRouting.route === 'surgical_only' &&
-                      aiProblemRanges.length > 0 &&
-                      aiProblemRanges.length <= 12
-                      ? '定点精修'
-                      : '整章引擎精修'
-                    : '交给助手'
-                }
-                size="sm"
-                variant="secondary"
-                icon={
-                  <Icon
-                    icon={
-                      policy.inkwashMode === 'engine-auto'
-                        ? WrenchScrewdriverIcon
-                        : SparklesIcon
-                    }
-                    size="sm"
-                  />
-                }
-                tooltip={
-                  policy.inkwashMode === 'engine-auto'
-                    ? liveRouting.route === 'surgical_only' &&
-                      aiProblemRanges.length > 0 &&
-                      aiProblemRanges.length <= 12
-                      ? `对局部 ${aiProblemNums.length} 个异味段直接调用引擎定点精修（绿段不动）`
-                      : '直接调用去味引擎执行整章重构与滑窗精修，不经由右侧助手'
-                    : `把全部 ${aiProblemNums.length} 个异味段交给助手处理`
-                }
-                onClick={() => {
-                  if (policy.inkwashMode === 'engine-auto') {
-                    if (
-                      liveRouting.route === 'surgical_only' &&
-                      aiProblemRanges.length > 0 &&
-                      aiProblemRanges.length <= 12
-                    ) {
-                      review.patchViaEngine(aiProblemRanges);
-                    } else if (onRewriteViaEngine) {
-                      onRewriteViaEngine();
-                    } else if (aiProblemRanges.length > 0) {
-                      review.patchViaEngine(aiProblemRanges.slice(0, 12));
-                    }
-                  } else {
-                    review.askAgent(
-                      aiProblemNums,
-                      `请针对标出的 ${aiProblemNums.length} 个异味段落去除异味、保持原有情节与人物声口，改完后复检。`,
-                      true,
-                    );
+            {!isBusy &&
+              liveRouting &&
+              !liveRouting.targetMet &&
+              (aiProblemNums.length > 0 || policy.inkwashMode === 'engine-auto') && (
+                <button
+                  type="button"
+                  className="inkwash-act"
+                  data-tone="subtle"
+                  title={
+                    policy.inkwashMode === 'engine-auto'
+                      ? liveRouting.route === 'surgical_only' &&
+                        aiProblemRanges.length > 0 &&
+                        aiProblemRanges.length <= 12
+                        ? `对局部 ${aiProblemNums.length} 个异味段直接调用引擎定点精修（绿段不动）`
+                        : '直接调用去味引擎执行整章重构与滑窗精修，不经由右侧助手'
+                      : `把全部 ${aiProblemNums.length} 个异味段交给助手处理`
                   }
-                }}
-              />
-            )}
+                  onClick={() => {
+                    if (policy.inkwashMode === 'engine-auto') {
+                      if (
+                        liveRouting.route === 'surgical_only' &&
+                        aiProblemRanges.length > 0 &&
+                        aiProblemRanges.length <= 12
+                      ) {
+                        review.patchViaEngine(aiProblemRanges);
+                      } else if (onRewriteViaEngine) {
+                        onRewriteViaEngine();
+                      } else if (aiProblemRanges.length > 0) {
+                        review.patchViaEngine(aiProblemRanges.slice(0, 12));
+                      }
+                    } else {
+                      review.askAgent(
+                        aiProblemNums,
+                        `请针对标出的 ${aiProblemNums.length} 个异味段落去除异味、保持原有情节与人物声口，改完后复检。`,
+                        true,
+                      );
+                    }
+                  }}
+                >
+                  {policy.inkwashMode === 'engine-auto' ? (
+                    <WrenchScrewdriverIcon aria-hidden />
+                  ) : (
+                    <SparklesIcon aria-hidden />
+                  )}
+                  <span>
+                    {policy.inkwashMode === 'engine-auto'
+                      ? liveRouting.route === 'surgical_only' &&
+                        aiProblemRanges.length > 0 &&
+                        aiProblemRanges.length <= 12
+                        ? '定点精修'
+                        : '整章引擎精修'
+                      : '交给助手'}
+                  </span>
+                </button>
+              )}
+            <span className="inkwash-strip-sep" aria-hidden="true" />
             <div className="inkwash-review-jumper">
-              <IconButton
-                label="上一处"
-                tooltip="上一处（Alt+↑）"
-                size="sm"
-                variant="ghost"
-                icon={<Icon icon={ChevronUpIcon} size="sm" />}
-                isDisabled={itemCount === 0}
+              <button
+                type="button"
+                className="inkwash-jump-btn"
+                aria-label="上一处"
+                title="上一处（Alt+↑）"
+                disabled={itemCount === 0}
                 onClick={() => review.jumpItem(-1, marginItems)}
-              />
+              >
+                <ChevronUpIcon aria-hidden />
+              </button>
               <span className="inkwash-strip-jump-count">
                 {activeIdx >= 0 ? activeIdx + 1 : '–'}/{itemCount}
               </span>
-              <IconButton
-                label="下一处"
-                tooltip="下一处（Alt+↓）"
-                size="sm"
-                variant="ghost"
-                icon={<Icon icon={ChevronDownIcon} size="sm" />}
-                isDisabled={itemCount === 0}
+              <button
+                type="button"
+                className="inkwash-jump-btn"
+                aria-label="下一处"
+                title="下一处（Alt+↓）"
+                disabled={itemCount === 0}
                 onClick={() => review.jumpItem(1, marginItems)}
-              />
+              >
+                <ChevronDownIcon aria-hidden />
+              </button>
             </div>
           </div>
         </div>
@@ -913,13 +989,18 @@ export function ArticleWorkspace({
                     <DropdownMenu
                       alignment="start"
                       placement="above"
-                      hasChevron
-                      button={{
-                        label: `已选 ${selectedNums.length} 段`,
-                        variant: 'secondary',
-                        size: 'sm',
-                        tooltip: `已选 ${rangeSummary} · 点击调整选区（选中问题段 / 全选 / 反选）`,
-                      }}
+                      renderTrigger={(triggerProps) => (
+                        <button
+                          type="button"
+                          {...triggerProps}
+                          className="inkwash-act"
+                          data-tone="subtle"
+                          title={`已选 ${rangeSummary} · 点击调整选区（选中问题段 / 全选 / 反选）`}
+                        >
+                          <span>已选 {selectedNums.length} 段</span>
+                          <ChevronDownIcon aria-hidden />
+                        </button>
+                      )}
                       items={[
                         {
                           label: `选中全部问题段（${built.problemNums.length}）`,
@@ -933,41 +1014,45 @@ export function ArticleWorkspace({
                     <span className="inkwash-meta-text inkwash-dock-ranges" title={rangeSummary}>
                       {rangeSummary}
                     </span>
-                    <IconButton
-                      label="清除选择"
-                      tooltip="清除选择（Esc）"
-                      size="sm"
-                      variant="ghost"
-                      icon={<Icon icon={XMarkIcon} size="sm" />}
+                    <button
+                      type="button"
+                      className="inkwash-act"
+                      data-icon-only="true"
+                      aria-label="清除选择"
+                      title="清除选择（Esc）"
                       onClick={review.clearSelection}
-                    />
+                    >
+                      <XMarkIcon aria-hidden />
+                    </button>
                   </div>
                 )
               }
               endContent={
                 editing ? (
                   <div className="inkwash-dock-group" role="group" aria-label="保存或取消编辑">
-                    <Button label="取消" size="sm" variant="ghost" onClick={review.cancelEdit} />
-                    <Button
-                      label="保存为新版本"
-                      size="sm"
-                      variant="primary"
-                      isDisabled={
+                    <button type="button" className="inkwash-act" onClick={review.cancelEdit}>
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      className="inkwash-act"
+                      data-tone="primary"
+                      disabled={
                         !editing.draft.trim() || editing.draft.trim() === editing.original.trim()
                       }
                       onClick={review.saveEdit}
-                    />
+                    >
+                      保存为新版本
+                    </button>
                   </div>
                 ) : (
                   <div className="inkwash-dock-actions">
                     <div className="inkwash-dock-group" role="group" aria-label="批注与编辑">
-                      <Button
-                        label="批注"
-                        size="sm"
-                        variant="ghost"
-                        icon={<Icon icon={ChatBubbleLeftEllipsisIcon} size="sm" />}
-                        isDisabled={!isContiguous || selectedNums.length > 60}
-                        tooltip={
+                      <button
+                        type="button"
+                        className="inkwash-act"
+                        disabled={!isContiguous || selectedNums.length > 60}
+                        title={
                           !isContiguous
                             ? '批注需要连续段落'
                             : selectedNums.length > 60
@@ -978,20 +1063,24 @@ export function ArticleWorkspace({
                           const r = selectedRanges[0]!;
                           review.startCompose(r.from, r.to ?? r.from);
                         }}
-                      />
-                      <Button
-                        label="编辑"
-                        size="sm"
-                        variant="ghost"
-                        icon={<Icon icon={PencilSquareIcon} size="sm" />}
-                        isDisabled={!isContiguous || isBusy || selectedNums.length > 20}
-                        tooltip={isContiguous ? '一起编辑所选段落' : '编辑需要连续段落'}
+                      >
+                        <ChatBubbleLeftEllipsisIcon aria-hidden />
+                        <span>批注</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="inkwash-act"
+                        disabled={!isContiguous || isBusy || selectedNums.length > 20}
+                        title={isContiguous ? '一起编辑所选段落' : '编辑需要连续段落'}
                         onClick={() => {
                           const r = selectedRanges[0]!;
                           review.startEdit(r.from, r.to ?? r.from);
                           review.clearSelection();
                         }}
-                      />
+                      >
+                        <PencilSquareIcon aria-hidden />
+                        <span>编辑</span>
+                      </button>
                     </div>
                     <span
                       className="inkwash-toolbar-sep"
@@ -999,30 +1088,38 @@ export function ArticleWorkspace({
                       aria-orientation="vertical"
                     />
                     <div className="inkwash-dock-group" role="group" aria-label="精修处理">
-                      <Button
-                        label="问助手"
-                        size="sm"
-                        variant="secondary"
-                        icon={<Icon icon={SparklesIcon} size="sm" />}
+                      <button
+                        type="button"
+                        className="inkwash-act"
+                        data-tone="subtle"
                         onClick={() => review.askAgent(selectedNums)}
-                      />
-                      <Button
-                        label="精修"
-                        size="sm"
-                        variant="primary"
-                        isLoading={isBusy}
-                        isDisabled={isBusy || selectedRanges.length > 12}
-                        tooltip={
+                      >
+                        <SparklesIcon aria-hidden />
+                        <span>问助手</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="inkwash-act"
+                        data-tone="primary"
+                        disabled={isBusy || selectedRanges.length > 12}
+                        aria-busy={isBusy || undefined}
+                        title={
                           selectedRanges.length > 12
                             ? '一次最多 12 个不连续区间'
                             : '定点精修所选段落'
                         }
-                        icon={<Icon icon={WrenchScrewdriverIcon} size="sm" />}
                         onClick={() => {
                           review.patchViaEngine(selectedRanges);
                           review.clearSelection();
                         }}
-                      />
+                      >
+                        {isBusy ? (
+                          <span className="inkwash-act-spin" aria-hidden />
+                        ) : (
+                          <WrenchScrewdriverIcon aria-hidden />
+                        )}
+                        <span>精修</span>
+                      </button>
                     </div>
                   </div>
                 )

@@ -2,26 +2,32 @@
 .inkwash-note-editor {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 6px;
+  gap: 5px;
+  margin-top: 4px;
   cursor: default;
 }
 .inkwash-note-textarea {
   width: 100%;
-  min-height: 72px;
+  min-height: 54px;
   box-sizing: border-box;
   resize: vertical;
-  padding: 7px 9px;
-  border-radius: 7px;
+  padding: 5px 7px;
+  border-radius: 6px;
   border: 1px solid var(--reader-line, var(--color-border));
   background: var(--reader-bg, var(--color-background-body));
   color: var(--reader-fg, var(--color-text-primary));
   font: inherit;
-  font-size: 13.5px;
-  line-height: 1.55;
+  font-size: 12.5px;
+  line-height: 1.45;
 }
 .inkwash-note-textarea:focus {
   outline: 2px solid rgba(37, 99, 235, 0.45);
   outline-offset: 0;
   border-color: transparent;
+}
+.inkwash-note-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
 }

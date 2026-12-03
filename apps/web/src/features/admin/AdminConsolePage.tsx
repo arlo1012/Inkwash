@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import * as stylex from '@stylexjs/stylex';
 import {
   AdjustmentsHorizontalIcon,
   ArrowLeftIcon,
   ArrowPathIcon,
+  BanknotesIcon,
   ChartBarSquareIcon,
   Cog6ToothIcon,
   CpuChipIcon,
   CreditCardIcon,
   DocumentTextIcon,
   FunnelIcon,
+  GiftIcon,
   MoonIcon,
+  PencilSquareIcon,
   PlusIcon,
-  ShieldCheckIcon,
+  SignalIcon,
   SunIcon,
   UsersIcon,
 } from '@heroicons/react/24/outline';
@@ -30,7 +32,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
-import { NavIcon } from '@astryxdesign/core/NavIcon';
+import { Pagination } from '@astryxdesign/core/Pagination';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
@@ -41,7 +43,6 @@ import {
   pixel,
   proportional,
   Table,
-  useTablePagination,
   type TableColumn,
 } from '@astryxdesign/core/Table';
 import { Heading, Text } from '@astryxdesign/core/Text';
@@ -59,6 +60,7 @@ import type {
   AdminUserItem,
   CallLogItem,
   CreditLedgerItem,
+  CreditLedgerKind,
   CreditsPolicySettings,
   GatewayCapabilities,
   ModelAuthMode,
@@ -98,16 +100,9 @@ import {
 } from './adminModelForm';
 import { UserLedgerSection, UserLogsSection, UserOverviewSection } from './UserConsoleSections';
 import { TurnstileWidget } from '../../components/TurnstileWidget';
+import './AdminConsolePage.css';
 
-export interface AdminConsolePageProps {
-  capabilities: GatewayCapabilities;
-  themeMode?: 'light' | 'dark' | 'system';
-  onChangeThemeMode?: (mode: 'light' | 'dark' | 'system') => void;
-  onBackToWorkbench: () => void;
-  onCapabilitiesRefresh: () => Promise<void>;
-}
-
-type AdminTab =
+export type AdminTab =
   | 'overview'
   | 'models'
   | 'users'
@@ -119,13 +114,14 @@ type AdminTab =
   | 'my-logs'
   | 'my-ledger';
 
-const styles = stylex.create({
-  contentMax: {
-    maxWidth: 1440,
-    marginInline: 'auto',
-    width: '100%',
-  },
-});
+export interface AdminConsolePageProps {
+  capabilities: GatewayCapabilities;
+  themeMode?: 'light' | 'dark' | 'system';
+  initialTab?: AdminTab;
+  onChangeThemeMode?: (mode: 'light' | 'dark' | 'system') => void;
+  onBackToWorkbench: () => void;
+  onCapabilitiesRefresh: () => Promise<void>;
+}
 
 const PAGE_META: Record<AdminTab, { title: string; description: string }> = {
   overview: {
@@ -158,17 +154,16 @@ const PAGE_META: Record<AdminTab, { title: string; description: string }> = {
     description: '统一管理站点访问控制、OAuth 密钥（AES-256-GCM 加密存库）与全局限流阈值。',
   },
   'my-overview': {
-    title: '我的用量概览',
-    description: '查看你的剩余积分、连续签到奖励以及近期模型调用分布，所有明细仅本人可见。',
+    title: '额度与签到',
+    description: '查看你的剩余积分、每日连续签到奖励以及近期模型调用分布，所有明细仅本人可见。',
   },
   'my-logs': {
-    title: '我的调用记录',
-    description:
-      '检索你的个人扫描、局部精修与整章改写记录（仅展示字数、Token 与耗费积分等元数据）。',
+    title: '引擎调用',
+    description: '检索你的个人扫描、局部精修与整章改写记录（包含失败/零扣费调用，仅展示元数据）。',
   },
   'my-ledger': {
-    title: '我的积分流水',
-    description: '查看每次首次赠分、每日签到奖励、调用扣费与管理员调账记录。',
+    title: '积分流水',
+    description: '查看每次注册赠分、每日签到奖励、调用扣费（内联调用详情）与管理员调账记录。',
   },
 };
 
@@ -193,9 +188,9 @@ const PERSONAL_NAV_ITEMS: ReadonlyArray<{
   href: string;
   icon: typeof ChartBarSquareIcon;
 }> = [
-  { key: 'my-overview', label: '我的概览', href: '#my-overview', icon: ChartBarSquareIcon },
-  { key: 'my-logs', label: '我的调用', href: '#my-logs', icon: DocumentTextIcon },
+  { key: 'my-overview', label: '额度与签到', href: '#my-overview', icon: GiftIcon },
   { key: 'my-ledger', label: '积分流水', href: '#my-ledger', icon: CreditCardIcon },
+  { key: 'my-logs', label: '引擎调用', href: '#my-logs', icon: DocumentTextIcon },
 ];
 
 const OPERATION_LABELS: Record<string, string> = {
@@ -226,6 +221,8 @@ interface SystemFormState {
   publicBaseUrl: string;
   allowedOriginsText: string;
   authRequired: boolean;
+  allowRegistration: boolean;
+  showLandingPage: boolean;
   sessionTtlSec: string;
   allowedUsersText: string;
   adminUsersText: string;
@@ -266,6 +263,8 @@ function systemConfigToForm(cfg: AdminSystemConfig): SystemFormState {
     publicBaseUrl: cfg.publicBaseUrl,
     allowedOriginsText: cfg.allowedOrigins.join(', '),
     authRequired: cfg.authRequired,
+    allowRegistration: cfg.allowRegistration,
+    showLandingPage: cfg.showLandingPage,
     sessionTtlSec: String(cfg.sessionTtlSec),
     allowedUsersText: cfg.allowedUsers.join(', '),
     adminUsersText: cfg.adminUsers.join(', '),
@@ -360,6 +359,7 @@ function formatTime(iso: string): string {
 export function AdminConsolePage({
   capabilities,
   themeMode = 'light',
+  initialTab,
   onChangeThemeMode,
   onBackToWorkbench,
   onCapabilitiesRefresh,
@@ -367,13 +367,21 @@ export function AdminConsolePage({
   const showToast = useToast();
   const confirmDialog = useImperativeAlertDialog();
 
-  const [viewMode, setViewMode] = useState<'admin' | 'personal'>(() =>
-    capabilities.isAdmin && window.location.pathname !== '/console' ? 'admin' : 'personal',
-  );
+  const isPersonalTab = (t?: AdminTab) =>
+    t === 'my-overview' || t === 'my-logs' || t === 'my-ledger';
+
+  const [viewMode, setViewMode] = useState<'admin' | 'personal'>(() => {
+    if (initialTab)
+      return isPersonalTab(initialTab) || !capabilities.isAdmin ? 'personal' : 'admin';
+    return capabilities.isAdmin && window.location.pathname !== '/console' ? 'admin' : 'personal';
+  });
   const isAdminView = capabilities.isAdmin && viewMode === 'admin';
-  const [tab, setTab] = useState<AdminTab>(() =>
-    capabilities.isAdmin && window.location.pathname !== '/console' ? 'overview' : 'my-overview',
-  );
+  const [tab, setTab] = useState<AdminTab>(() => {
+    if (initialTab && (isPersonalTab(initialTab) || capabilities.isAdmin)) return initialTab;
+    return capabilities.isAdmin && window.location.pathname !== '/console'
+      ? 'overview'
+      : 'my-overview';
+  });
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -390,6 +398,7 @@ export function AdminConsolePage({
   const [myLedgerTotal, setMyLedgerTotal] = useState(0);
   const [myLedgerPage, setMyLedgerPage] = useState(1);
   const [myLedgerPageSize, setMyLedgerPageSize] = useState(30);
+  const [myLedgerKind, setMyLedgerKind] = useState<string>('all');
 
   const [swWords, setSwWords] = useState<SensitiveWordItem[]>([]);
   const [swTotal, setSwTotal] = useState(0);
@@ -669,9 +678,13 @@ export function AdminConsolePage({
   );
 
   const loadMyLedger = useCallback(
-    async (page = myLedgerPage, pageSize = myLedgerPageSize) => {
+    async (page = myLedgerPage, pageSize = myLedgerPageSize, kind = myLedgerKind) => {
       try {
-        const res = await fetchAccountLedger(pageSize, (Math.max(1, page) - 1) * pageSize);
+        const res = await fetchAccountLedger({
+          kind: kind === 'all' ? undefined : (kind as CreditLedgerKind),
+          limit: pageSize,
+          offset: (Math.max(1, page) - 1) * pageSize,
+        });
         setMyLedger(res.items);
         setMyLedgerTotal(res.total);
       } catch (err) {
@@ -681,13 +694,13 @@ export function AdminConsolePage({
         });
       }
     },
-    [myLedgerPage, myLedgerPageSize, showToast],
+    [myLedgerKind, myLedgerPage, myLedgerPageSize, showToast],
   );
 
   useEffect(() => {
     if (tab === 'my-overview') void loadMyOverview();
     else if (tab === 'my-logs') void loadMyLogs(myLogsPage, myLogsPageSize);
-    else if (tab === 'my-ledger') void loadMyLedger(myLedgerPage, myLedgerPageSize);
+    else if (tab === 'my-ledger') void loadMyLedger(myLedgerPage, myLedgerPageSize, myLedgerKind);
     else if (!capabilities.isAdmin) return;
     else if (tab === 'overview') void loadOverview();
     else if (tab === 'models') void loadModels();
@@ -719,6 +732,7 @@ export function AdminConsolePage({
     myLogsPageSize,
     myLedgerPage,
     myLedgerPageSize,
+    myLedgerKind,
   ]);
 
   const handleRefreshCurrentTab = async () => {
@@ -731,7 +745,8 @@ export function AdminConsolePage({
           op: myLogOp,
           status: myLogStatus,
         });
-      else if (tab === 'my-ledger') await loadMyLedger(myLedgerPage, myLedgerPageSize);
+      else if (tab === 'my-ledger')
+        await loadMyLedger(myLedgerPage, myLedgerPageSize, myLedgerKind);
       else if (tab === 'overview') await loadOverview();
       else if (tab === 'models') await loadModels();
       else if (tab === 'users') await loadUsers(usersPage, usersPageSize, userQuery);
@@ -979,6 +994,8 @@ export function AdminConsolePage({
       publicBaseUrl: systemForm.publicBaseUrl.trim(),
       allowedOrigins: splitList(systemForm.allowedOriginsText),
       authRequired: systemForm.authRequired,
+      allowRegistration: systemForm.allowRegistration,
+      showLandingPage: systemForm.showLandingPage,
       sessionTtlSec,
       allowedUsers: splitList(systemForm.allowedUsersText),
       adminUsers: splitList(systemForm.adminUsersText),
@@ -1062,54 +1079,6 @@ export function AdminConsolePage({
 
   const maxModelCalls = Math.max(1, ...(overview?.byModel.map((m) => m.calls) ?? [1]));
   const maxOpCalls = Math.max(1, ...(overview?.byOperation.map((o) => o.calls) ?? [1]));
-
-  const modelsPagination = useTablePagination<AdminModelConfig>({
-    page: modelsPage,
-    onPageChange: setModelsPage,
-    totalItems: models.length,
-    pageSize: modelsPageSize,
-    onPageSizeChange: (size) => {
-      setModelsPageSize(size);
-      setModelsPage(1);
-    },
-    pageSizeOptions: [10, 20, 50],
-    variant: 'pages',
-    position: 'below',
-    align: 'end',
-    label: '模型列表分页',
-  });
-
-  const usersPagination = useTablePagination<AdminUserItem>({
-    page: usersPage,
-    onPageChange: setUsersPage,
-    totalItems: usersTotal,
-    pageSize: usersPageSize,
-    onPageSizeChange: (size) => {
-      setUsersPageSize(size);
-      setUsersPage(1);
-    },
-    pageSizeOptions: [10, 20, 50],
-    variant: 'pages',
-    position: 'below',
-    align: 'end',
-    label: '用户列表分页',
-  });
-
-  const logsPagination = useTablePagination<CallLogItem>({
-    page: logsPage,
-    onPageChange: setLogsPage,
-    totalItems: logsTotal,
-    pageSize: logsPageSize,
-    onPageSizeChange: (size) => {
-      setLogsPageSize(size);
-      setLogsPage(1);
-    },
-    pageSizeOptions: [20, 30, 50, 100],
-    variant: 'pages',
-    position: 'below',
-    align: 'end',
-    label: '调用日志分页',
-  });
 
   const byModelColumns: TableColumn<AdminOverview['byModel'][number]>[] = [
     {
@@ -1289,22 +1258,27 @@ export function AdminConsolePage({
     {
       key: 'actions',
       header: '操作',
-      width: pixel(256),
+      width: pixel(108),
       align: 'end',
+      resizable: false,
       renderCell: (m) => (
-        <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
-          <Button
-            label={testingModelId === m.id ? '测试中' : '测连通'}
+        <div className="inkwash-action-cell">
+          <IconButton
             size="sm"
-            variant="secondary"
+            variant="ghost"
+            label={`测试模型「${m.name}」连通性`}
+            tooltip={testingModelId === m.id ? '连通测试中…' : '测试连通'}
             isLoading={testingModelId === m.id}
             isDisabled={testingModelId === m.id}
+            icon={<Icon icon={SignalIcon} size="sm" />}
             onClick={() => void handleTestModel(m.id)}
           />
-          <Button
-            label="编辑"
+          <IconButton
             size="sm"
-            variant="secondary"
+            variant="ghost"
+            label={`编辑模型「${m.name}」`}
+            tooltip="编辑模型"
+            icon={<Icon icon={PencilSquareIcon} size="sm" />}
             onClick={() => setModelForm(modelToForm(m))}
           />
           <MoreMenu
@@ -1342,7 +1316,7 @@ export function AdminConsolePage({
               },
             ]}
           />
-        </HStack>
+        </div>
       ),
     },
   ];
@@ -1433,14 +1407,17 @@ export function AdminConsolePage({
     {
       key: 'actions',
       header: '操作',
-      width: pixel(156),
+      width: pixel(84),
       align: 'end',
+      resizable: false,
       renderCell: (u) => (
-        <HStack gap={1.5} hAlign="end" vAlign="center" wrap="nowrap">
-          <Button
-            label="调账"
+        <div className="inkwash-action-cell">
+          <IconButton
             size="sm"
-            variant="secondary"
+            variant="ghost"
+            label={`调整「${u.name}」积分`}
+            tooltip="调整积分"
+            icon={<Icon icon={BanknotesIcon} size="sm" />}
             onClick={() => {
               setAdjustTarget(u);
               setAdjustDelta('');
@@ -1494,7 +1471,7 @@ export function AdminConsolePage({
               },
             ]}
           />
-        </HStack>
+        </div>
       ),
     },
   ];
@@ -1628,1504 +1605,1621 @@ export function AdminConsolePage({
   const activeNavItems = isAdminView ? ADMIN_NAV_ITEMS : PERSONAL_NAV_ITEMS;
 
   return (
-    <AppShell
-      variant="surface"
-      contentPadding={6}
-      height="fill"
-      mobileNav={{ isOpen: isMobileNavOpen, onOpenChange: setIsMobileNavOpen }}
-      topNav={
-        <TopNav
-          label={isAdminView ? 'Inkwash 管理后台导航' : 'Inkwash 个人控制台导航'}
-          heading={
-            <TopNavHeading
-              heading="Inkwash"
-              subheading={isAdminView ? '管理后台' : '个人控制台'}
-              logo={
-                <NavIcon
-                  icon={
-                    <Icon icon={isAdminView ? ShieldCheckIcon : ChartBarSquareIcon} size="sm" />
-                  }
-                />
-              }
-            />
-          }
-          startContent={
-            <>
-              {activeNavItems.map((item) => (
-                <TopNavItem
-                  key={item.key}
-                  label={item.label}
-                  href={item.href}
-                  isSelected={tab === item.key}
-                  icon={<Icon icon={item.icon} size="sm" />}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setTab(item.key);
-                    setIsMobileNavOpen(false);
-                  }}
-                />
-              ))}
-            </>
-          }
-          endContent={
-            <>
-              {capabilities.isAdmin && (
-                <Button
-                  label={isAdminView ? '我的调用' : '管理后台'}
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    if (isAdminView) {
-                      setViewMode('personal');
-                      setTab('my-overview');
-                    } else {
-                      setViewMode('admin');
-                      setTab('overview');
-                    }
-                    setIsMobileNavOpen(false);
-                  }}
-                />
-              )}
-              <IconButton
-                label="刷新当前页"
-                tooltip="刷新当前页"
-                variant="ghost"
-                size="sm"
-                isLoading={isRefreshing}
-                icon={<Icon icon={ArrowPathIcon} size="sm" />}
-                onClick={() => void handleRefreshCurrentTab()}
+    <div className="inkwash-admin-shell">
+      <AppShell
+        variant="surface"
+        contentPadding={0}
+        height="fill"
+        mobileNav={{ isOpen: isMobileNavOpen, onOpenChange: setIsMobileNavOpen }}
+        topNav={
+          <TopNav
+            label={isAdminView ? 'Inkwash 管理后台导航' : 'Inkwash 个人控制台导航'}
+            heading={
+              <TopNavHeading
+                heading="Inkwash"
+                subheading={isAdminView ? '管理后台' : '个人控制台'}
+                headingHref="/"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onBackToWorkbench();
+                }}
               />
-              {onChangeThemeMode && (
+            }
+            startContent={
+              <>
+                {activeNavItems.map((item) => (
+                  <TopNavItem
+                    key={item.key}
+                    label={item.label}
+                    href={item.href}
+                    isSelected={tab === item.key}
+                    icon={<Icon icon={item.icon} size="sm" />}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setTab(item.key);
+                      setIsMobileNavOpen(false);
+                    }}
+                  />
+                ))}
+              </>
+            }
+            endContent={
+              <>
+                {capabilities.isAdmin && (
+                  <Button
+                    label={isAdminView ? '我的调用' : '管理后台'}
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      if (isAdminView) {
+                        setViewMode('personal');
+                        setTab('my-overview');
+                      } else {
+                        setViewMode('admin');
+                        setTab('overview');
+                      }
+                      setIsMobileNavOpen(false);
+                    }}
+                  />
+                )}
                 <IconButton
-                  label={isDarkTheme ? '切换为浅色主题' : '切换为深色主题'}
-                  tooltip={isDarkTheme ? '浅色主题' : '深色主题'}
+                  label="刷新当前页"
+                  tooltip="刷新当前页"
                   variant="ghost"
                   size="sm"
-                  icon={<Icon icon={isDarkTheme ? SunIcon : MoonIcon} size="sm" />}
-                  onClick={() => onChangeThemeMode(isDarkTheme ? 'light' : 'dark')}
+                  isLoading={isRefreshing}
+                  icon={<Icon icon={ArrowPathIcon} size="sm" />}
+                  onClick={() => void handleRefreshCurrentTab()}
                 />
-              )}
+                {onChangeThemeMode && (
+                  <IconButton
+                    label={isDarkTheme ? '切换为浅色主题' : '切换为深色主题'}
+                    tooltip={isDarkTheme ? '浅色主题' : '深色主题'}
+                    variant="ghost"
+                    size="sm"
+                    icon={<Icon icon={isDarkTheme ? SunIcon : MoonIcon} size="sm" />}
+                    onClick={() => onChangeThemeMode(isDarkTheme ? 'light' : 'dark')}
+                  />
+                )}
+                <Button
+                  label="返回工作台"
+                  variant="secondary"
+                  size="sm"
+                  icon={<Icon icon={ArrowLeftIcon} size="sm" />}
+                  onClick={onBackToWorkbench}
+                />
+                <Avatar
+                  name={capabilities.user?.name ?? '管理员'}
+                  src={capabilities.user?.avatarUrl}
+                  size="sm"
+                />
+              </>
+            }
+          />
+        }
+      >
+        <div className="inkwash-admin-viewport">
+          <div className="inkwash-admin-header">
+            <VStack gap={0.5}>
+              <Heading level={3} accessibilityLevel={1}>
+                {PAGE_META[tab].title}
+              </Heading>
+              <Text type="supporting" color="secondary">
+                {PAGE_META[tab].description}
+              </Text>
+            </VStack>
+            {tab === 'overview' && (
               <Button
-                label="返回工作台"
+                label="查看调用日志"
                 variant="secondary"
                 size="sm"
-                icon={<Icon icon={ArrowLeftIcon} size="sm" />}
-                onClick={onBackToWorkbench}
-              />
-              <Avatar
-                name={capabilities.user?.name ?? '管理员'}
-                src={capabilities.user?.avatarUrl}
-                size="sm"
-              />
-            </>
-          }
-        />
-      }
-    >
-      <VStack gap={6} xstyle={styles.contentMax}>
-        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-          <VStack gap={1}>
-            <Heading level={2} accessibilityLevel={1}>
-              {PAGE_META[tab].title}
-            </Heading>
-            <Text type="body" color="secondary">
-              {PAGE_META[tab].description}
-            </Text>
-          </VStack>
-          {tab === 'overview' && (
-            <Button
-              label="查看调用日志"
-              variant="secondary"
-              size="sm"
-              icon={<Icon icon={DocumentTextIcon} size="sm" />}
-              onClick={() => setTab('logs')}
-            />
-          )}
-          {tab === 'models' && (
-            <Button
-              label="新增模型"
-              variant="primary"
-              size="sm"
-              icon={<Icon icon={PlusIcon} size="sm" />}
-              onClick={() => setModelForm(emptyModelForm())}
-            />
-          )}
-          {tab === 'settings' && (
-            <Button
-              label={savingSettings ? '保存中…' : '保存策略'}
-              variant="primary"
-              size="sm"
-              isLoading={savingSettings}
-              isDisabled={savingSettings || !settings}
-              onClick={() => void handleSaveSettings()}
-            />
-          )}
-          {tab === 'system' && (
-            <Button
-              label={savingSystem ? '保存中…' : '保存系统配置'}
-              variant="primary"
-              size="sm"
-              isLoading={savingSystem}
-              isDisabled={savingSystem || !systemForm}
-              onClick={() => void handleSaveSystemConfig()}
-            />
-          )}
-        </HStack>
-
-        {tab === 'overview' && (
-          <VStack gap={5}>
-            <Grid columns={{ minWidth: 240, max: 4, repeat: 'fit' }} gap={4}>
-              <Card>
-                <VStack gap={2}>
-                  <Text type="supporting" color="secondary">
-                    总用户数
-                  </Text>
-                  {overview ? (
-                    <>
-                      <Heading level={2} accessibilityLevel={3}>
-                        {overview.totalUsers.toLocaleString()}
-                      </Heading>
-                      <Text type="supporting" color="secondary">
-                        24h 活跃 {overview.activeUsers24h} 人
-                      </Text>
-                    </>
-                  ) : (
-                    <>
-                      <Skeleton height={32} width="55%" />
-                      <Skeleton height={16} width="70%" />
-                    </>
-                  )}
-                </VStack>
-              </Card>
-              <Card>
-                <VStack gap={2}>
-                  <Text type="supporting" color="secondary">
-                    累计调用
-                  </Text>
-                  {overview ? (
-                    <>
-                      <Heading level={2} accessibilityLevel={3}>
-                        {overview.totalCalls.toLocaleString()}
-                      </Heading>
-                      <Text type="supporting" color="secondary">
-                        今日新增 {overview.callsToday.toLocaleString()} 次
-                      </Text>
-                    </>
-                  ) : (
-                    <>
-                      <Skeleton height={32} width="55%" />
-                      <Skeleton height={16} width="70%" />
-                    </>
-                  )}
-                </VStack>
-              </Card>
-              <Card>
-                <VStack gap={2}>
-                  <Text type="supporting" color="secondary">
-                    累计 Token
-                  </Text>
-                  {overview ? (
-                    <>
-                      <Heading level={2} accessibilityLevel={3}>
-                        {overview.totalTokens.toLocaleString()}
-                      </Heading>
-                      <Text type="supporting" color="secondary">
-                        含上游真实与字符估算
-                      </Text>
-                    </>
-                  ) : (
-                    <>
-                      <Skeleton height={32} width="55%" />
-                      <Skeleton height={16} width="70%" />
-                    </>
-                  )}
-                </VStack>
-              </Card>
-              <Card>
-                <VStack gap={2}>
-                  <Text type="supporting" color="secondary">
-                    累计消耗积分
-                  </Text>
-                  {overview ? (
-                    <>
-                      <Heading level={2} accessibilityLevel={3}>
-                        {overview.totalCreditsSpent.toLocaleString()}
-                      </Heading>
-                      <HStack gap={1.5} vAlign="center">
-                        <StatusDot
-                          variant={
-                            overview.successRate >= 0.95
-                              ? 'success'
-                              : overview.totalCalls > 0
-                                ? 'warning'
-                                : 'neutral'
-                          }
-                          label="请求成功率"
-                        />
-                        <Text type="supporting" color="secondary">
-                          成功率 {(overview.successRate * 100).toFixed(1)}%
-                        </Text>
-                      </HStack>
-                    </>
-                  ) : (
-                    <>
-                      <Skeleton height={32} width="55%" />
-                      <Skeleton height={16} width="70%" />
-                    </>
-                  )}
-                </VStack>
-              </Card>
-            </Grid>
-
-            <Grid columns={{ minWidth: 460, max: 2, repeat: 'fit' }} gap={5}>
-              <Card>
-                <VStack gap={4}>
-                  <HStack hAlign="between" vAlign="center">
-                    <Heading level={4} accessibilityLevel={2}>
-                      按模型调用统计
-                    </Heading>
-                    <Button
-                      label="管理模型"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setTab('models')}
-                    />
-                  </HStack>
-                  <Table
-                    data={overview?.byModel ?? []}
-                    columns={byModelColumns}
-                    idKey="modelId"
-                    density="balanced"
-                    dividers="rows"
-                    hasHover
-                    emptyState={
-                      <EmptyState
-                        title="暂无模型调用记录"
-                        description="用户触发检测或改写后将按模型汇总用量。"
-                        isCompact
-                      />
-                    }
-                  />
-                </VStack>
-              </Card>
-
-              <Card>
-                <VStack gap={4}>
-                  <HStack hAlign="between" vAlign="center">
-                    <Heading level={4} accessibilityLevel={2}>
-                      按接口类型统计
-                    </Heading>
-                    <Button
-                      label="明细日志"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setTab('logs')}
-                    />
-                  </HStack>
-                  <Table
-                    data={overview?.byOperation ?? []}
-                    columns={byOpColumns}
-                    idKey="operation"
-                    density="balanced"
-                    dividers="rows"
-                    hasHover
-                    emptyState={
-                      <EmptyState
-                        title="暂无接口调用记录"
-                        description="各环节调用完成后将汇总扫描、精修与改写分布。"
-                        isCompact
-                      />
-                    }
-                  />
-                </VStack>
-              </Card>
-            </Grid>
-          </VStack>
-        )}
-
-        {tab === 'models' && (
-          <VStack gap={4}>
-            <Divider />
-            <Table
-              data={pagedModels}
-              columns={modelColumns}
-              idKey="id"
-              density="balanced"
-              dividers="rows"
-              hasHover
-              plugins={{ pagination: modelsPagination }}
-              emptyState={
-                <EmptyState
-                  title="尚未配置模型"
-                  description="点击右上角「新增模型」添加上游推理节点与积分费率。"
-                  actions={
-                    <Button
-                      label="新增模型"
-                      variant="primary"
-                      size="sm"
-                      icon={<Icon icon={PlusIcon} size="sm" />}
-                      onClick={() => setModelForm(emptyModelForm())}
-                    />
-                  }
-                />
-              }
-            />
-          </VStack>
-        )}
-
-        {tab === 'users' && (
-          <VStack gap={4}>
-            <HStack gap={3} hAlign="between" vAlign="center" wrap="wrap">
-              <HStack gap={2} vAlign="center" wrap="wrap">
-                <TextInput
-                  type="search"
-                  label="搜索用户"
-                  isLabelHidden
-                  startIcon="search"
-                  hasClear
-                  placeholder="按名称、邮箱或账号 ID 搜索…"
-                  value={userQuery}
-                  onChange={(v) => {
-                    setUserQuery(v);
-                    setUsersPage(1);
-                  }}
-                  onEnter={() => {
-                    setUsersPage(1);
-                    void loadUsers(1, usersPageSize, userQuery);
-                  }}
-                  width={320}
-                />
-                <Button
-                  label="查询"
-                  variant="secondary"
-                  onClick={() => {
-                    setUsersPage(1);
-                    void loadUsers(1, usersPageSize, userQuery);
-                  }}
-                />
-              </HStack>
-              <Text type="supporting" color="secondary">
-                共 {usersTotal.toLocaleString()} 位用户
-              </Text>
-            </HStack>
-
-            <Divider />
-
-            <Table
-              data={users}
-              columns={userColumns}
-              idKey="id"
-              density="balanced"
-              dividers="rows"
-              hasHover
-              plugins={{ pagination: usersPagination }}
-              emptyState={
-                <EmptyState
-                  title={userQuery.trim() ? '未找到匹配用户' : '暂无用户记录'}
-                  description={
-                    userQuery.trim()
-                      ? '可清空搜索词后查看全部已注册成员。'
-                      : '用户首次登录后将自动建档。'
-                  }
-                  actions={
-                    userQuery.trim() ? (
-                      <Button
-                        label="清空搜索"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => {
-                          setUserQuery('');
-                          setUsersPage(1);
-                          void loadUsers(1, usersPageSize, '');
-                        }}
-                      />
-                    ) : undefined
-                  }
-                  isCompact
-                />
-              }
-            />
-          </VStack>
-        )}
-
-        {tab === 'logs' && (
-          <VStack gap={4}>
-            <HStack gap={2} hAlign="between" vAlign="center" wrap="wrap">
-              <HStack gap={2} vAlign="center" wrap="wrap">
-                <TextInput
-                  label="按用户 ID 筛选"
-                  isLabelHidden
-                  hasClear
-                  placeholder="用户 ID"
-                  value={logFilterUserId}
-                  onChange={(v) => {
-                    setLogFilterUserId(v);
-                    setLogsPage(1);
-                  }}
-                  onEnter={() => {
-                    setLogsPage(1);
-                    void loadLogs(1, logsPageSize, {
-                      userId: logFilterUserId,
-                      modelId: logFilterModelId,
-                      op: logFilterOp,
-                      status: logFilterStatus,
-                    });
-                  }}
-                  width={220}
-                />
-                <TextInput
-                  label="按模型 ID 筛选"
-                  isLabelHidden
-                  hasClear
-                  placeholder="按模型 ID 筛选"
-                  value={logFilterModelId}
-                  onChange={(v) => {
-                    setLogFilterModelId(v);
-                    setLogsPage(1);
-                  }}
-                  onEnter={() => {
-                    setLogsPage(1);
-                    void loadLogs(1, logsPageSize, {
-                      userId: logFilterUserId,
-                      modelId: logFilterModelId,
-                      op: logFilterOp,
-                      status: logFilterStatus,
-                    });
-                  }}
-                  width={160}
-                />
-                <Selector
-                  label="按操作类型筛选"
-                  isLabelHidden
-                  width={140}
-                  value={logFilterOp}
-                  options={[
-                    { value: 'all', label: '全部操作' },
-                    { value: 'scan', label: '全文检测' },
-                    { value: 'surgical', label: '局部精修' },
-                    { value: 'surgical-batch', label: '批量精修' },
-                    { value: 'rewrite', label: '整章改写' },
-                  ]}
-                  onChange={(v) => {
-                    setLogFilterOp(String(v ?? 'all'));
-                    setLogsPage(1);
-                  }}
-                />
-                <Selector
-                  label="按状态筛选"
-                  isLabelHidden
-                  width={120}
-                  value={logFilterStatus}
-                  options={[
-                    { value: 'all', label: '全部状态' },
-                    { value: 'ok', label: '成功' },
-                    { value: 'error', label: '失败' },
-                    { value: 'cancelled', label: '已取消' },
-                  ]}
-                  onChange={(v) => {
-                    setLogFilterStatus(String(v ?? 'all'));
-                    setLogsPage(1);
-                  }}
-                />
-                <Button
-                  label="筛选"
-                  variant="primary"
-                  onClick={() => {
-                    setLogsPage(1);
-                    void loadLogs(1, logsPageSize, {
-                      userId: logFilterUserId,
-                      modelId: logFilterModelId,
-                      op: logFilterOp,
-                      status: logFilterStatus,
-                    });
-                  }}
-                />
-                {hasActiveLogFilters && (
-                  <Button label="重置" variant="ghost" onClick={handleResetLogFilters} />
-                )}
-              </HStack>
-              <Text type="supporting" color="secondary">
-                共 {logsTotal.toLocaleString()} 条（仅元数据）
-              </Text>
-            </HStack>
-
-            <Divider />
-
-            <Table
-              data={logs}
-              columns={logColumns}
-              idKey="id"
-              density="balanced"
-              dividers="rows"
-              hasHover
-              plugins={{ pagination: logsPagination }}
-              emptyState={
-                <EmptyState
-                  title={hasActiveLogFilters ? '当前筛选条件无日志' : '暂无调用日志'}
-                  description={
-                    hasActiveLogFilters
-                      ? '可尝试放宽模型或状态筛选条件。'
-                      : '每次检测与改写完成后将自动记录元数据流水。'
-                  }
-                  actions={
-                    hasActiveLogFilters ? (
-                      <Button
-                        label="重置筛选"
-                        variant="secondary"
-                        size="sm"
-                        onClick={handleResetLogFilters}
-                      />
-                    ) : undefined
-                  }
-                  isCompact
-                />
-              }
-            />
-          </VStack>
-        )}
-
-        {tab === 'settings' && (
-          <Grid columns={{ minWidth: 440, max: 2, repeat: 'fit' }} gap={5}>
-            <Card>
-              {!settings ? (
-                <VStack gap={4}>
-                  <Skeleton height={24} width="40%" />
-                  <Skeleton height={44} />
-                  <Skeleton height={64} />
-                </VStack>
-              ) : (
-                <VStack gap={4}>
-                  <VStack gap={1}>
-                    <Heading level={4} accessibilityLevel={2}>
-                      积分计费与初始额度
-                    </Heading>
-                    <Text type="supporting" color="secondary">
-                      控制模型调用是否校验余额与扣减积分，新成员登录时自动入账体验额度。
-                    </Text>
-                  </VStack>
-                  <Switch
-                    label="开启积分计费扣费"
-                    description="关闭后所有模型调用均免费放行，但仍正常记录 Token 与元数据调用日志。"
-                    value={settings.billingEnabled}
-                    onChange={(checked) =>
-                      setSettings((s) => (s ? { ...s, billingEnabled: checked } : s))
-                    }
-                  />
-                  <Divider variant="subtle" />
-                  <TextInput
-                    label="新用户首次登录赠送积分"
-                    value={String(settings.signupBonusCredits)}
-                    onChange={(v) =>
-                      setSettings((s) =>
-                        s ? { ...s, signupBonusCredits: Math.max(0, Number(v) || 0) } : s,
-                      )
-                    }
-                  />
-                </VStack>
-              )}
-            </Card>
-
-            <Card>
-              {!settings ? (
-                <VStack gap={4}>
-                  <Skeleton height={24} width="40%" />
-                  <Skeleton height={56} />
-                  <Skeleton height={56} />
-                </VStack>
-              ) : (
-                <VStack gap={4}>
-                  <VStack gap={1}>
-                    <Heading level={4} accessibilityLevel={2}>
-                      每日签到奖励规则
-                    </Heading>
-                    <Text type="supporting" color="secondary">
-                      按东八区（Asia/Shanghai）自然日结算，连续签到逐日递增直到达到单次上限。
-                    </Text>
-                  </VStack>
-                  <TextInput
-                    label="每日签到基础积分"
-                    value={String(settings.dailyCheckinCredits)}
-                    onChange={(v) =>
-                      setSettings((s) =>
-                        s ? { ...s, dailyCheckinCredits: Math.max(0, Number(v) || 0) } : s,
-                      )
-                    }
-                  />
-                  <Grid columns={2} gap={4}>
-                    <TextInput
-                      label="连续签到每日递增奖励"
-                      value={String(settings.dailyCheckinStreakBonus)}
-                      onChange={(v) =>
-                        setSettings((s) =>
-                          s ? { ...s, dailyCheckinStreakBonus: Math.max(0, Number(v) || 0) } : s,
-                        )
-                      }
-                    />
-                    <TextInput
-                      label="每日签到单次奖励上限"
-                      value={String(settings.dailyCheckinMaxCredits)}
-                      onChange={(v) =>
-                        setSettings((s) =>
-                          s ? { ...s, dailyCheckinMaxCredits: Math.max(0, Number(v) || 0) } : s,
-                        )
-                      }
-                    />
-                  </Grid>
-                  <Divider variant="subtle" />
-                  <Text type="supporting" color="secondary">
-                    奖励预览：第 1 天 +{settings.dailyCheckinCredits} 分 → 第 2 天 +
-                    {nextCheckinDay2} 分 → 第 3 天 +{nextCheckinDay3} 分（封顶 +
-                    {settings.dailyCheckinMaxCredits} 分/天）。
-                  </Text>
-                </VStack>
-              )}
-            </Card>
-          </Grid>
-        )}
-
-        {tab === 'system' && (
-          <VStack gap={5}>
-            {systemForm?.localDevBypassActive && (
-              <Banner
-                status="info"
-                collapsible={false}
-                title="当前处于本地开发免登录模式"
-                description="网关检测到 NODE_ENV=development 且本地开关已放行，访问工作台与管理后台会自动以本地开发者身份免密进入；下方数据库中的「开启强制登录」设置仅作用于生产部署。"
+                icon={<Icon icon={DocumentTextIcon} size="sm" />}
+                onClick={() => setTab('logs')}
               />
             )}
+            {tab === 'models' && (
+              <Button
+                label="新增模型"
+                variant="primary"
+                size="sm"
+                icon={<Icon icon={PlusIcon} size="sm" />}
+                onClick={() => setModelForm(emptyModelForm())}
+              />
+            )}
+            {tab === 'settings' && (
+              <Button
+                label={savingSettings ? '保存中…' : '保存策略'}
+                variant="primary"
+                size="sm"
+                isLoading={savingSettings}
+                isDisabled={savingSettings || !settings}
+                onClick={() => void handleSaveSettings()}
+              />
+            )}
+            {tab === 'system' && (
+              <Button
+                label={savingSystem ? '保存中…' : '保存系统配置'}
+                variant="primary"
+                size="sm"
+                isLoading={savingSystem}
+                isDisabled={savingSystem || !systemForm}
+                onClick={() => void handleSaveSystemConfig()}
+              />
+            )}
+          </div>
 
-            <Grid columns={{ minWidth: 460, max: 2, repeat: 'fit' }} gap={5}>
-              <Card>
-                {!systemForm ? (
-                  <VStack gap={4}>
-                    <Skeleton height={24} width="45%" />
-                    <Skeleton height={48} />
-                    <Skeleton height={48} />
-                    <Skeleton height={48} />
-                  </VStack>
-                ) : (
-                  <VStack gap={4}>
-                    <VStack gap={1}>
-                      <Heading level={4} accessibilityLevel={2}>
-                        站点域名、登录门禁与权限名单
-                      </Heading>
+          {tab === 'overview' && (
+            <div className="inkwash-admin-scroll-body">
+              <VStack gap={4}>
+                <Grid columns={{ minWidth: 240, max: 4, repeat: 'fit' }} gap={4}>
+                  <Card>
+                    <VStack gap={2}>
                       <Text type="supporting" color="secondary">
-                        配置全部持久化于数据库，保存后无需修改环境变量或重启容器即可热生效。
+                        总用户数
                       </Text>
+                      {overview ? (
+                        <>
+                          <Heading level={2} accessibilityLevel={3}>
+                            {overview.totalUsers.toLocaleString()}
+                          </Heading>
+                          <Text type="supporting" color="secondary">
+                            24h 活跃 {overview.activeUsers24h} 人
+                          </Text>
+                        </>
+                      ) : (
+                        <>
+                          <Skeleton height={32} width="55%" />
+                          <Skeleton height={16} width="70%" />
+                        </>
+                      )}
                     </VStack>
+                  </Card>
+                  <Card>
+                    <VStack gap={2}>
+                      <Text type="supporting" color="secondary">
+                        累计调用
+                      </Text>
+                      {overview ? (
+                        <>
+                          <Heading level={2} accessibilityLevel={3}>
+                            {overview.totalCalls.toLocaleString()}
+                          </Heading>
+                          <Text type="supporting" color="secondary">
+                            今日新增 {overview.callsToday.toLocaleString()} 次
+                          </Text>
+                        </>
+                      ) : (
+                        <>
+                          <Skeleton height={32} width="55%" />
+                          <Skeleton height={16} width="70%" />
+                        </>
+                      )}
+                    </VStack>
+                  </Card>
+                  <Card>
+                    <VStack gap={2}>
+                      <Text type="supporting" color="secondary">
+                        累计 Token
+                      </Text>
+                      {overview ? (
+                        <>
+                          <Heading level={2} accessibilityLevel={3}>
+                            {overview.totalTokens.toLocaleString()}
+                          </Heading>
+                          <Text type="supporting" color="secondary">
+                            含上游真实与字符估算
+                          </Text>
+                        </>
+                      ) : (
+                        <>
+                          <Skeleton height={32} width="55%" />
+                          <Skeleton height={16} width="70%" />
+                        </>
+                      )}
+                    </VStack>
+                  </Card>
+                  <Card>
+                    <VStack gap={2}>
+                      <Text type="supporting" color="secondary">
+                        累计消耗积分
+                      </Text>
+                      {overview ? (
+                        <>
+                          <Heading level={2} accessibilityLevel={3}>
+                            {overview.totalCreditsSpent.toLocaleString()}
+                          </Heading>
+                          <HStack gap={1.5} vAlign="center">
+                            <StatusDot
+                              variant={
+                                overview.successRate >= 0.95
+                                  ? 'success'
+                                  : overview.totalCalls > 0
+                                    ? 'warning'
+                                    : 'neutral'
+                              }
+                              label="请求成功率"
+                            />
+                            <Text type="supporting" color="secondary">
+                              成功率 {(overview.successRate * 100).toFixed(1)}%
+                            </Text>
+                          </HStack>
+                        </>
+                      ) : (
+                        <>
+                          <Skeleton height={32} width="55%" />
+                          <Skeleton height={16} width="70%" />
+                        </>
+                      )}
+                    </VStack>
+                  </Card>
+                </Grid>
 
-                    <Switch
-                      label="生产环境强制登录校验"
-                      description="关闭后允许匿名访客直接访问；开启后需通过下方 OAuth 或口令登录。"
-                      value={systemForm.authRequired}
-                      onChange={(checked) =>
-                        setSystemForm((f) => (f ? { ...f, authRequired: checked } : f))
-                      }
-                    />
-
-                    <Grid columns={2} gap={3}>
-                      <TextInput
-                        label="站点对外根地址"
-                        placeholder="https://example.com"
-                        value={systemForm.publicBaseUrl}
-                        onChange={(v) => setSystemForm((f) => (f ? { ...f, publicBaseUrl: v } : f))}
+                <Grid columns={{ minWidth: 460, max: 2, repeat: 'fit' }} gap={5}>
+                  <Card>
+                    <VStack gap={4}>
+                      <HStack hAlign="between" vAlign="center">
+                        <Heading level={4} accessibilityLevel={2}>
+                          按模型调用统计
+                        </Heading>
+                        <Button
+                          label="管理模型"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setTab('models')}
+                        />
+                      </HStack>
+                      <Table
+                        data={overview?.byModel ?? []}
+                        columns={byModelColumns}
+                        idKey="modelId"
+                        density="balanced"
+                        dividers="rows"
+                        hasHover
+                        emptyState={
+                          <EmptyState
+                            title="暂无模型调用记录"
+                            description="用户触发检测或改写后将按模型汇总用量。"
+                            isCompact
+                          />
+                        }
                       />
-                      <TextInput
-                        label="会话有效期 (秒)"
-                        value={systemForm.sessionTtlSec}
-                        onChange={(v) => setSystemForm((f) => (f ? { ...f, sessionTtlSec: v } : f))}
+                    </VStack>
+                  </Card>
+
+                  <Card>
+                    <VStack gap={4}>
+                      <HStack hAlign="between" vAlign="center">
+                        <Heading level={4} accessibilityLevel={2}>
+                          按接口类型统计
+                        </Heading>
+                        <Button
+                          label="明细日志"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setTab('logs')}
+                        />
+                      </HStack>
+                      <Table
+                        data={overview?.byOperation ?? []}
+                        columns={byOpColumns}
+                        idKey="operation"
+                        density="balanced"
+                        dividers="rows"
+                        hasHover
+                        emptyState={
+                          <EmptyState
+                            title="暂无接口调用记录"
+                            description="各环节调用完成后将汇总扫描、精修与改写分布。"
+                            isCompact
+                          />
+                        }
                       />
-                    </Grid>
+                    </VStack>
+                  </Card>
+                </Grid>
+              </VStack>
+            </div>
+          )}
 
-                    <TextInput
-                      label="允许跨域的 Origin 白名单（逗号分隔）"
-                      value={systemForm.allowedOriginsText}
-                      onChange={(v) =>
-                        setSystemForm((f) => (f ? { ...f, allowedOriginsText: v } : f))
-                      }
+          {tab === 'models' && (
+            <div className="inkwash-admin-pane">
+              <div className="inkwash-admin-table-frame">
+                <div className="inkwash-admin-table-scroll">
+                  <Table
+                    data={pagedModels}
+                    columns={modelColumns}
+                    idKey="id"
+                    density="compact"
+                    dividers="rows"
+                    hasHover
+                    emptyState={
+                      <EmptyState
+                        title="尚未配置模型"
+                        description="点击右上角「新增模型」添加上游推理节点与积分费率。"
+                        actions={
+                          <Button
+                            label="新增模型"
+                            variant="primary"
+                            size="sm"
+                            icon={<Icon icon={PlusIcon} size="sm" />}
+                            onClick={() => setModelForm(emptyModelForm())}
+                          />
+                        }
+                      />
+                    }
+                  />
+                </div>
+                <div className="inkwash-admin-pagination-bar">
+                  <Text type="supporting" color="secondary">
+                    共 {models.length.toLocaleString()} 个模型节点
+                  </Text>
+                  <Pagination
+                    size="sm"
+                    variant="pages"
+                    page={modelsPage}
+                    totalItems={models.length}
+                    pageSize={modelsPageSize}
+                    pageSizeOptions={[10, 20, 50]}
+                    onChange={setModelsPage}
+                    onPageSizeChange={(size) => {
+                      setModelsPageSize(size);
+                      setModelsPage(1);
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'users' && (
+            <div className="inkwash-admin-pane">
+              <div className="inkwash-admin-toolbar">
+                <HStack gap={2} vAlign="center" wrap="wrap">
+                  <TextInput
+                    size="sm"
+                    type="search"
+                    label="搜索用户"
+                    isLabelHidden
+                    startIcon="search"
+                    hasClear
+                    placeholder="按名称、邮箱或账号 ID 搜索…"
+                    value={userQuery}
+                    onChange={(v) => {
+                      setUserQuery(v);
+                      setUsersPage(1);
+                    }}
+                    onEnter={() => {
+                      setUsersPage(1);
+                      void loadUsers(1, usersPageSize, userQuery);
+                    }}
+                    width={300}
+                  />
+                  <Button
+                    size="sm"
+                    label="查询"
+                    variant="secondary"
+                    onClick={() => {
+                      setUsersPage(1);
+                      void loadUsers(1, usersPageSize, userQuery);
+                    }}
+                  />
+                </HStack>
+                <Text type="supporting" color="secondary">
+                  共 {usersTotal.toLocaleString()} 位用户
+                </Text>
+              </div>
+
+              <div className="inkwash-admin-table-frame">
+                <div className="inkwash-admin-table-scroll">
+                  <Table
+                    data={users}
+                    columns={userColumns}
+                    idKey="id"
+                    density="compact"
+                    dividers="rows"
+                    hasHover
+                    emptyState={
+                      <EmptyState
+                        title={userQuery.trim() ? '未找到匹配用户' : '暂无用户记录'}
+                        description={
+                          userQuery.trim()
+                            ? '可清空搜索词后查看全部已注册成员。'
+                            : '用户首次登录后将自动建档。'
+                        }
+                        actions={
+                          userQuery.trim() ? (
+                            <Button
+                              label="清空搜索"
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => {
+                                setUserQuery('');
+                                setUsersPage(1);
+                                void loadUsers(1, usersPageSize, '');
+                              }}
+                            />
+                          ) : undefined
+                        }
+                        isCompact
+                      />
+                    }
+                  />
+                </div>
+                <div className="inkwash-admin-pagination-bar">
+                  <Text type="supporting" color="secondary">
+                    共 {usersTotal.toLocaleString()} 位用户
+                  </Text>
+                  <Pagination
+                    size="sm"
+                    variant="pages"
+                    page={usersPage}
+                    totalItems={usersTotal}
+                    pageSize={usersPageSize}
+                    pageSizeOptions={[10, 20, 50]}
+                    onChange={setUsersPage}
+                    onPageSizeChange={(size) => {
+                      setUsersPageSize(size);
+                      setUsersPage(1);
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'logs' && (
+            <div className="inkwash-admin-pane">
+              <div className="inkwash-admin-toolbar">
+                <HStack gap={2} vAlign="center" wrap="wrap">
+                  <TextInput
+                    size="sm"
+                    label="按用户 ID 筛选"
+                    isLabelHidden
+                    hasClear
+                    placeholder="用户 ID"
+                    value={logFilterUserId}
+                    onChange={(v) => {
+                      setLogFilterUserId(v);
+                      setLogsPage(1);
+                    }}
+                    onEnter={() => {
+                      setLogsPage(1);
+                      void loadLogs(1, logsPageSize, {
+                        userId: logFilterUserId,
+                        modelId: logFilterModelId,
+                        op: logFilterOp,
+                        status: logFilterStatus,
+                      });
+                    }}
+                    width={200}
+                  />
+                  <TextInput
+                    size="sm"
+                    label="按模型 ID 筛选"
+                    isLabelHidden
+                    hasClear
+                    placeholder="按模型 ID 筛选"
+                    value={logFilterModelId}
+                    onChange={(v) => {
+                      setLogFilterModelId(v);
+                      setLogsPage(1);
+                    }}
+                    onEnter={() => {
+                      setLogsPage(1);
+                      void loadLogs(1, logsPageSize, {
+                        userId: logFilterUserId,
+                        modelId: logFilterModelId,
+                        op: logFilterOp,
+                        status: logFilterStatus,
+                      });
+                    }}
+                    width={150}
+                  />
+                  <Selector
+                    size="sm"
+                    label="按操作类型筛选"
+                    isLabelHidden
+                    width={130}
+                    value={logFilterOp}
+                    options={[
+                      { value: 'all', label: '全部操作' },
+                      { value: 'scan', label: '全文检测' },
+                      { value: 'surgical', label: '局部精修' },
+                      { value: 'surgical-batch', label: '批量精修' },
+                      { value: 'rewrite', label: '整章改写' },
+                    ]}
+                    onChange={(v) => {
+                      setLogFilterOp(String(v ?? 'all'));
+                      setLogsPage(1);
+                    }}
+                  />
+                  <Selector
+                    size="sm"
+                    label="按状态筛选"
+                    isLabelHidden
+                    width={112}
+                    value={logFilterStatus}
+                    options={[
+                      { value: 'all', label: '全部状态' },
+                      { value: 'ok', label: '成功' },
+                      { value: 'error', label: '失败' },
+                      { value: 'cancelled', label: '已取消' },
+                    ]}
+                    onChange={(v) => {
+                      setLogFilterStatus(String(v ?? 'all'));
+                      setLogsPage(1);
+                    }}
+                  />
+                  <Button
+                    size="sm"
+                    label="筛选"
+                    variant="primary"
+                    onClick={() => {
+                      setLogsPage(1);
+                      void loadLogs(1, logsPageSize, {
+                        userId: logFilterUserId,
+                        modelId: logFilterModelId,
+                        op: logFilterOp,
+                        status: logFilterStatus,
+                      });
+                    }}
+                  />
+                  {hasActiveLogFilters && (
+                    <Button
+                      size="sm"
+                      label="重置"
+                      variant="ghost"
+                      onClick={handleResetLogFilters}
                     />
+                  )}
+                </HStack>
+                <Text type="supporting" color="secondary">
+                  仅元数据，不落盘正文
+                </Text>
+              </div>
 
-                    <TextInput
-                      label="管理员账号白名单（逗号分隔邮箱/ID）"
-                      value={systemForm.adminUsersText}
-                      onChange={(v) => setSystemForm((f) => (f ? { ...f, adminUsersText: v } : f))}
-                    />
+              <div className="inkwash-admin-table-frame">
+                <div className="inkwash-admin-table-scroll">
+                  <Table
+                    data={logs}
+                    columns={logColumns}
+                    idKey="id"
+                    density="compact"
+                    dividers="rows"
+                    hasHover
+                    emptyState={
+                      <EmptyState
+                        title={hasActiveLogFilters ? '当前筛选条件无日志' : '暂无调用日志'}
+                        description={
+                          hasActiveLogFilters
+                            ? '可尝试放宽模型或状态筛选条件。'
+                            : '每次检测与改写完成后将自动记录元数据流水。'
+                        }
+                        actions={
+                          hasActiveLogFilters ? (
+                            <Button
+                              label="重置筛选"
+                              variant="secondary"
+                              size="sm"
+                              onClick={handleResetLogFilters}
+                            />
+                          ) : undefined
+                        }
+                        isCompact
+                      />
+                    }
+                  />
+                </div>
+                <div className="inkwash-admin-pagination-bar">
+                  <Text type="supporting" color="secondary">
+                    共 {logsTotal.toLocaleString()} 条调用日志
+                  </Text>
+                  <Pagination
+                    size="sm"
+                    variant="pages"
+                    page={logsPage}
+                    totalItems={logsTotal}
+                    pageSize={logsPageSize}
+                    pageSizeOptions={[20, 30, 50, 100]}
+                    onChange={setLogsPage}
+                    onPageSizeChange={(size) => {
+                      setLogsPageSize(size);
+                      setLogsPage(1);
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
 
-                    <TextInput
-                      label="允许登录白名单（留空则放行所有 OAuth 用户）"
-                      value={systemForm.allowedUsersText}
-                      onChange={(v) =>
-                        setSystemForm((f) => (f ? { ...f, allowedUsersText: v } : f))
-                      }
-                    />
-
-                    <Divider variant="subtle" />
-
-                    <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+          {tab === 'settings' && (
+            <div className="inkwash-admin-scroll-body">
+              <Grid columns={{ minWidth: 440, max: 2, repeat: 'fit' }} gap={5}>
+                <Card>
+                  {!settings ? (
+                    <VStack gap={4}>
+                      <Skeleton height={24} width="40%" />
+                      <Skeleton height={44} />
+                      <Skeleton height={64} />
+                    </VStack>
+                  ) : (
+                    <VStack gap={4}>
+                      <VStack gap={1}>
+                        <Heading level={4} accessibilityLevel={2}>
+                          积分计费与初始额度
+                        </Heading>
+                        <Text type="supporting" color="secondary">
+                          控制模型调用是否校验余额与扣减积分，新成员登录时自动入账体验额度。
+                        </Text>
+                      </VStack>
                       <Switch
-                        label="启用站长口令门禁"
-                        value={systemForm.passcodeEnabled}
+                        label="开启积分计费扣费"
+                        description="关闭后所有模型调用均免费放行，但仍正常记录 Token 与元数据调用日志。"
+                        value={settings.billingEnabled}
                         onChange={(checked) =>
-                          setSystemForm((f) => (f ? { ...f, passcodeEnabled: checked } : f))
+                          setSettings((s) => (s ? { ...s, billingEnabled: checked } : s))
                         }
                       />
-                      <Token
-                        size="sm"
-                        color={systemForm.hasPasscode ? 'green' : 'gray'}
-                        label={systemForm.hasPasscode ? '口令已存库' : '未设置口令'}
-                      />
-                    </HStack>
-
-                    <Grid columns={2} gap={3}>
+                      <Divider variant="subtle" />
                       <TextInput
-                        label="口令登录展示名称"
-                        value={systemForm.passcodeDisplayName}
+                        label="新用户首次登录赠送积分"
+                        value={String(settings.signupBonusCredits)}
                         onChange={(v) =>
-                          setSystemForm((f) => (f ? { ...f, passcodeDisplayName: v } : f))
-                        }
-                      />
-                      <TextInput
-                        type="password"
-                        label="新访问口令（留空保留原值）"
-                        value={systemForm.newPasscode}
-                        onChange={(v) =>
-                          setSystemForm((f) =>
-                            f ? { ...f, newPasscode: v, clearPasscode: false } : f,
+                          setSettings((s) =>
+                            s ? { ...s, signupBonusCredits: Math.max(0, Number(v) || 0) } : s,
                           )
                         }
                       />
-                    </Grid>
+                    </VStack>
+                  )}
+                </Card>
 
-                    {systemForm.hasPasscode && (
-                      <HStack hAlign="end">
-                        <Button
-                          label={systemForm.clearPasscode ? '将在保存后清除口令' : '清除已存口令'}
-                          size="sm"
-                          variant="ghost"
-                          onClick={() =>
+                <Card>
+                  {!settings ? (
+                    <VStack gap={4}>
+                      <Skeleton height={24} width="40%" />
+                      <Skeleton height={56} />
+                      <Skeleton height={56} />
+                    </VStack>
+                  ) : (
+                    <VStack gap={4}>
+                      <VStack gap={1}>
+                        <Heading level={4} accessibilityLevel={2}>
+                          每日签到奖励规则
+                        </Heading>
+                        <Text type="supporting" color="secondary">
+                          按东八区（Asia/Shanghai）自然日结算，连续签到逐日递增直到达到单次上限。
+                        </Text>
+                      </VStack>
+                      <TextInput
+                        label="每日签到基础积分"
+                        value={String(settings.dailyCheckinCredits)}
+                        onChange={(v) =>
+                          setSettings((s) =>
+                            s ? { ...s, dailyCheckinCredits: Math.max(0, Number(v) || 0) } : s,
+                          )
+                        }
+                      />
+                      <Grid columns={2} gap={4}>
+                        <TextInput
+                          label="连续签到每日递增奖励"
+                          value={String(settings.dailyCheckinStreakBonus)}
+                          onChange={(v) =>
+                            setSettings((s) =>
+                              s
+                                ? { ...s, dailyCheckinStreakBonus: Math.max(0, Number(v) || 0) }
+                                : s,
+                            )
+                          }
+                        />
+                        <TextInput
+                          label="每日签到单次奖励上限"
+                          value={String(settings.dailyCheckinMaxCredits)}
+                          onChange={(v) =>
+                            setSettings((s) =>
+                              s ? { ...s, dailyCheckinMaxCredits: Math.max(0, Number(v) || 0) } : s,
+                            )
+                          }
+                        />
+                      </Grid>
+                      <Divider variant="subtle" />
+                      <Text type="supporting" color="secondary">
+                        奖励预览：第 1 天 +{settings.dailyCheckinCredits} 分 → 第 2 天 +
+                        {nextCheckinDay2} 分 → 第 3 天 +{nextCheckinDay3} 分（封顶 +
+                        {settings.dailyCheckinMaxCredits} 分/天）。
+                      </Text>
+                    </VStack>
+                  )}
+                </Card>
+              </Grid>
+            </div>
+          )}
+
+          {tab === 'system' && (
+            <div className="inkwash-admin-scroll-body">
+              <VStack gap={5}>
+                {systemForm?.localDevBypassActive && (
+                  <Banner
+                    status="info"
+                    collapsible={false}
+                    title="当前处于本地开发免登录模式"
+                    description="网关检测到 NODE_ENV=development 且本地开关已放行，访问工作台与管理后台会自动以本地开发者身份免密进入；下方数据库中的「开启强制登录」设置仅作用于生产部署。"
+                  />
+                )}
+
+                <Grid columns={{ minWidth: 460, max: 2, repeat: 'fit' }} gap={5}>
+                  <Card>
+                    {!systemForm ? (
+                      <VStack gap={4}>
+                        <Skeleton height={24} width="45%" />
+                        <Skeleton height={48} />
+                        <Skeleton height={48} />
+                        <Skeleton height={48} />
+                      </VStack>
+                    ) : (
+                      <VStack gap={4}>
+                        <VStack gap={1}>
+                          <Heading level={4} accessibilityLevel={2}>
+                            站点域名、登录门禁与权限名单
+                          </Heading>
+                          <Text type="supporting" color="secondary">
+                            配置全部持久化于数据库，保存后无需修改环境变量或重启容器即可热生效。
+                          </Text>
+                        </VStack>
+
+                        <Switch
+                          label="生产环境强制登录校验"
+                          description="关闭后允许匿名访客直接访问；开启后需通过下方 OAuth 或口令登录。"
+                          value={systemForm.authRequired}
+                          onChange={(checked) =>
+                            setSystemForm((f) => (f ? { ...f, authRequired: checked } : f))
+                          }
+                        />
+
+                        <Switch
+                          label="允许新用户注册"
+                          description="关闭后仅允许已有账号与管理员登录，新用户首次 OAuth 登录或注册请求将被拒绝。"
+                          value={systemForm.allowRegistration}
+                          onChange={(checked) =>
+                            setSystemForm((f) => (f ? { ...f, allowRegistration: checked } : f))
+                          }
+                        />
+
+                        <Switch
+                          label="展示官网介绍首页"
+                          description="关闭后访问首页将直接进入工作台，正式环境执行检测与精修仍需登录。"
+                          value={systemForm.showLandingPage}
+                          onChange={(checked) =>
+                            setSystemForm((f) => (f ? { ...f, showLandingPage: checked } : f))
+                          }
+                        />
+
+                        <Grid columns={2} gap={3}>
+                          <TextInput
+                            label="站点对外根地址"
+                            placeholder="https://example.com"
+                            value={systemForm.publicBaseUrl}
+                            onChange={(v) =>
+                              setSystemForm((f) => (f ? { ...f, publicBaseUrl: v } : f))
+                            }
+                          />
+                          <TextInput
+                            label="会话有效期 (秒)"
+                            value={systemForm.sessionTtlSec}
+                            onChange={(v) =>
+                              setSystemForm((f) => (f ? { ...f, sessionTtlSec: v } : f))
+                            }
+                          />
+                        </Grid>
+
+                        <TextInput
+                          label="允许跨域的 Origin 白名单（逗号分隔）"
+                          value={systemForm.allowedOriginsText}
+                          onChange={(v) =>
+                            setSystemForm((f) => (f ? { ...f, allowedOriginsText: v } : f))
+                          }
+                        />
+
+                        <TextInput
+                          label="管理员账号白名单（逗号分隔邮箱/ID）"
+                          value={systemForm.adminUsersText}
+                          onChange={(v) =>
+                            setSystemForm((f) => (f ? { ...f, adminUsersText: v } : f))
+                          }
+                        />
+
+                        <TextInput
+                          label="允许登录白名单（留空则放行所有 OAuth 用户）"
+                          value={systemForm.allowedUsersText}
+                          onChange={(v) =>
+                            setSystemForm((f) => (f ? { ...f, allowedUsersText: v } : f))
+                          }
+                        />
+
+                        <Divider variant="subtle" />
+
+                        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+                          <Switch
+                            label="启用站长口令门禁"
+                            value={systemForm.passcodeEnabled}
+                            onChange={(checked) =>
+                              setSystemForm((f) => (f ? { ...f, passcodeEnabled: checked } : f))
+                            }
+                          />
+                          <Token
+                            size="sm"
+                            color={systemForm.hasPasscode ? 'green' : 'gray'}
+                            label={systemForm.hasPasscode ? '口令已存库' : '未设置口令'}
+                          />
+                        </HStack>
+
+                        <Grid columns={2} gap={3}>
+                          <TextInput
+                            label="口令登录展示名称"
+                            value={systemForm.passcodeDisplayName}
+                            onChange={(v) =>
+                              setSystemForm((f) => (f ? { ...f, passcodeDisplayName: v } : f))
+                            }
+                          />
+                          <TextInput
+                            type="password"
+                            label="新访问口令（留空保留原值）"
+                            value={systemForm.newPasscode}
+                            onChange={(v) =>
+                              setSystemForm((f) =>
+                                f ? { ...f, newPasscode: v, clearPasscode: false } : f,
+                              )
+                            }
+                          />
+                        </Grid>
+
+                        {systemForm.hasPasscode && (
+                          <HStack hAlign="end">
+                            <Button
+                              label={
+                                systemForm.clearPasscode ? '将在保存后清除口令' : '清除已存口令'
+                              }
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                setSystemForm((f) =>
+                                  f
+                                    ? {
+                                        ...f,
+                                        clearPasscode: !f.clearPasscode,
+                                        passcodeEnabled: false,
+                                      }
+                                    : f,
+                                )
+                              }
+                            />
+                          </HStack>
+                        )}
+                      </VStack>
+                    )}
+                  </Card>
+
+                  <Card>
+                    {!systemForm ? (
+                      <VStack gap={4}>
+                        <Skeleton height={24} width="45%" />
+                        <Skeleton height={96} />
+                        <Skeleton height={96} />
+                        <Skeleton height={96} />
+                      </VStack>
+                    ) : (
+                      <VStack gap={4}>
+                        <VStack gap={1}>
+                          <Heading level={4} accessibilityLevel={2}>
+                            OAuth 第三方登录（密钥加密存库）
+                          </Heading>
+                          <Text type="supporting" color="secondary">
+                            Client Secret 经 AES-256-GCM
+                            加密保存，不回传明文，留空即保持现有密钥不变。
+                          </Text>
+                        </VStack>
+
+                        {(
+                          [
+                            { key: 'google', title: 'Google OAuth 2.0' },
+                            { key: 'linuxdo', title: 'Linux.do Connect' },
+                            { key: 'github', title: 'GitHub OAuth' },
+                          ] as const
+                        ).map((item, idx) => {
+                          const draft = systemForm.oauth[item.key];
+                          const updateDraft = (patch: Partial<OAuthFormDraft>) =>
                             setSystemForm((f) =>
                               f
-                                ? { ...f, clearPasscode: !f.clearPasscode, passcodeEnabled: false }
+                                ? {
+                                    ...f,
+                                    oauth: {
+                                      ...f.oauth,
+                                      [item.key]: { ...f.oauth[item.key], ...patch },
+                                    },
+                                  }
+                                : f,
+                            );
+                          return (
+                            <VStack key={item.key} gap={3}>
+                              {idx > 0 && <Divider variant="subtle" />}
+                              <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+                                <Switch
+                                  label={item.title}
+                                  value={draft.enabled}
+                                  onChange={(checked) => updateDraft({ enabled: checked })}
+                                />
+                                <Token
+                                  size="sm"
+                                  color={
+                                    draft.clearClientSecret
+                                      ? 'orange'
+                                      : draft.hasClientSecret
+                                        ? 'green'
+                                        : 'gray'
+                                  }
+                                  label={
+                                    draft.clearClientSecret
+                                      ? '保存后清除密钥'
+                                      : draft.hasClientSecret
+                                        ? '密钥已存库'
+                                        : '未设密钥'
+                                  }
+                                />
+                              </HStack>
+                              <Grid columns={2} gap={3}>
+                                <TextInput
+                                  label="Client ID"
+                                  value={draft.clientId}
+                                  onChange={(v) => updateDraft({ clientId: v })}
+                                />
+                                <TextInput
+                                  type="password"
+                                  label="Client Secret（留空保留原值）"
+                                  value={draft.clientSecret}
+                                  onChange={(v) =>
+                                    updateDraft({ clientSecret: v, clearClientSecret: false })
+                                  }
+                                />
+                              </Grid>
+                              <Grid columns={item.key === 'linuxdo' ? 2 : 1} gap={3}>
+                                <TextInput
+                                  label="回调地址（Redirect URI）"
+                                  value={draft.redirectUri}
+                                  onChange={(v) => updateDraft({ redirectUri: v })}
+                                />
+                                {item.key === 'linuxdo' && (
+                                  <TextInput
+                                    label="最低信任等级 (0-4)"
+                                    value={draft.minTrustLevel}
+                                    onChange={(v) => updateDraft({ minTrustLevel: v })}
+                                  />
+                                )}
+                              </Grid>
+                              {draft.hasClientSecret && (
+                                <Switch
+                                  label={`保存时清除已存储的 ${item.title} Client Secret`}
+                                  value={draft.clearClientSecret}
+                                  onChange={(checked) =>
+                                    updateDraft({ clearClientSecret: checked, clientSecret: '' })
+                                  }
+                                />
+                              )}
+                            </VStack>
+                          );
+                        })}
+                      </VStack>
+                    )}
+                  </Card>
+                </Grid>
+
+                <Card>
+                  {!systemForm ? (
+                    <VStack gap={3}>
+                      <Skeleton height={24} width="30%" />
+                      <Skeleton height={64} />
+                    </VStack>
+                  ) : (
+                    <VStack gap={4}>
+                      <VStack gap={1}>
+                        <Heading level={4} accessibilityLevel={2}>
+                          并发队列与分级限流
+                        </Heading>
+                        <Text type="supporting" color="secondary">
+                          控制队列上限、单账号并发以及按分钟统计的网关调用频率。
+                        </Text>
+                      </VStack>
+                      <Grid columns={{ minWidth: 220, max: 4, repeat: 'fit' }} gap={3}>
+                        <TextInput
+                          label="最大排队深度"
+                          value={systemForm.limits.maxQueueDepth}
+                          onChange={(v) =>
+                            setSystemForm((f) =>
+                              f ? { ...f, limits: { ...f.limits, maxQueueDepth: v } } : f,
+                            )
+                          }
+                        />
+                        <TextInput
+                          label="默认全局并发上限"
+                          value={systemForm.limits.globalMaxConcurrent}
+                          onChange={(v) =>
+                            setSystemForm((f) =>
+                              f ? { ...f, limits: { ...f.limits, globalMaxConcurrent: v } } : f,
+                            )
+                          }
+                        />
+                        <TextInput
+                          label="单用户同时运行数"
+                          value={systemForm.limits.actorMaxConcurrent}
+                          onChange={(v) =>
+                            setSystemForm((f) =>
+                              f ? { ...f, limits: { ...f.limits, actorMaxConcurrent: v } } : f,
+                            )
+                          }
+                        />
+                        <TextInput
+                          label="单用户排队上限"
+                          value={systemForm.limits.actorMaxQueued}
+                          onChange={(v) =>
+                            setSystemForm((f) =>
+                              f ? { ...f, limits: { ...f.limits, actorMaxQueued: v } } : f,
+                            )
+                          }
+                        />
+                        <TextInput
+                          label="全局上游每分钟上限"
+                          value={systemForm.limits.globalRequestsPerMinute}
+                          onChange={(v) =>
+                            setSystemForm((f) =>
+                              f ? { ...f, limits: { ...f.limits, globalRequestsPerMinute: v } } : f,
+                            )
+                          }
+                        />
+                        <TextInput
+                          label="检测限流 (次/分钟)"
+                          value={systemForm.limits.rateLimitScanPerMin}
+                          onChange={(v) =>
+                            setSystemForm((f) =>
+                              f ? { ...f, limits: { ...f.limits, rateLimitScanPerMin: v } } : f,
+                            )
+                          }
+                        />
+                        <TextInput
+                          label="改写限流 (次/分钟)"
+                          value={systemForm.limits.rateLimitRewritePerMin}
+                          onChange={(v) =>
+                            setSystemForm((f) =>
+                              f ? { ...f, limits: { ...f.limits, rateLimitRewritePerMin: v } } : f,
+                            )
+                          }
+                        />
+                        <TextInput
+                          label="登录接口限流 (次/分钟)"
+                          value={systemForm.limits.rateLimitAuthPerMin}
+                          onChange={(v) =>
+                            setSystemForm((f) =>
+                              f ? { ...f, limits: { ...f.limits, rateLimitAuthPerMin: v } } : f,
+                            )
+                          }
+                        />
+                      </Grid>
+                    </VStack>
+                  )}
+                </Card>
+
+                <Card>
+                  {!systemForm ? (
+                    <VStack gap={3}>
+                      <Skeleton height={24} width="35%" />
+                      <Skeleton height={64} />
+                    </VStack>
+                  ) : (
+                    <VStack gap={4}>
+                      <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+                        <VStack gap={0.5}>
+                          <Heading level={4} accessibilityLevel={2}>
+                            Cloudflare Turnstile 人机验证
+                          </Heading>
+                          <Text type="supporting" color="secondary">
+                            无感拦截脚本撞库与批量签到薅积分；本地开发环境与管理后台接口默认自动跳过。
+                          </Text>
+                        </VStack>
+                        <Token
+                          size="sm"
+                          color={
+                            systemForm.turnstile.clearSecretKey
+                              ? 'red'
+                              : systemForm.turnstile.hasSecretKey
+                                ? 'green'
+                                : 'gray'
+                          }
+                          label={
+                            systemForm.turnstile.clearSecretKey
+                              ? '保存后清除 Secret Key'
+                              : systemForm.turnstile.hasSecretKey
+                                ? 'Secret Key 已加密存库'
+                                : '未设 Secret Key'
+                          }
+                        />
+                      </HStack>
+
+                      <Grid columns={{ minWidth: 240, max: 3, repeat: 'fit' }} gap={3}>
+                        <Switch
+                          label="启用 Cloudflare Turnstile"
+                          value={systemForm.turnstile.enabled}
+                          onChange={(v) =>
+                            setSystemForm((f) =>
+                              f ? { ...f, turnstile: { ...f.turnstile, enabled: v } } : f,
+                            )
+                          }
+                        />
+                        <Switch
+                          label="保护登录入口（口令 + OAuth）"
+                          value={systemForm.turnstile.protectLogin}
+                          onChange={(v) =>
+                            setSystemForm((f) =>
+                              f ? { ...f, turnstile: { ...f.turnstile, protectLogin: v } } : f,
+                            )
+                          }
+                        />
+                        <Switch
+                          label="保护每日签到接口"
+                          value={systemForm.turnstile.protectCheckin}
+                          onChange={(v) =>
+                            setSystemForm((f) =>
+                              f ? { ...f, turnstile: { ...f.turnstile, protectCheckin: v } } : f,
+                            )
+                          }
+                        />
+                      </Grid>
+
+                      <Grid columns={{ minWidth: 260, max: 2, repeat: 'fit' }} gap={3}>
+                        <TextInput
+                          label="Site Key（站点公钥）"
+                          placeholder="例如 0x4AAAAA..."
+                          value={systemForm.turnstile.siteKey}
+                          onChange={(v) =>
+                            setSystemForm((f) =>
+                              f ? { ...f, turnstile: { ...f.turnstile, siteKey: v } } : f,
+                            )
+                          }
+                        />
+                        <TextInput
+                          type="password"
+                          label="Secret Key（留空保留原值）"
+                          placeholder="例如 0x4AAAAA..."
+                          value={systemForm.turnstile.secretKey}
+                          onChange={(v) =>
+                            setSystemForm((f) =>
+                              f
+                                ? {
+                                    ...f,
+                                    turnstile: {
+                                      ...f.turnstile,
+                                      secretKey: v,
+                                      clearSecretKey: false,
+                                    },
+                                  }
                                 : f,
                             )
                           }
                         />
-                      </HStack>
-                    )}
-                  </VStack>
-                )}
-              </Card>
+                      </Grid>
 
-              <Card>
-                {!systemForm ? (
-                  <VStack gap={4}>
-                    <Skeleton height={24} width="45%" />
-                    <Skeleton height={96} />
-                    <Skeleton height={96} />
-                    <Skeleton height={96} />
-                  </VStack>
-                ) : (
-                  <VStack gap={4}>
-                    <VStack gap={1}>
-                      <Heading level={4} accessibilityLevel={2}>
-                        OAuth 第三方登录（密钥加密存库）
-                      </Heading>
-                      <Text type="supporting" color="secondary">
-                        Client Secret 经 AES-256-GCM 加密保存，不回传明文，留空即保持现有密钥不变。
-                      </Text>
+                      {systemForm.turnstile.hasSecretKey && (
+                        <Switch
+                          label="保存时清除已保存的 Turnstile Secret Key"
+                          value={systemForm.turnstile.clearSecretKey}
+                          onChange={(v) =>
+                            setSystemForm((f) =>
+                              f
+                                ? {
+                                    ...f,
+                                    turnstile: { ...f.turnstile, clearSecretKey: v, secretKey: '' },
+                                  }
+                                : f,
+                            )
+                          }
+                        />
+                      )}
                     </VStack>
-
-                    {(
-                      [
-                        { key: 'google', title: 'Google OAuth 2.0' },
-                        { key: 'linuxdo', title: 'Linux.do Connect' },
-                        { key: 'github', title: 'GitHub OAuth' },
-                      ] as const
-                    ).map((item, idx) => {
-                      const draft = systemForm.oauth[item.key];
-                      const updateDraft = (patch: Partial<OAuthFormDraft>) =>
-                        setSystemForm((f) =>
-                          f
-                            ? {
-                                ...f,
-                                oauth: {
-                                  ...f.oauth,
-                                  [item.key]: { ...f.oauth[item.key], ...patch },
-                                },
-                              }
-                            : f,
-                        );
-                      return (
-                        <VStack key={item.key} gap={3}>
-                          {idx > 0 && <Divider variant="subtle" />}
-                          <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
-                            <Switch
-                              label={item.title}
-                              value={draft.enabled}
-                              onChange={(checked) => updateDraft({ enabled: checked })}
-                            />
-                            <Token
-                              size="sm"
-                              color={
-                                draft.clearClientSecret
-                                  ? 'orange'
-                                  : draft.hasClientSecret
-                                    ? 'green'
-                                    : 'gray'
-                              }
-                              label={
-                                draft.clearClientSecret
-                                  ? '保存后清除密钥'
-                                  : draft.hasClientSecret
-                                    ? '密钥已存库'
-                                    : '未设密钥'
-                              }
-                            />
-                          </HStack>
-                          <Grid columns={2} gap={3}>
-                            <TextInput
-                              label="Client ID"
-                              value={draft.clientId}
-                              onChange={(v) => updateDraft({ clientId: v })}
-                            />
-                            <TextInput
-                              type="password"
-                              label="Client Secret（留空保留原值）"
-                              value={draft.clientSecret}
-                              onChange={(v) =>
-                                updateDraft({ clientSecret: v, clearClientSecret: false })
-                              }
-                            />
-                          </Grid>
-                          <Grid columns={item.key === 'linuxdo' ? 2 : 1} gap={3}>
-                            <TextInput
-                              label="回调地址（Redirect URI）"
-                              value={draft.redirectUri}
-                              onChange={(v) => updateDraft({ redirectUri: v })}
-                            />
-                            {item.key === 'linuxdo' && (
-                              <TextInput
-                                label="最低信任等级 (0-4)"
-                                value={draft.minTrustLevel}
-                                onChange={(v) => updateDraft({ minTrustLevel: v })}
-                              />
-                            )}
-                          </Grid>
-                          {draft.hasClientSecret && (
-                            <Switch
-                              label={`保存时清除已存储的 ${item.title} Client Secret`}
-                              value={draft.clearClientSecret}
-                              onChange={(checked) =>
-                                updateDraft({ clearClientSecret: checked, clientSecret: '' })
-                              }
-                            />
-                          )}
-                        </VStack>
-                      );
-                    })}
-                  </VStack>
-                )}
-              </Card>
-            </Grid>
-
-            <Card>
-              {!systemForm ? (
-                <VStack gap={3}>
-                  <Skeleton height={24} width="30%" />
-                  <Skeleton height={64} />
-                </VStack>
-              ) : (
-                <VStack gap={4}>
-                  <VStack gap={1}>
-                    <Heading level={4} accessibilityLevel={2}>
-                      并发队列与分级限流
-                    </Heading>
-                    <Text type="supporting" color="secondary">
-                      控制队列上限、单账号并发以及按分钟统计的网关调用频率。
-                    </Text>
-                  </VStack>
-                  <Grid columns={{ minWidth: 220, max: 4, repeat: 'fit' }} gap={3}>
-                    <TextInput
-                      label="最大排队深度"
-                      value={systemForm.limits.maxQueueDepth}
-                      onChange={(v) =>
-                        setSystemForm((f) =>
-                          f ? { ...f, limits: { ...f.limits, maxQueueDepth: v } } : f,
-                        )
-                      }
-                    />
-                    <TextInput
-                      label="默认全局并发上限"
-                      value={systemForm.limits.globalMaxConcurrent}
-                      onChange={(v) =>
-                        setSystemForm((f) =>
-                          f ? { ...f, limits: { ...f.limits, globalMaxConcurrent: v } } : f,
-                        )
-                      }
-                    />
-                    <TextInput
-                      label="单用户同时运行数"
-                      value={systemForm.limits.actorMaxConcurrent}
-                      onChange={(v) =>
-                        setSystemForm((f) =>
-                          f ? { ...f, limits: { ...f.limits, actorMaxConcurrent: v } } : f,
-                        )
-                      }
-                    />
-                    <TextInput
-                      label="单用户排队上限"
-                      value={systemForm.limits.actorMaxQueued}
-                      onChange={(v) =>
-                        setSystemForm((f) =>
-                          f ? { ...f, limits: { ...f.limits, actorMaxQueued: v } } : f,
-                        )
-                      }
-                    />
-                    <TextInput
-                      label="全局上游每分钟上限"
-                      value={systemForm.limits.globalRequestsPerMinute}
-                      onChange={(v) =>
-                        setSystemForm((f) =>
-                          f ? { ...f, limits: { ...f.limits, globalRequestsPerMinute: v } } : f,
-                        )
-                      }
-                    />
-                    <TextInput
-                      label="检测限流 (次/分钟)"
-                      value={systemForm.limits.rateLimitScanPerMin}
-                      onChange={(v) =>
-                        setSystemForm((f) =>
-                          f ? { ...f, limits: { ...f.limits, rateLimitScanPerMin: v } } : f,
-                        )
-                      }
-                    />
-                    <TextInput
-                      label="改写限流 (次/分钟)"
-                      value={systemForm.limits.rateLimitRewritePerMin}
-                      onChange={(v) =>
-                        setSystemForm((f) =>
-                          f ? { ...f, limits: { ...f.limits, rateLimitRewritePerMin: v } } : f,
-                        )
-                      }
-                    />
-                    <TextInput
-                      label="登录接口限流 (次/分钟)"
-                      value={systemForm.limits.rateLimitAuthPerMin}
-                      onChange={(v) =>
-                        setSystemForm((f) =>
-                          f ? { ...f, limits: { ...f.limits, rateLimitAuthPerMin: v } } : f,
-                        )
-                      }
-                    />
-                  </Grid>
-                </VStack>
-              )}
-            </Card>
-
-            <Card>
-              {!systemForm ? (
-                <VStack gap={3}>
-                  <Skeleton height={24} width="35%" />
-                  <Skeleton height={64} />
-                </VStack>
-              ) : (
-                <VStack gap={4}>
-                  <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
-                    <VStack gap={0.5}>
-                      <Heading level={4} accessibilityLevel={2}>
-                        Cloudflare Turnstile 人机验证
-                      </Heading>
-                      <Text type="supporting" color="secondary">
-                        无感拦截脚本撞库与批量签到薅积分；本地开发（18390）与管理后台接口默认自动跳过。
-                      </Text>
-                    </VStack>
-                    <Token
-                      size="sm"
-                      color={
-                        systemForm.turnstile.clearSecretKey
-                          ? 'red'
-                          : systemForm.turnstile.hasSecretKey
-                            ? 'green'
-                            : 'gray'
-                      }
-                      label={
-                        systemForm.turnstile.clearSecretKey
-                          ? '保存后清除 Secret Key'
-                          : systemForm.turnstile.hasSecretKey
-                            ? 'Secret Key 已加密存库'
-                            : '未设 Secret Key'
-                      }
-                    />
-                  </HStack>
-
-                  <Grid columns={{ minWidth: 240, max: 3, repeat: 'fit' }} gap={3}>
-                    <Switch
-                      label="启用 Cloudflare Turnstile"
-                      value={systemForm.turnstile.enabled}
-                      onChange={(v) =>
-                        setSystemForm((f) =>
-                          f ? { ...f, turnstile: { ...f.turnstile, enabled: v } } : f,
-                        )
-                      }
-                    />
-                    <Switch
-                      label="保护登录入口（口令 + OAuth）"
-                      value={systemForm.turnstile.protectLogin}
-                      onChange={(v) =>
-                        setSystemForm((f) =>
-                          f ? { ...f, turnstile: { ...f.turnstile, protectLogin: v } } : f,
-                        )
-                      }
-                    />
-                    <Switch
-                      label="保护每日签到接口"
-                      value={systemForm.turnstile.protectCheckin}
-                      onChange={(v) =>
-                        setSystemForm((f) =>
-                          f ? { ...f, turnstile: { ...f.turnstile, protectCheckin: v } } : f,
-                        )
-                      }
-                    />
-                  </Grid>
-
-                  <Grid columns={{ minWidth: 260, max: 2, repeat: 'fit' }} gap={3}>
-                    <TextInput
-                      label="Site Key（站点公钥）"
-                      placeholder="例如 0x4AAAAA..."
-                      value={systemForm.turnstile.siteKey}
-                      onChange={(v) =>
-                        setSystemForm((f) =>
-                          f ? { ...f, turnstile: { ...f.turnstile, siteKey: v } } : f,
-                        )
-                      }
-                    />
-                    <TextInput
-                      type="password"
-                      label="Secret Key（留空保留原值）"
-                      placeholder="例如 0x4AAAAA..."
-                      value={systemForm.turnstile.secretKey}
-                      onChange={(v) =>
-                        setSystemForm((f) =>
-                          f
-                            ? {
-                                ...f,
-                                turnstile: {
-                                  ...f.turnstile,
-                                  secretKey: v,
-                                  clearSecretKey: false,
-                                },
-                              }
-                            : f,
-                        )
-                      }
-                    />
-                  </Grid>
-
-                  {systemForm.turnstile.hasSecretKey && (
-                    <Switch
-                      label="保存时清除已保存的 Turnstile Secret Key"
-                      value={systemForm.turnstile.clearSecretKey}
-                      onChange={(v) =>
-                        setSystemForm((f) =>
-                          f
-                            ? {
-                                ...f,
-                                turnstile: { ...f.turnstile, clearSecretKey: v, secretKey: '' },
-                              }
-                            : f,
-                        )
-                      }
-                    />
                   )}
-                </VStack>
-              )}
-            </Card>
-          </VStack>
-        )}
+                </Card>
+              </VStack>
+            </div>
+          )}
 
-        {isAdminView && tab === 'sensitive-words' && (
-          <SensitiveWordsSection
-            words={swWords}
-            total={swTotal}
-            stats={swStats}
-            policy={swPolicy}
-            page={swPage}
-            pageSize={swPageSize}
-            filterQuery={swQuery}
-            filterCategory={swCategory}
-            filterEnabled={swEnabled}
-            onFilterQueryChange={(v) => {
-              setSwQuery(v);
-              setSwPage(1);
-            }}
-            onFilterCategoryChange={(v) => {
-              setSwCategory(v);
-              setSwPage(1);
-            }}
-            onFilterEnabledChange={(v) => {
-              setSwEnabled(v);
-              setSwPage(1);
-            }}
-            onPageChange={setSwPage}
-            onPageSizeChange={setSwPageSize}
-            onRefresh={() =>
-              loadSensitiveWords(swPage, swPageSize, {
-                query: swQuery,
-                category: swCategory,
-                enabled: swEnabled,
-              })
-            }
-            onResetFilters={() => {
-              setSwQuery('');
-              setSwCategory('all');
-              setSwEnabled('all');
-              setSwPage(1);
-              void loadSensitiveWords(1, swPageSize, {
-                query: '',
-                category: 'all',
-                enabled: 'all',
-              });
-            }}
-          />
-        )}
-
-        {tab === 'my-overview' && (
-          <UserOverviewSection
-            overview={myOverview}
-            checkingIn={checkingIn}
-            onCheckin={() => void handleMyCheckin()}
-            onGoLogs={() => setTab('my-logs')}
-            onGoLedger={() => setTab('my-ledger')}
-          />
-        )}
-
-        {tab === 'my-logs' && (
-          <UserLogsSection
-            logs={myLogs}
-            total={myLogsTotal}
-            page={myLogsPage}
-            pageSize={myLogsPageSize}
-            filterModelId={myLogModelId}
-            filterOp={myLogOp}
-            filterStatus={myLogStatus}
-            onFilterModelIdChange={(v) => {
-              setMyLogModelId(v);
-              setMyLogsPage(1);
-            }}
-            onFilterOpChange={(v) => {
-              setMyLogOp(v);
-              setMyLogsPage(1);
-            }}
-            onFilterStatusChange={(v) => {
-              setMyLogStatus(v);
-              setMyLogsPage(1);
-            }}
-            onPageChange={setMyLogsPage}
-            onPageSizeChange={setMyLogsPageSize}
-            onApplyFilters={() => {
-              setMyLogsPage(1);
-              void loadMyLogs(1, myLogsPageSize, {
-                modelId: myLogModelId,
-                op: myLogOp,
-                status: myLogStatus,
-              });
-            }}
-            onResetFilters={() => {
-              setMyLogModelId('');
-              setMyLogOp('all');
-              setMyLogStatus('all');
-              setMyLogsPage(1);
-              void loadMyLogs(1, myLogsPageSize, { modelId: '', op: 'all', status: 'all' });
-            }}
-          />
-        )}
-
-        {tab === 'my-ledger' && (
-          <UserLedgerSection
-            ledger={myLedger}
-            total={myLedgerTotal}
-            page={myLedgerPage}
-            pageSize={myLedgerPageSize}
-            onPageChange={setMyLedgerPage}
-            onPageSizeChange={setMyLedgerPageSize}
-          />
-        )}
-      </VStack>
-
-      {modelForm && (
-        <Dialog
-          isOpen
-          onOpenChange={(open) => {
-            if (!open) setModelForm(null);
-          }}
-          purpose="form"
-          width={720}
-          maxHeight="min(820px, calc(100dvh - 2rem))"
-          padding={5}
-        >
-          <VStack gap={4}>
-            <VStack gap={1}>
-              <Heading level={3}>
-                {modelForm.isNew ? '新增模型调度配置' : `编辑模型：${modelForm.name}`}
-              </Heading>
-              <Text type="supporting" color="secondary">
-                保存后自动刷新模型路由缓存，新请求将立即按新端点与费率调度。
-              </Text>
-            </VStack>
-
-            <Grid columns={{ minWidth: 240, max: 2, repeat: 'fit' }} gap={3}>
-              <TextInput
-                label="模型 ID"
-                placeholder="输入唯一标识，如 model-pro"
-                value={modelForm.id}
-                isDisabled={!modelForm.isNew}
-                onChange={(v) => setModelForm((f) => (f ? { ...f, id: v } : f))}
-              />
-              <TextInput
-                label="展示名称"
-                placeholder="如 主力精修引擎"
-                value={modelForm.name}
-                onChange={(v) => setModelForm((f) => (f ? { ...f, name: v } : f))}
-              />
-            </Grid>
-
-            <TextInput
-              label="模型说明"
-              value={modelForm.description}
-              onChange={(v) => setModelForm((f) => (f ? { ...f, description: v } : f))}
+          {isAdminView && tab === 'sensitive-words' && (
+            <SensitiveWordsSection
+              words={swWords}
+              total={swTotal}
+              stats={swStats}
+              policy={swPolicy}
+              page={swPage}
+              pageSize={swPageSize}
+              filterQuery={swQuery}
+              filterCategory={swCategory}
+              filterEnabled={swEnabled}
+              onFilterQueryChange={(v) => {
+                setSwQuery(v);
+                setSwPage(1);
+              }}
+              onFilterCategoryChange={(v) => {
+                setSwCategory(v);
+                setSwPage(1);
+              }}
+              onFilterEnabledChange={(v) => {
+                setSwEnabled(v);
+                setSwPage(1);
+              }}
+              onPageChange={setSwPage}
+              onPageSizeChange={setSwPageSize}
+              onRefresh={() =>
+                loadSensitiveWords(swPage, swPageSize, {
+                  query: swQuery,
+                  category: swCategory,
+                  enabled: swEnabled,
+                })
+              }
+              onResetFilters={() => {
+                setSwQuery('');
+                setSwCategory('all');
+                setSwEnabled('all');
+                setSwPage(1);
+                void loadSensitiveWords(1, swPageSize, {
+                  query: '',
+                  category: 'all',
+                  enabled: 'all',
+                });
+              }}
             />
-            <TextInput
-              label="调度上游 URL"
-              placeholder="https://..."
-              value={modelForm.upstreamBaseUrl}
-              onChange={(v) => setModelForm((f) => (f ? { ...f, upstreamBaseUrl: v } : f))}
+          )}
+
+          {tab === 'my-overview' && (
+            <UserOverviewSection
+              overview={myOverview}
+              checkingIn={checkingIn}
+              onCheckin={() => void handleMyCheckin()}
+              onGoLogs={() => setTab('my-logs')}
+              onGoLedger={() => setTab('my-ledger')}
             />
+          )}
 
-            <Divider variant="subtle" />
+          {tab === 'my-logs' && (
+            <UserLogsSection
+              logs={myLogs}
+              total={myLogsTotal}
+              page={myLogsPage}
+              pageSize={myLogsPageSize}
+              filterModelId={myLogModelId}
+              filterOp={myLogOp}
+              filterStatus={myLogStatus}
+              onFilterModelIdChange={(v) => {
+                setMyLogModelId(v);
+                setMyLogsPage(1);
+              }}
+              onFilterOpChange={(v) => {
+                setMyLogOp(v);
+                setMyLogsPage(1);
+              }}
+              onFilterStatusChange={(v) => {
+                setMyLogStatus(v);
+                setMyLogsPage(1);
+              }}
+              onPageChange={setMyLogsPage}
+              onPageSizeChange={setMyLogsPageSize}
+              onApplyFilters={() => {
+                setMyLogsPage(1);
+                void loadMyLogs(1, myLogsPageSize, {
+                  modelId: myLogModelId,
+                  op: myLogOp,
+                  status: myLogStatus,
+                });
+              }}
+              onResetFilters={() => {
+                setMyLogModelId('');
+                setMyLogOp('all');
+                setMyLogStatus('all');
+                setMyLogsPage(1);
+                void loadMyLogs(1, myLogsPageSize, { modelId: '', op: 'all', status: 'all' });
+              }}
+            />
+          )}
 
-            <Grid columns={{ minWidth: 240, max: 2, repeat: 'fit' }} gap={3}>
-              <Selector
-                label="上游鉴权方式"
-                value={modelForm.authMode}
-                options={[
-                  { value: 'inline', label: 'inline（加密存库密钥）' },
-                  { value: 'default', label: 'default（复用环境默认密钥）' },
-                  { value: 'file', label: 'file（读取宿主机密钥文件）' },
-                  { value: 'none', label: 'none（无鉴权）' },
-                ]}
-                onChange={(v) =>
-                  setModelForm((f) => (f ? { ...f, authMode: v as ModelAuthMode } : f))
-                }
-              />
-              {modelForm.authMode === 'file' && (
+          {tab === 'my-ledger' && (
+            <UserLedgerSection
+              ledger={myLedger}
+              total={myLedgerTotal}
+              page={myLedgerPage}
+              pageSize={myLedgerPageSize}
+              filterKind={myLedgerKind}
+              onFilterKindChange={(nextKind) => {
+                setMyLedgerKind(nextKind);
+                setMyLedgerPage(1);
+              }}
+              onPageChange={setMyLedgerPage}
+              onPageSizeChange={setMyLedgerPageSize}
+              onGoLogs={() => setTab('my-logs')}
+            />
+          )}
+        </div>
+
+        {modelForm && (
+          <Dialog
+            isOpen
+            onOpenChange={(open) => {
+              if (!open) setModelForm(null);
+            }}
+            purpose="form"
+            width={720}
+            maxHeight="min(820px, calc(100dvh - 2rem))"
+            padding={5}
+          >
+            <VStack gap={4}>
+              <VStack gap={1}>
+                <Heading level={3}>
+                  {modelForm.isNew ? '新增模型调度配置' : `编辑模型：${modelForm.name}`}
+                </Heading>
+                <Text type="supporting" color="secondary">
+                  保存后自动刷新模型路由缓存，新请求将立即按新端点与费率调度。
+                </Text>
+              </VStack>
+
+              <Grid columns={{ minWidth: 240, max: 2, repeat: 'fit' }} gap={3}>
                 <TextInput
-                  label="密钥文件绝对路径"
-                  value={modelForm.apiKeyRef}
-                  onChange={(v) => setModelForm((f) => (f ? { ...f, apiKeyRef: v } : f))}
+                  label="模型 ID"
+                  placeholder="输入唯一标识，如 model-pro"
+                  value={modelForm.id}
+                  isDisabled={!modelForm.isNew}
+                  onChange={(v) => setModelForm((f) => (f ? { ...f, id: v } : f))}
                 />
-              )}
-              {modelForm.authMode === 'inline' && (
                 <TextInput
-                  type="password"
-                  label="内联 Bearer 密钥（留空保留原值）"
-                  value={modelForm.inlineApiKey}
+                  label="展示名称"
+                  placeholder="如 主力精修引擎"
+                  value={modelForm.name}
+                  onChange={(v) => setModelForm((f) => (f ? { ...f, name: v } : f))}
+                />
+              </Grid>
+
+              <TextInput
+                label="模型说明"
+                value={modelForm.description}
+                onChange={(v) => setModelForm((f) => (f ? { ...f, description: v } : f))}
+              />
+              <TextInput
+                label="调度上游 URL"
+                placeholder="https://..."
+                value={modelForm.upstreamBaseUrl}
+                onChange={(v) => setModelForm((f) => (f ? { ...f, upstreamBaseUrl: v } : f))}
+              />
+
+              <Divider variant="subtle" />
+
+              <Grid columns={{ minWidth: 240, max: 2, repeat: 'fit' }} gap={3}>
+                <Selector
+                  label="上游鉴权方式"
+                  value={modelForm.authMode}
+                  options={[
+                    { value: 'inline', label: 'inline（加密存库密钥）' },
+                    { value: 'default', label: 'default（复用环境默认密钥）' },
+                    { value: 'file', label: 'file（读取宿主机密钥文件）' },
+                    { value: 'none', label: 'none（无鉴权）' },
+                  ]}
                   onChange={(v) =>
+                    setModelForm((f) => (f ? { ...f, authMode: v as ModelAuthMode } : f))
+                  }
+                />
+                {modelForm.authMode === 'file' && (
+                  <TextInput
+                    label="密钥文件绝对路径"
+                    value={modelForm.apiKeyRef}
+                    onChange={(v) => setModelForm((f) => (f ? { ...f, apiKeyRef: v } : f))}
+                  />
+                )}
+                {modelForm.authMode === 'inline' && (
+                  <TextInput
+                    type="password"
+                    label="内联 Bearer 密钥（留空保留原值）"
+                    value={modelForm.inlineApiKey}
+                    onChange={(v) =>
+                      setModelForm((f) =>
+                        f ? { ...f, inlineApiKey: v, clearInlineApiKey: false } : f,
+                      )
+                    }
+                  />
+                )}
+              </Grid>
+              {!modelForm.isNew && modelForm.hasInlineApiKey && (
+                <Switch
+                  label="保存时清除已加密存库的内联 Bearer 密钥"
+                  value={modelForm.clearInlineApiKey}
+                  onChange={(checked) =>
                     setModelForm((f) =>
-                      f ? { ...f, inlineApiKey: v, clearInlineApiKey: false } : f,
+                      f ? { ...f, clearInlineApiKey: checked, inlineApiKey: '' } : f,
                     )
                   }
                 />
               )}
-            </Grid>
-            {!modelForm.isNew && modelForm.hasInlineApiKey && (
-              <Switch
-                label="保存时清除已加密存库的内联 Bearer 密钥"
-                value={modelForm.clearInlineApiKey}
-                onChange={(checked) =>
-                  setModelForm((f) =>
-                    f ? { ...f, clearInlineApiKey: checked, inlineApiKey: '' } : f,
-                  )
-                }
-              />
-            )}
 
-            <Divider variant="subtle" />
+              <Divider variant="subtle" />
 
-            <Grid columns={{ minWidth: 190, max: 3, repeat: 'fit' }} gap={3}>
-              <TextInput
-                label="检测扣费 (/1k Tokens)"
-                placeholder="例如 1"
-                value={modelForm.scanCreditsPer1kTokens}
-                onChange={(v) => setModelForm((f) => (f ? { ...f, scanCreditsPer1kTokens: v } : f))}
-              />
-              <TextInput
-                label="改写输入 (/1k Tokens)"
-                placeholder="例如 2"
-                value={modelForm.inputCreditsPer1kTokens}
-                onChange={(v) =>
-                  setModelForm((f) => (f ? { ...f, inputCreditsPer1kTokens: v } : f))
-                }
-              />
-              <TextInput
-                label="改写输出 (/1k Tokens)"
-                placeholder="例如 6"
-                value={modelForm.outputCreditsPer1kTokens}
-                onChange={(v) =>
-                  setModelForm((f) => (f ? { ...f, outputCreditsPer1kTokens: v } : f))
-                }
-              />
-              <TextInput
-                label="单次最低扣费 (积分)"
-                placeholder="例如 1"
-                value={modelForm.minChargeCredits}
-                onChange={(v) => setModelForm((f) => (f ? { ...f, minChargeCredits: v } : f))}
-              />
-              <TextInput
-                label="最大并发数"
-                value={modelForm.maxConcurrency}
-                onChange={(v) => setModelForm((f) => (f ? { ...f, maxConcurrency: v } : f))}
-              />
-              <TextInput
-                label="排序权重"
-                value={modelForm.sortOrder}
-                onChange={(v) => setModelForm((f) => (f ? { ...f, sortOrder: v } : f))}
-              />
-            </Grid>
+              <Grid columns={{ minWidth: 190, max: 3, repeat: 'fit' }} gap={3}>
+                <TextInput
+                  label="检测扣费 (/1k Tokens)"
+                  placeholder="例如 1"
+                  value={modelForm.scanCreditsPer1kTokens}
+                  onChange={(v) =>
+                    setModelForm((f) => (f ? { ...f, scanCreditsPer1kTokens: v } : f))
+                  }
+                />
+                <TextInput
+                  label="改写输入 (/1k Tokens)"
+                  placeholder="例如 2"
+                  value={modelForm.inputCreditsPer1kTokens}
+                  onChange={(v) =>
+                    setModelForm((f) => (f ? { ...f, inputCreditsPer1kTokens: v } : f))
+                  }
+                />
+                <TextInput
+                  label="改写输出 (/1k Tokens)"
+                  placeholder="例如 6"
+                  value={modelForm.outputCreditsPer1kTokens}
+                  onChange={(v) =>
+                    setModelForm((f) => (f ? { ...f, outputCreditsPer1kTokens: v } : f))
+                  }
+                />
+                <TextInput
+                  label="单次最低扣费 (积分)"
+                  placeholder="例如 1"
+                  value={modelForm.minChargeCredits}
+                  onChange={(v) => setModelForm((f) => (f ? { ...f, minChargeCredits: v } : f))}
+                />
+                <TextInput
+                  label="最大并发数"
+                  value={modelForm.maxConcurrency}
+                  onChange={(v) => setModelForm((f) => (f ? { ...f, maxConcurrency: v } : f))}
+                />
+                <TextInput
+                  label="排序权重"
+                  value={modelForm.sortOrder}
+                  onChange={(v) => setModelForm((f) => (f ? { ...f, sortOrder: v } : f))}
+                />
+              </Grid>
 
-            <Divider variant="subtle" />
+              <Divider variant="subtle" />
 
-            <HStack gap={4} wrap="wrap">
-              <Switch
-                label="启用"
-                value={modelForm.enabled}
-                onChange={(c) => setModelForm((f) => (f ? { ...f, enabled: c } : f))}
-              />
-              <Switch
-                label="设为默认"
-                value={modelForm.isDefault}
-                onChange={(c) => setModelForm((f) => (f ? { ...f, isDefault: c } : f))}
-              />
-              <Switch
-                label="支持检测"
-                value={modelForm.supportsScan}
-                onChange={(c) => setModelForm((f) => (f ? { ...f, supportsScan: c } : f))}
-              />
-              <Switch
-                label="支持局部精修"
-                value={modelForm.supportsSurgical}
-                onChange={(c) => setModelForm((f) => (f ? { ...f, supportsSurgical: c } : f))}
-              />
-              <Switch
-                label="支持整章改写"
-                value={modelForm.supportsRewrite}
-                onChange={(c) => setModelForm((f) => (f ? { ...f, supportsRewrite: c } : f))}
-              />
-            </HStack>
+              <HStack gap={4} wrap="wrap">
+                <Switch
+                  label="启用"
+                  value={modelForm.enabled}
+                  onChange={(c) => setModelForm((f) => (f ? { ...f, enabled: c } : f))}
+                />
+                <Switch
+                  label="设为默认"
+                  value={modelForm.isDefault}
+                  onChange={(c) => setModelForm((f) => (f ? { ...f, isDefault: c } : f))}
+                />
+                <Switch
+                  label="支持检测"
+                  value={modelForm.supportsScan}
+                  onChange={(c) => setModelForm((f) => (f ? { ...f, supportsScan: c } : f))}
+                />
+                <Switch
+                  label="支持局部精修"
+                  value={modelForm.supportsSurgical}
+                  onChange={(c) => setModelForm((f) => (f ? { ...f, supportsSurgical: c } : f))}
+                />
+                <Switch
+                  label="支持整章改写"
+                  value={modelForm.supportsRewrite}
+                  onChange={(c) => setModelForm((f) => (f ? { ...f, supportsRewrite: c } : f))}
+                />
+              </HStack>
 
-            <HStack hAlign="end" gap={2}>
-              <Button label="取消" variant="secondary" onClick={() => setModelForm(null)} />
+              <HStack hAlign="end" gap={2}>
+                <Button label="取消" variant="secondary" onClick={() => setModelForm(null)} />
+                <Button
+                  label={savingModel ? '保存中…' : '保存模型'}
+                  variant="primary"
+                  isLoading={savingModel}
+                  isDisabled={savingModel}
+                  onClick={() => void handleSaveModel()}
+                />
+              </HStack>
+            </VStack>
+          </Dialog>
+        )}
+
+        {adjustTarget && (
+          <Dialog
+            isOpen
+            onOpenChange={(open) => {
+              if (!open) setAdjustTarget(null);
+            }}
+            purpose="form"
+            width={440}
+            padding={5}
+          >
+            <VStack gap={4}>
+              <HStack gap={3} vAlign="center">
+                <Avatar
+                  src={adjustTarget.avatarUrl ?? undefined}
+                  name={adjustTarget.name}
+                  size="md"
+                  tooltip={false}
+                />
+                <VStack gap={0.5}>
+                  <Heading level={4}>调整积分：{adjustTarget.name}</Heading>
+                  <Text type="supporting" color="secondary">
+                    当前余额 {adjustTarget.creditBalance.toLocaleString()} 积分
+                  </Text>
+                </VStack>
+              </HStack>
+
+              <TextInput
+                label="调整数量"
+                placeholder="正数增加，负数扣减（例如 100 或 -50）"
+                value={adjustDelta}
+                onChange={setAdjustDelta}
+              />
+              <TextInput
+                label="备注说明"
+                placeholder="例如：活动赠送 / 人工补发"
+                value={adjustNote}
+                onChange={setAdjustNote}
+              />
+
+              <HStack hAlign="end" gap={2}>
+                <Button label="取消" variant="secondary" onClick={() => setAdjustTarget(null)} />
+                <Button
+                  label={savingAdjust ? '提交中…' : '确认调账'}
+                  variant="primary"
+                  isLoading={savingAdjust}
+                  isDisabled={savingAdjust}
+                  onClick={() => void handleAdjustCredits()}
+                />
+              </HStack>
+            </VStack>
+          </Dialog>
+        )}
+
+        {checkinTurnstileOpen && turnstileCheckinRequired && (
+          <Dialog
+            isOpen
+            onOpenChange={(open) => {
+              if (!open && !checkingIn) setCheckinTurnstileOpen(false);
+            }}
+            purpose="form"
+            width={380}
+            padding={5}
+          >
+            <VStack gap={4} hAlign="center">
+              <Heading level={4}>人机安全校验</Heading>
+              <Text type="supporting" color="secondary">
+                请完成 Cloudflare Turnstile 验证后自动领取今日签到积分。
+              </Text>
+              <TurnstileWidget
+                siteKey={capabilities.turnstile.siteKey}
+                action="checkin"
+                resetKey={checkinTurnstileReset}
+                onToken={(token) => {
+                  if (token && !checkingIn) {
+                    void submitMyCheckin(token);
+                  }
+                }}
+                onError={(msg) => showToast({ body: msg, uniqueID: 'my-checkin-ts-err' })}
+              />
               <Button
-                label={savingModel ? '保存中…' : '保存模型'}
-                variant="primary"
-                isLoading={savingModel}
-                isDisabled={savingModel}
-                onClick={() => void handleSaveModel()}
+                label="取消"
+                variant="secondary"
+                isDisabled={checkingIn}
+                onClick={() => setCheckinTurnstileOpen(false)}
               />
-            </HStack>
-          </VStack>
-        </Dialog>
-      )}
+            </VStack>
+          </Dialog>
+        )}
 
-      {adjustTarget && (
-        <Dialog
-          isOpen
-          onOpenChange={(open) => {
-            if (!open) setAdjustTarget(null);
-          }}
-          purpose="form"
-          width={440}
-          padding={5}
-        >
-          <VStack gap={4}>
-            <HStack gap={3} vAlign="center">
-              <Avatar
-                src={adjustTarget.avatarUrl ?? undefined}
-                name={adjustTarget.name}
-                size="md"
-                tooltip={false}
-              />
-              <VStack gap={0.5}>
-                <Heading level={4}>调整积分：{adjustTarget.name}</Heading>
-                <Text type="supporting" color="secondary">
-                  当前余额 {adjustTarget.creditBalance.toLocaleString()} 积分
-                </Text>
-              </VStack>
-            </HStack>
-
-            <TextInput
-              label="调整数量"
-              placeholder="正数增加，负数扣减（例如 100 或 -50）"
-              value={adjustDelta}
-              onChange={setAdjustDelta}
-            />
-            <TextInput
-              label="备注说明"
-              placeholder="例如：活动赠送 / 人工补发"
-              value={adjustNote}
-              onChange={setAdjustNote}
-            />
-
-            <HStack hAlign="end" gap={2}>
-              <Button label="取消" variant="secondary" onClick={() => setAdjustTarget(null)} />
-              <Button
-                label={savingAdjust ? '提交中…' : '确认调账'}
-                variant="primary"
-                isLoading={savingAdjust}
-                isDisabled={savingAdjust}
-                onClick={() => void handleAdjustCredits()}
-              />
-            </HStack>
-          </VStack>
-        </Dialog>
-      )}
-
-      {checkinTurnstileOpen && turnstileCheckinRequired && (
-        <Dialog
-          isOpen
-          onOpenChange={(open) => {
-            if (!open && !checkingIn) setCheckinTurnstileOpen(false);
-          }}
-          purpose="form"
-          width={380}
-          padding={5}
-        >
-          <VStack gap={4} hAlign="center">
-            <Heading level={4}>人机安全校验</Heading>
-            <Text type="supporting" color="secondary">
-              请完成 Cloudflare Turnstile 验证后自动领取今日签到积分。
-            </Text>
-            <TurnstileWidget
-              siteKey={capabilities.turnstile.siteKey}
-              action="checkin"
-              resetKey={checkinTurnstileReset}
-              onToken={(token) => {
-                if (token && !checkingIn) {
-                  void submitMyCheckin(token);
-                }
-              }}
-              onError={(msg) => showToast({ body: msg, uniqueID: 'my-checkin-ts-err' })}
-            />
-            <Button
-              label="取消"
-              variant="secondary"
-              isDisabled={checkingIn}
-              onClick={() => setCheckinTurnstileOpen(false)}
-            />
-          </VStack>
-        </Dialog>
-      )}
-
-      {confirmDialog.element}
-    </AppShell>
+        {confirmDialog.element}
+      </AppShell>
+    </div>
   );
 }

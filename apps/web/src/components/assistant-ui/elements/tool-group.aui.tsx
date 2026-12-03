@@ -171,7 +171,7 @@ function ToolGroupContent({
       <div
         className={cn(
           "tw:mt-2 tw:flex tw:flex-col tw:gap-2",
-          "tw:group-data-[variant=ghost]/tool-group-root:mt-1 tw:group-data-[variant=ghost]/tool-group-root:gap-1",
+          "tw:group-data-[variant=ghost]/tool-group-root:border-border/60 tw:group-data-[variant=ghost]/tool-group-root:ms-1.5 tw:group-data-[variant=ghost]/tool-group-root:mt-0.5 tw:group-data-[variant=ghost]/tool-group-root:gap-0.5 tw:group-data-[variant=ghost]/tool-group-root:border-l tw:group-data-[variant=ghost]/tool-group-root:ps-3",
           "tw:group-data-[variant=outline]/tool-group-root:mt-3 tw:group-data-[variant=outline]/tool-group-root:border-t tw:group-data-[variant=outline]/tool-group-root:px-4 tw:group-data-[variant=outline]/tool-group-root:pt-3",
           "tw:group-data-[variant=muted]/tool-group-root:mt-3 tw:group-data-[variant=muted]/tool-group-root:border-t tw:group-data-[variant=muted]/tool-group-root:px-4 tw:group-data-[variant=muted]/tool-group-root:pt-3",
           "tw:[&>*]:animate-in tw:[&>*]:fade-in-0 tw:[&>*]:blur-in-[2px] tw:[&>*]:slide-in-from-top-1 tw:[&>*]:animation-duration-(--animation-duration) tw:[&>*]:ease-[cubic-bezier(0.32,0.72,0,1)]",

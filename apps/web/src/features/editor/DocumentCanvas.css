@@ -11,17 +11,17 @@
 }
 .inkwash-reader-stage {
   display: grid;
-  grid-template-columns: minmax(0, var(--reader-width)) var(--margin-w, 280px);
+  grid-template-columns: minmax(0, var(--reader-width)) var(--margin-w, 248px);
   justify-content: center;
-  column-gap: 24px;
-  padding: 36px 24px 160px 72px;
+  column-gap: 18px;
+  padding: 28px 18px 140px 64px;
   box-sizing: border-box;
   min-height: 100%;
 }
 .inkwash-reader-stage[data-margin='compact'] {
-  grid-template-columns: minmax(0, var(--reader-width)) 26px;
-  column-gap: 14px;
-  padding-right: 14px;
+  grid-template-columns: minmax(0, var(--reader-width)) 24px;
+  column-gap: 12px;
+  padding-right: 12px;
 }
 .inkwash-reader-page {
   position: relative;
@@ -246,14 +246,14 @@
 }
 .inkwash-margin-marker {
   --marker-accent: #9ca3af;
-  width: 24px;
-  height: 22px;
+  width: 22px;
+  height: 20px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: 5px;
   background: color-mix(in srgb, var(--marker-accent) 14%, transparent);
   color: var(--marker-accent);
   cursor: pointer;

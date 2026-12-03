@@ -131,8 +131,11 @@ function readEnvFile(envPath) {
 }
 
 function toHostPostgresUrl(rawUrl, dbNameOverride) {
-  const hostPortOverride = process.env.INKWASH_HOST_PG_ADDR || '127.0.0.1:5432';
-  const url = new URL(rawUrl.replace('postgres:5432', hostPortOverride));
+  const url = new URL(rawUrl);
+  const hostPortOverride = process.env.INKWASH_HOST_PG_ADDR?.trim();
+  if (hostPortOverride) {
+    url.host = hostPortOverride;
+  }
   if (dbNameOverride) url.pathname = `/${dbNameOverride}`;
   return url.toString();
 }

@@ -15,7 +15,15 @@ import {
   type LlmStreamRequest,
 } from './types.js';
 
+async function* rejectedStream(err: ProviderError): AsyncGenerator<LlmStreamEvent> {
+  await Promise.reject(err);
+  yield* [];
+}
+
 export function streamLlmCompletion(req: LlmStreamRequest): AsyncGenerator<LlmStreamEvent> {
+  if (!req.profile.model.trim()) {
+    return rejectedStream(new ProviderError('请先填写模型名称', 'BAD_REQUEST'));
+  }
   switch (req.profile.wireFormat) {
     case 'openai-chat':
       return streamOpenAiChat(req);
@@ -36,8 +44,8 @@ interface RawModelsListResponse {
 }
 
 /**
- * Fetches live model catalog from the user's configured provider endpoint (自定义代理, OpenAI,
- * OpenRouter, Gemini, DeepSeek, Ollama, etc.) directly from the browser.
+ * Fetches live model catalog from the user's configured provider endpoint (OpenAI,
+ * OpenRouter, Gemini, DeepSeek, Ollama, or custom OpenAI-compatible proxy) directly from the browser.
  */
 export async function fetchProviderModels(
   profile: ProviderProfile,

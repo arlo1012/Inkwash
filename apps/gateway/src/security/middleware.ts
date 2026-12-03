@@ -100,6 +100,7 @@ const SESSION_BOOTSTRAP_PATHS = new Set([
   '/api/auth/me',
   '/api/auth/logout',
   '/api/auth/passcode',
+  '/api/auth/register',
   '/api/auth/turnstile/verify',
   '/api/auth/login/:provider',
   '/api/auth/callback/:provider',

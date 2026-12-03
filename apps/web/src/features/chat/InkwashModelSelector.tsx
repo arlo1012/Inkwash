@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import { Settings2Icon } from 'lucide-react';
-import type { ProviderProfile, WireFormat } from '@inkwash/core';
+import { MAX_TOKENS_LIMIT, type ProviderProfile, type WireFormat } from '@inkwash/core';
 import {
   ModelSelector,
   type ModelOption,
@@ -54,7 +54,7 @@ export function effortPatch(
   // Claude rejects a budget >= max output tokens: leave room for the answer itself.
   const maxTokens =
     profile.wireFormat === 'anthropic-messages' && thinkingBudget > 0
-      ? Math.min(65536, Math.max(params.maxTokens, thinkingBudget + 4096))
+      ? Math.min(MAX_TOKENS_LIMIT, Math.max(params.maxTokens, thinkingBudget + 4096))
       : params.maxTokens;
   return { ...params, thinkingBudget, maxTokens };
 }
@@ -96,12 +96,13 @@ export function InkwashModelSelector({
       }),
     [profiles],
   );
-  const allModels = useMemo(() => groups.flatMap((g) => g.models), [groups]);
+  const visibleGroups = useMemo(() => groups.filter((g) => g.models.length > 0), [groups]);
+  const allModels = useMemo(() => visibleGroups.flatMap((g) => g.models), [visibleGroups]);
 
   return (
     <ModelSelector.Root
       models={allModels}
-      value={optionId(activeProfile.id, activeProfile.model)}
+      value={activeProfile.model ? optionId(activeProfile.id, activeProfile.model) : undefined}
       onValueChange={(v) => {
         const i = v.indexOf(SEP);
         if (i > 0) onSelect(v.slice(0, i), v.slice(i + SEP.length));
@@ -118,7 +119,7 @@ export function InkwashModelSelector({
         <ModelSelector.Search />
         <ModelSelector.List>
           <ModelSelector.Empty />
-          {groups.map(({ profile, models }, gi) => (
+          {visibleGroups.map(({ profile, models }, gi) => (
             <div key={profile.id}>
               {gi > 0 && <ModelSelector.Separator />}
               <ModelSelector.Group heading={profile.name}>

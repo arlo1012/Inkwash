@@ -35,6 +35,7 @@ const ProviderParamSchema = z.object({
 
 const LoginQuerySchema = z.object({
   returnTo: z.string().optional(),
+  intent: z.enum(['login', 'register']).optional(),
 });
 
 const CallbackQuerySchema = z.object({
@@ -98,7 +99,24 @@ export function registerAuthRoutes(
     void reply.send({
       authenticated: Boolean(req.authUser),
       authRequired: config.authRequired,
+      allowRegistration: config.allowRegistration,
+      showLandingPage: config.showLandingPage,
       user: req.authUser,
+    });
+  });
+
+  app.post('/api/auth/register', (req, reply) => {
+    const config = runtimeConfig.current();
+    if (!enforceRateLimit(limiter, req, reply, 'auth', config.rateLimits.authPerMin)) return;
+    if (!config.allowRegistration) {
+      return reply.code(403).send({
+        error: '当前已关闭新用户注册',
+        code: 'REGISTRATION_DISABLED',
+      });
+    }
+    return reply.code(400).send({
+      error: '当前站点请使用第三方账号登录完成注册',
+      code: 'OAUTH_REGISTRATION_ONLY',
     });
   });
 
@@ -233,6 +251,9 @@ export function registerAuthRoutes(
     }
 
     const query = LoginQuerySchema.safeParse(req.query);
+    if (query.success && query.data.intent === 'register' && !config.allowRegistration) {
+      return reply.redirect(`${config.publicBaseUrl}/?authError=registration_disabled`);
+    }
     const requestedReturnTo = sanitizeReturnTo(query.success ? query.data.returnTo : '/');
     const returnTo = Buffer.byteLength(requestedReturnTo, 'utf8') <= 1024 ? requestedReturnTo : '/';
     collectExpiredStates();
@@ -361,10 +382,18 @@ export function registerAuthRoutes(
       }
 
       if (repository) {
-        const dbUser = await repository.ensureUser(
-          user,
-          isEnvAdminUser(user, config.adminUsers, isLocalDevAuthBypass(config)),
-        );
+        const isEnvAdmin = isEnvAdminUser(user, config.adminUsers, isLocalDevAuthBypass(config));
+        if (!config.allowRegistration && !isEnvAdmin) {
+          const existing = await repository.getUserById(user.id);
+          if (!existing) {
+            app.log.warn(
+              { provider: strategy.meta.id, userId: user.id, requestId: req.id },
+              'OAuth new user registration blocked (allowRegistration=false)',
+            );
+            return reply.redirect(`${config.publicBaseUrl}/?authError=registration_disabled`);
+          }
+        }
+        const dbUser = await repository.ensureUser(user, isEnvAdmin);
         statusGuard?.invalidate(user.id);
         if (dbUser.status === 'disabled') {
           return reply.redirect(`${config.publicBaseUrl}/?authError=user_not_allowed`);

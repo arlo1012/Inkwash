@@ -2,7 +2,7 @@
 
 /* ============================================================================
  * Unified Right Inspector Sidebar (AI Assistant)
- * Inherits the subtle ChatGPT-style chat surface from .inkwash-inspector-pane.
+ * Inherits the subtle elevated chat surface from .inkwash-inspector-pane.
  * ============================================================================ */
 .inkwash-inspector-shell {
   display: flex;

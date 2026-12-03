@@ -1,17 +1,17 @@
 import { memo, useState } from 'react';
 import {
-  ChartBarSquareIcon,
   Cog6ToothIcon,
+  CreditCardIcon,
+  DocumentTextIcon,
+  GiftIcon,
   ShieldCheckIcon,
-  SparklesIcon,
   UserCircleIcon,
 } from '@heroicons/react/24/outline';
 import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog';
-import { Icon } from '@astryxdesign/core/Icon';
-import { NavIcon } from '@astryxdesign/core/NavIcon';
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
 import type { GatewayCapabilities, ProjectMeta } from '@inkwash/core';
 import type { ProjectGroup } from '../../infra/storage/db';
+import type { PersonalConsoleView } from '../../features/admin/UserConsoleSections';
 import type { SettingsPanelId } from '../settings-dialog/registry';
 import { NameDialog, type NameDialogRequest } from './NameDialog';
 import { ProjectTreeSection } from './ProjectTreeSection';
@@ -20,10 +20,12 @@ import { useStableCallbacks } from '../../lib/useStableCallbacks';
 import './WorkspaceSideNav.css';
 
 export type WorkspaceSection = 'article' | 'diff' | 'history' | 'diagnostics';
+export type SidebarActiveView = 'workspace' | PersonalConsoleView;
 
 export interface WorkspaceSideNavProps {
   projects: ProjectMeta[];
   activeProjectId: string;
+  activeView?: SidebarActiveView;
   capabilities: GatewayCapabilities;
   groups: ProjectGroup[];
   groupMap: Record<string, string>;
@@ -49,6 +51,8 @@ export interface WorkspaceSideNavProps {
   ) => void;
   onToggleGroup: (groupId: string) => void;
   onMoveProjectToGroup: (projectId: string, groupId: string | null) => void;
+  onSelectPersonalView?: (view: PersonalConsoleView) => void;
+  onClickBrand?: () => void;
   onOpenSettings: (panel: SettingsPanelId) => void;
   onRequireLogin: () => void;
   onOpenAdmin?: () => void;
@@ -58,6 +62,7 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
   const {
     projects,
     activeProjectId,
+    activeView = 'workspace',
     capabilities,
     groups,
     groupMap,
@@ -65,6 +70,8 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
     onNewProject,
     onNewQuickDoc,
     onNewSessionInGroup,
+    onSelectPersonalView,
+    onClickBrand,
     onOpenSettings,
     onRequireLogin,
     onOpenAdmin,
@@ -116,48 +123,72 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
       header={
         <SideNavHeading
           heading="Inkwash"
-          icon={<NavIcon icon={<Icon icon={SparklesIcon} size="sm" />} />}
+          headingHref={capabilities.user ? '/' : '/intro'}
+          onClick={(e) => {
+            e.preventDefault();
+            onClickBrand?.();
+          }}
         />
       }
       footer={
-        <SideNavSection title="设置与账号" isHeaderHidden>
-          {capabilities.user && onOpenAdmin && (
-            <SideNavItem
-              label={capabilities.isAdmin ? '管理后台' : '个人控制台'}
-              icon={capabilities.isAdmin ? ShieldCheckIcon : ChartBarSquareIcon}
-              onClick={onOpenAdmin}
-            />
+        <>
+          {capabilities.user && onSelectPersonalView && (
+            <SideNavSection title="额度与记录">
+              <SideNavItem
+                label={
+                  capabilities.credits
+                    ? `额度与签到 · ${capabilities.credits.balance}分${capabilities.credits.checkedInToday ? '' : ' (可签)'}`
+                    : '额度与签到'
+                }
+                icon={GiftIcon}
+                isSelected={activeView === 'credits'}
+                onClick={() => onSelectPersonalView('credits')}
+              />
+              <SideNavItem
+                label="积分流水"
+                icon={CreditCardIcon}
+                isSelected={activeView === 'ledger'}
+                onClick={() => onSelectPersonalView('ledger')}
+              />
+              <SideNavItem
+                label="引擎调用"
+                icon={DocumentTextIcon}
+                isSelected={activeView === 'calls'}
+                onClick={() => onSelectPersonalView('calls')}
+              />
+            </SideNavSection>
           )}
-          <SideNavItem
-            label="业务设置"
-            icon={Cog6ToothIcon}
-            onClick={() => onOpenSettings('providers')}
-          />
-          {capabilities.user ? (
+          <SideNavSection title="设置与账号" isHeaderHidden>
+            {capabilities.user && capabilities.isAdmin && onOpenAdmin && (
+              <SideNavItem label="管理后台" icon={ShieldCheckIcon} onClick={onOpenAdmin} />
+            )}
             <SideNavItem
-              label={
-                capabilities.credits
-                  ? `${capabilities.user.name} · ${capabilities.credits.balance}分${capabilities.credits.checkedInToday ? '' : ' (可签)'}`
-                  : capabilities.user.name
-              }
-              icon={UserCircleIcon}
-              onClick={() => onOpenSettings('account')}
+              label="业务设置"
+              icon={Cog6ToothIcon}
+              onClick={() => onOpenSettings('providers')}
             />
-          ) : hasAnyLogin ? (
-            <SideNavItem label="登录账号" icon={UserCircleIcon} onClick={onRequireLogin} />
-          ) : (
-            <SideNavItem
-              label="账号与隐私"
-              icon={UserCircleIcon}
-              onClick={() => onOpenSettings('account')}
-            />
-          )}
-        </SideNavSection>
+            {capabilities.user ? (
+              <SideNavItem
+                label={capabilities.user.name}
+                icon={UserCircleIcon}
+                onClick={() => onOpenSettings('account')}
+              />
+            ) : hasAnyLogin || capabilities.authRequired ? (
+              <SideNavItem label="登录账号" icon={UserCircleIcon} onClick={onRequireLogin} />
+            ) : (
+              <SideNavItem
+                label="账号与隐私"
+                icon={UserCircleIcon}
+                onClick={() => onOpenSettings('account')}
+              />
+            )}
+          </SideNavSection>
+        </>
       }
     >
       <ProjectTreeSection
         projects={projects}
-        activeProjectId={activeProjectId}
+        activeProjectId={activeView === 'workspace' ? activeProjectId : ''}
         groups={groups}
         groupMap={groupMap}
         pinnedProjectIds={pinnedProjectIds}

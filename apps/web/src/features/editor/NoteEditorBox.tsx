@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button } from '@astryxdesign/core/Button';
-import { HStack } from '@astryxdesign/core/Layout';
 import './NoteEditorBox.css';
+import './editor.css';
 
 export interface NoteEditorBoxProps {
   initialValue?: string;
@@ -15,7 +14,7 @@ export interface NoteEditorBoxProps {
 /** Compact note textarea used by margin balloons and the review side panel. */
 export function NoteEditorBox({
   initialValue = '',
-  placeholder = '写下评价或修改要求…（Ctrl+Enter 保存，Esc 取消）',
+  placeholder = '写下批注或修改要求…（Ctrl+Enter 保存，Esc 取消）',
   submitLabel = '保存',
   autoFocus = true,
   onSubmit,
@@ -44,7 +43,7 @@ export function NoteEditorBox({
         aria-label="批注内容"
         placeholder={placeholder}
         value={value}
-        rows={3}
+        rows={2}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
@@ -57,16 +56,20 @@ export function NoteEditorBox({
           }
         }}
       />
-      <HStack gap={1} hAlign="end">
-        <Button label="取消" size="sm" variant="ghost" onClick={onCancel} />
-        <Button
-          label={submitLabel}
-          size="sm"
-          variant="primary"
-          isDisabled={!value.trim()}
+      <div className="inkwash-note-actions">
+        <button type="button" className="inkwash-balloon-btn" onClick={onCancel}>
+          取消
+        </button>
+        <button
+          type="button"
+          className="inkwash-balloon-btn"
+          data-tone="primary"
+          disabled={!value.trim()}
           onClick={submit}
-        />
-      </HStack>
+        >
+          {submitLabel}
+        </button>
+      </div>
     </div>
   );
 }

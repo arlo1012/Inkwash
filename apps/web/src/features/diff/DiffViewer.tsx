@@ -155,7 +155,7 @@ export function DiffViewer({
   const canRevert = !isBusy && targetRev.id === project.headRevisionId;
 
   const handleRevert = (hunk: ParagraphDiffHunk) => {
-    // W11: only allow single-hunk restore when the right side is the current HEAD, otherwise
+    // Only allow single-hunk restore when the right side is the current HEAD, otherwise
     // the generated full text would also roll back unrelated newer paragraphs.
     if (!canRevert) return;
     const reverted = applyHunkRevert(diff, [hunk.id]);
@@ -388,8 +388,8 @@ export function DiffViewer({
         </div>
       </div>
 
-      <div className="inkwash-scroll-area">
-        <VStack gap={3} hAlign="stretch" style={{ width: '100%' }}>
+      <div className="inkwash-diff-scroll">
+        <VStack gap={2} hAlign="stretch" style={{ width: '100%' }}>
           {regressedHunks.length > 0 && (
             <div className="inkwash-diff-rescue-bar" role="alert">
               <div className="inkwash-diff-rescue-info">

@@ -119,14 +119,37 @@ export const ToolCallRecordSchema = z.object({
   createdRevisionId: z.string().nullable().optional(),
   error: z.string().optional(),
   durationMs: z.number().int().optional(),
+  startedAt: z.number().optional(),
+  completedAt: z.number().optional(),
 });
 export type ToolCallRecord = z.infer<typeof ToolCallRecordSchema>;
+
+export const ChatTurnPartSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('reasoning'),
+    id: z.string().optional(),
+    text: z.string(),
+    startedAt: z.number().optional(),
+    completedAt: z.number().optional(),
+  }),
+  z.object({
+    type: z.literal('text'),
+    id: z.string().optional(),
+    text: z.string(),
+  }),
+  z.object({
+    type: z.literal('tool-call'),
+    toolCallId: z.string(),
+  }),
+]);
+export type ChatTurnPart = z.infer<typeof ChatTurnPartSchema>;
 
 export const ChatTurnSchema = z.object({
   id: z.string(),
   role: z.enum(['user', 'assistant', 'system']),
   content: z.string(),
   reasoning: z.string().optional(),
+  parts: z.array(ChatTurnPartSchema).optional(),
   toolCalls: z.array(ToolCallRecordSchema).default([]),
   linkedRevisionIds: z.array(z.string()).default([]),
   usage: z

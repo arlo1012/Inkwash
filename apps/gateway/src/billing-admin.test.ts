@@ -5,6 +5,7 @@ import type {
   AdminOverview,
   AdminSystemConfig,
   CallLogItem,
+  CreditLedgerItem,
   CreditsSummary,
   GatewayCapabilities,
   SensitiveWordCheckResult,
@@ -52,7 +53,7 @@ describe('Billing, Check-in, Multi-Model Routing, Call Logs, and Admin Console A
       const url = String(input);
       if (url.endsWith('/health')) {
         return Promise.resolve(
-          new Response(JSON.stringify({ status: 'ok', version: '4.4.6-test' }), { status: 200 }),
+          new Response(JSON.stringify({ status: 'ok', version: '1.0.0-test' }), { status: 200 }),
         );
       }
       const parsedBody =
@@ -873,5 +874,360 @@ describe('Billing, Check-in, Multi-Model Routing, Call Logs, and Admin Console A
     });
     expect(devCheckin.statusCode).toBe(200);
     await devApp.close();
+  });
+
+  it('toggles allowRegistration dynamically, blocks new OAuth & /api/auth/register signups, and allows existing users', async () => {
+    let activeOAuthUser = {
+      id: 101,
+      username: 'existing_writer',
+      name: 'Existing Writer',
+      active: true,
+      silenced: false,
+      trust_level: 2,
+    };
+    const oauthFetch = vi.fn((input: string | URL) => {
+      const url = String(input);
+      if (url.includes('/oauth2/token')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ access_token: 'ld-access-tok' }), { status: 200 }),
+        );
+      }
+      if (url.includes('/api/user')) {
+        return Promise.resolve(new Response(JSON.stringify(activeOAuthUser), { status: 200 }));
+      }
+      return Promise.resolve(new Response('not found', { status: 404 }));
+    }) as unknown as typeof fetch;
+
+    const config = loadGatewayConfig(
+      testEnv({
+        LINUXDO_CLIENT_ID: 'ld-cid',
+        LINUXDO_CLIENT_SECRET: 'ld-csec',
+      }),
+    );
+    expect(config.allowRegistration).toBe(true);
+    const repo = new MemoryGatewayRepository(config);
+    await repo.init();
+    const app = await buildGatewayApp({ config, repository: repo, oauthFetch, logger: false });
+
+    const adminCookie = makeSessionCookie(
+      { id: 'google:admin1', provider: 'google', name: 'Site Admin', email: 'admin@example.com' },
+      config.sessionSecret,
+    );
+
+    const completeOAuth = async (intent?: 'login' | 'register') => {
+      const loginUrl = intent
+        ? `/api/auth/login/linuxdo?returnTo=/&intent=${intent}`
+        : '/api/auth/login/linuxdo?returnTo=/';
+      const loginRes = await app.inject({ method: 'GET', url: loginUrl });
+      if (String(loginRes.headers.location).includes('authError=')) {
+        return { loginRes, cbRes: null };
+      }
+      const state = new URL(String(loginRes.headers.location)).searchParams.get('state')!;
+      const stateCookie = loginRes.cookies.find((c) =>
+        c.name.startsWith('__Host-inkwash_oauth_state_'),
+      )!;
+      const cbRes = await app.inject({
+        method: 'GET',
+        url: `/api/auth/callback/linuxdo?code=code-${activeOAuthUser.id}&state=${encodeURIComponent(state)}`,
+        cookies: { [stateCookie.name]: stateCookie.value },
+      });
+      return { loginRes, cbRes };
+    };
+
+    try {
+      // 1. Default open: capabilities & /api/auth/me expose allowRegistration=true
+      const capsOpen = (
+        await app.inject({ method: 'GET', url: '/api/capabilities' })
+      ).json<GatewayCapabilities>();
+      expect(capsOpen.allowRegistration).toBe(true);
+      const meOpen = (await app.inject({ method: 'GET', url: '/api/auth/me' })).json<{
+        allowRegistration: boolean;
+      }>();
+      expect(meOpen.allowRegistration).toBe(true);
+
+      // Existing user signs up while registration is open
+      const firstSignup = await completeOAuth('register');
+      expect(firstSignup.cbRes?.statusCode).toBe(302);
+      expect(firstSignup.cbRes?.headers.location).toBe('https://inkwash.example.com/');
+      expect(firstSignup.cbRes?.cookies.some((c) => c.name === '__Host-inkwash_session')).toBe(
+        true,
+      );
+
+      // /api/auth/register when open returns 400 OAUTH_REGISTRATION_ONLY
+      const regOpen = await app.inject({
+        method: 'POST',
+        url: '/api/auth/register',
+        headers: { origin: 'https://inkwash.example.com' },
+        payload: {},
+      });
+      expect(regOpen.statusCode).toBe(400);
+      expect(regOpen.json<{ code: string }>().code).toBe('OAUTH_REGISTRATION_ONLY');
+
+      // 2. Admin disables allowRegistration at runtime
+      const disableReg = await app.inject({
+        method: 'PUT',
+        url: '/api/admin/system-config',
+        headers: { cookie: adminCookie, origin: 'https://inkwash.example.com' },
+        payload: { allowRegistration: false },
+      });
+      expect(disableReg.statusCode).toBe(200);
+      expect(disableReg.json<AdminSystemConfig>().allowRegistration).toBe(false);
+
+      const capsClosed = (
+        await app.inject({ method: 'GET', url: '/api/capabilities' })
+      ).json<GatewayCapabilities>();
+      expect(capsClosed.allowRegistration).toBe(false);
+      const meClosed = (await app.inject({ method: 'GET', url: '/api/auth/me' })).json<{
+        allowRegistration: boolean;
+      }>();
+      expect(meClosed.allowRegistration).toBe(false);
+
+      // POST /api/auth/register returns 403 REGISTRATION_DISABLED
+      const regBlocked = await app.inject({
+        method: 'POST',
+        url: '/api/auth/register',
+        headers: { origin: 'https://inkwash.example.com' },
+        payload: {},
+      });
+      expect(regBlocked.statusCode).toBe(403);
+      expect(regBlocked.json<{ code: string; error: string }>()).toEqual({
+        code: 'REGISTRATION_DISABLED',
+        error: '当前已关闭新用户注册',
+      });
+
+      // OAuth login with intent=register is immediately rejected
+      const intentBlocked = await completeOAuth('register');
+      expect(intentBlocked.loginRes.statusCode).toBe(302);
+      expect(intentBlocked.loginRes.headers.location).toBe(
+        'https://inkwash.example.com/?authError=registration_disabled',
+      );
+
+      // Brand-new OAuth user via normal login is blocked at callback without creating user
+      activeOAuthUser = {
+        id: 202,
+        username: 'brand_new_user',
+        name: 'Newcomer',
+        active: true,
+        silenced: false,
+        trust_level: 2,
+      };
+      const newBlocked = await completeOAuth();
+      expect(newBlocked.cbRes?.statusCode).toBe(302);
+      expect(newBlocked.cbRes?.headers.location).toBe(
+        'https://inkwash.example.com/?authError=registration_disabled',
+      );
+      expect(newBlocked.cbRes?.cookies.some((c) => c.name === '__Host-inkwash_session')).toBe(
+        false,
+      );
+      expect(await repo.getUserById('linuxdo:202')).toBeNull();
+
+      // Existing OAuth user can STILL log in cleanly
+      activeOAuthUser = {
+        id: 101,
+        username: 'existing_writer',
+        name: 'Existing Writer',
+        active: true,
+        silenced: false,
+        trust_level: 2,
+      };
+      const existingOk = await completeOAuth();
+      expect(existingOk.cbRes?.statusCode).toBe(302);
+      expect(existingOk.cbRes?.headers.location).toBe('https://inkwash.example.com/');
+      expect(existingOk.cbRes?.cookies.some((c) => c.name === '__Host-inkwash_session')).toBe(true);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('enriches usage_charge ledger rows with callLog summary and supports ?kind= filtering', async () => {
+    const inkwashFetch = vi.fn((input: string | URL) => {
+      if (String(input).endsWith('/v1/jev/scan')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              chars: 20,
+              segment_ai_prob: 0.15,
+              usage: { prompt_tokens: 1200, completion_tokens: 0 },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('not found', { status: 404 }));
+    }) as unknown as typeof fetch;
+
+    const config = loadGatewayConfig(testEnv({ DEFAULT_SIGNUP_CREDITS: '200' }));
+    const app = await buildGatewayApp({ config, inkwashFetch, logger: false });
+    const userCookie = makeSessionCookie(
+      { id: 'google:ledger-user', provider: 'google', name: 'Ledger User' },
+      config.sessionSecret,
+    );
+
+    try {
+      await app.inject({
+        method: 'POST',
+        url: '/api/account/checkin',
+        headers: { cookie: userCookie, origin: 'https://inkwash.example.com' },
+      });
+      const scanRes = await app.inject({
+        method: 'POST',
+        url: '/api/inkwash/scan',
+        headers: { cookie: userCookie, origin: 'https://inkwash.example.com' },
+        payload: { text: '这是一段用来验证积分流水与引擎调用关联信息的中文正文。' },
+      });
+      expect(scanRes.statusCode).toBe(200);
+
+      const allLedger = (
+        await app.inject({
+          method: 'GET',
+          url: '/api/account/ledger',
+          headers: { cookie: userCookie },
+        })
+      ).json<{ items: CreditLedgerItem[]; total: number }>();
+      expect(allLedger.total).toBe(3);
+
+      const usageRow = allLedger.items.find((i) => i.kind === 'usage_charge');
+      expect(usageRow?.callLog).toMatchObject({
+        operation: 'scan',
+        modelId: 'default',
+        status: 'ok',
+        totalTokens: 1200,
+      });
+
+      const checkinRow = allLedger.items.find((i) => i.kind === 'daily_checkin');
+      expect(checkinRow?.callLog).toBeNull();
+
+      const filtered = (
+        await app.inject({
+          method: 'GET',
+          url: '/api/account/ledger?kind=usage_charge',
+          headers: { cookie: userCookie },
+        })
+      ).json<{ items: CreditLedgerItem[]; total: number }>();
+      expect(filtered.total).toBe(1);
+      expect(filtered.items[0]?.kind).toBe('usage_charge');
+
+      const invalidKind = await app.inject({
+        method: 'GET',
+        url: '/api/account/ledger?kind=invalid_kind',
+        headers: { cookie: userCookie },
+      });
+      expect(invalidKind.statusCode).toBe(400);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('toggles showLandingPage at runtime and strictly enforces 401 AUTH_REQUIRED across all detect/rewrite routes when authRequired=true', async () => {
+    const inkwashFetch = vi.fn(() =>
+      Promise.resolve(new Response(JSON.stringify({ status: 'ok' }), { status: 200 })),
+    ) as unknown as typeof fetch;
+
+    expect(loadGatewayConfig(testEnv()).showLandingPage).toBe(true);
+    expect(loadGatewayConfig(testEnv({ SHOW_LANDING_PAGE: 'false' })).showLandingPage).toBe(false);
+
+    const config = loadGatewayConfig(
+      testEnv({
+        NODE_ENV: 'production',
+        AUTH_REQUIRED: 'true',
+        SHOW_LANDING_PAGE: 'true',
+      }),
+    );
+    const repo = new MemoryGatewayRepository(config);
+    await repo.init();
+    const app = await buildGatewayApp({ config, repository: repo, inkwashFetch, logger: false });
+    const adminCookie = makeSessionCookie(
+      { id: 'google:admin1', provider: 'google', name: 'Site Admin', email: 'admin@example.com' },
+      config.sessionSecret,
+    );
+
+    try {
+      const capsBefore = (
+        await app.inject({ method: 'GET', url: '/api/capabilities' })
+      ).json<GatewayCapabilities>();
+      expect(capsBefore.showLandingPage).toBe(true);
+      expect(capsBefore.authRequired).toBe(true);
+      const meBefore = (await app.inject({ method: 'GET', url: '/api/auth/me' })).json<{
+        showLandingPage: boolean;
+      }>();
+      expect(meBefore.showLandingPage).toBe(true);
+
+      // Toggle showLandingPage -> false at runtime via Admin API
+      const putRes = await app.inject({
+        method: 'PUT',
+        url: '/api/admin/system-config',
+        headers: { cookie: adminCookie, origin: 'https://inkwash.example.com' },
+        payload: { showLandingPage: false },
+      });
+      expect(putRes.statusCode).toBe(200);
+      expect(putRes.json<AdminSystemConfig>().showLandingPage).toBe(false);
+
+      const capsAfter = (
+        await app.inject({ method: 'GET', url: '/api/capabilities' })
+      ).json<GatewayCapabilities>();
+      expect(capsAfter.showLandingPage).toBe(false);
+      expect(capsAfter.authRequired).toBe(true);
+      const meAfter = (await app.inject({ method: 'GET', url: '/api/auth/me' })).json<{
+        showLandingPage: boolean;
+      }>();
+      expect(meAfter.showLandingPage).toBe(false);
+
+      // Even with showLandingPage=false (direct workspace entry), EVERY detect/rewrite/job route must reject unauthenticated callers with 401
+      const originHeaders = { origin: 'https://inkwash.example.com' };
+      const unauthChecks: Array<{
+        method: 'GET' | 'POST' | 'DELETE';
+        url: string;
+        headers?: Record<string, string>;
+        payload?: Record<string, unknown>;
+      }> = [
+        { method: 'GET', url: '/api/inkwash/health' },
+        {
+          method: 'POST',
+          url: '/api/inkwash/sensitive-check',
+          headers: originHeaders,
+          payload: { text: '这是一段未登录尝试检测敏感词的中文正文。' },
+        },
+        {
+          method: 'POST',
+          url: '/api/inkwash/scan',
+          headers: originHeaders,
+          payload: { text: '这是一段未登录尝试检测AI味的中文正文内容。' },
+        },
+        {
+          method: 'POST',
+          url: '/api/inkwash/jobs/rewrite',
+          headers: originHeaders,
+          payload: { text: '这是一段未登录尝试整章改写的中文正文内容。' },
+        },
+        { method: 'GET', url: '/api/inkwash/jobs/job-123' },
+        { method: 'DELETE', url: '/api/inkwash/jobs/job-123', headers: originHeaders },
+        { method: 'DELETE', url: '/api/inkwash/jobs/by-op/op_12345678', headers: originHeaders },
+        {
+          method: 'POST',
+          url: '/api/inkwash/surgical',
+          headers: originHeaders,
+          payload: { text: '这是一段未登录尝试局部精修的中文正文内容。' },
+        },
+        {
+          method: 'POST',
+          url: '/api/inkwash/surgical-batch',
+          headers: originHeaders,
+          payload: { items: [{ text: '这是一段未登录尝试批量精修的中文正文内容。' }] },
+        },
+      ];
+
+      for (const reqOpts of unauthChecks) {
+        const res = await app.inject(reqOpts);
+        expect(res.statusCode, `${reqOpts.method} ${reqOpts.url}`).toBe(401);
+        expect(res.json<{ code: string }>().code).toBe('AUTH_REQUIRED');
+      }
+      expect(inkwashFetch).not.toHaveBeenCalled();
+
+      // Persistence check: stored system_config retains showLandingPage=false across restart
+      const stored = await repo.getStoredSystemConfig();
+      expect(stored?.showLandingPage).toBe(false);
+    } finally {
+      await app.close();
+    }
   });
 });

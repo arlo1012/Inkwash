@@ -53,7 +53,8 @@ describe('multi-protocol LLM streaming adapters', () => {
     );
 
     const profile = {
-      ...createProfileFromPreset('custom-proxy', 'p1'),
+      ...createProfileFromPreset('custom', 'p1'),
+      model: 'test-chat-model',
       wireFormat: 'openai-chat' as const,
       apiKey: 'sk-test',
     };
@@ -171,6 +172,7 @@ describe('multi-protocol LLM streaming adapters', () => {
     );
     const profile = {
       ...createProfileFromPreset('custom', 'p5'),
+      model: 'test-model',
       wireFormat: 'prompt-fallback' as const,
       apiKey: 'secret-token-xyz',
     };
@@ -204,6 +206,7 @@ describe('provider completion and parameter guards', () => {
     vi.stubGlobal('fetch', fetchSpy);
     const profile = {
       ...createProfileFromPreset('custom', 'p'),
+      model: 'test-model',
       wireFormat: 'openai-chat' as const,
     };
     expect((await testProviderConnection(profile)).sample).toBe('OK');
@@ -226,6 +229,7 @@ describe('provider completion and parameter guards', () => {
     );
     const profile = {
       ...createProfileFromPreset('custom', 'p'),
+      model: 'test-model',
       wireFormat: 'openai-chat' as const,
     };
     await expect(collect(streamLlmCompletion({ profile, messages: [] }))).rejects.toMatchObject({
@@ -247,6 +251,7 @@ describe('provider completion and parameter guards', () => {
     );
     const profile = {
       ...createProfileFromPreset('custom', 'p'),
+      model: 'test-model',
       wireFormat: 'openai-chat' as const,
     };
     await expect(testProviderConnection(profile)).rejects.toMatchObject({ code: 'SERVER_ERROR' });
@@ -272,6 +277,7 @@ describe('provider completion and parameter guards', () => {
     );
     const profile = {
       ...createProfileFromPreset('custom', 'p'),
+      model: 'test-model',
       wireFormat: 'openai-chat' as const,
     };
     const result = collect(
@@ -368,7 +374,11 @@ describe('provider completion and parameter guards', () => {
     'rejects unfinished or failed %s streams before yielding tools',
     async (wireFormat, events) => {
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseEvents([...events])));
-      const profile = { ...createProfileFromPreset('custom', 'p'), wireFormat };
+      const profile = {
+        ...createProfileFromPreset('custom', 'p'),
+        model: 'test-model',
+        wireFormat,
+      };
       const seen: LlmStreamEvent[] = [];
       await expect(
         (async () => {
@@ -459,6 +469,7 @@ describe('provider completion and parameter guards', () => {
     );
     const profile = {
       ...createProfileFromPreset('custom', 'p'),
+      model: 'test-model',
       wireFormat: 'openai-chat' as const,
     };
     await expect(testProviderConnection(profile)).rejects.toMatchObject({

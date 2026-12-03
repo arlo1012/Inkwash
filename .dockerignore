@@ -5,8 +5,6 @@
 !.env.example
 .inkwash.json
 .inkwash.env
-.deai.json
-.deai.env
 **/node_modules
 **/dist
 **/coverage

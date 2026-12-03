@@ -1,6 +1,8 @@
 import {
   createId,
   createProfileFromPreset,
+  DEFAULT_MAX_TOKENS,
+  DEFAULT_PROVIDER_PRESET_ID,
   ProviderProfileSchema,
   type ProviderProfile,
 } from '@inkwash/core';
@@ -55,12 +57,18 @@ export function isSensitiveHeaderName(name: string): boolean {
  * so API keys and sensitive custom headers are not persisted to `localStorage` unless opted in.
  */
 export function createBrowserProviderProfile(
-  presetId: string,
+  presetId: string = DEFAULT_PROVIDER_PRESET_ID,
   id: string = createId('llm'),
 ): ProviderProfile {
+  const base = createProfileFromPreset(presetId, id);
   return {
-    ...createProfileFromPreset(presetId, id),
+    ...base,
     keyStorage: 'session',
+    model: '',
+    parameters: {
+      ...base.parameters,
+      maxTokens: base.parameters.maxTokens || DEFAULT_MAX_TOKENS,
+    },
   };
 }
 
@@ -140,9 +148,9 @@ export function loadProviderProfiles(): {
   }
 
   if (profiles.length === 0) {
-    const defaultCpa = createBrowserProviderProfile('custom-proxy');
-    profiles = [defaultCpa];
-    saveProviderProfiles(profiles, defaultCpa.id);
+    const defaultProfile = createBrowserProviderProfile(DEFAULT_PROVIDER_PRESET_ID);
+    profiles = [defaultProfile];
+    saveProviderProfiles(profiles, defaultProfile.id);
   }
 
   let savedActive: string | null = null;

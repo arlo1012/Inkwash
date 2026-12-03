@@ -35,6 +35,7 @@ import { ThresholdsPanel } from './panels/ThresholdsPanel';
 import { LocalSyncPanel } from './panels/LocalSyncPanel';
 import { EntitiesPanel } from './panels/EntitiesPanel';
 import { AppearancePanel } from './panels/AppearancePanel';
+import type { PersonalConsoleView } from '../../features/admin/UserConsoleSections';
 import { AccountPanel } from './panels/AccountPanel';
 
 export interface BusinessSettingsDialogProps {
@@ -70,6 +71,7 @@ export interface BusinessSettingsDialogProps {
   onToggleChatOpen: (open: boolean) => void;
   onRequireLogin: () => void;
   onLogout: () => void;
+  onNavigatePersonalView?: (view: PersonalConsoleView) => void;
 }
 
 export default function BusinessSettingsDialog(props: BusinessSettingsDialogProps) {
@@ -174,6 +176,7 @@ export default function BusinessSettingsDialog(props: BusinessSettingsDialogProp
             }}
             onLogout={props.onLogout}
             onCapabilitiesRefresh={props.onCapabilitiesRefresh}
+            onNavigatePersonalView={props.onNavigatePersonalView}
           />
         );
     }

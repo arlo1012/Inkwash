@@ -174,6 +174,8 @@ export async function buildGatewayApp(options: BuildGatewayOptions): Promise<Fas
       Boolean(liveConfig.turnstile.siteKey && liveConfig.turnstile.secretKey);
     const caps: GatewayCapabilities = {
       authRequired: liveConfig.authRequired,
+      allowRegistration: liveConfig.allowRegistration,
+      showLandingPage: liveConfig.showLandingPage,
       passcodeEnabled: liveConfig.passcode.enabled,
       oauthProviders: runtimeConfig.oauthRegistry().listDescriptors(),
       engineConfigured,

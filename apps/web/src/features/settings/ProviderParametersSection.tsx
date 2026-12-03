@@ -6,7 +6,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Divider } from '@astryxdesign/core/Divider';
-import type { ProviderProfile } from '@inkwash/core';
+import { MAX_TOKENS_LIMIT, type ProviderProfile } from '@inkwash/core';
 import { DraftNumberInput } from '../../components/DraftNumberInput';
 import { isSensitiveHeaderName } from '../../infra/storage/providers';
 
@@ -44,12 +44,12 @@ export function ProviderParametersSection({ profile, onUpdate }: ProviderParamet
             }
           />
         </div>
-        <div style={{ flex: 1, minWidth: 120 }}>
+        <div style={{ flex: 1, minWidth: 140 }}>
           <DraftNumberInput
-            label="Max Tokens"
+            label="Max Tokens (默认 65536)"
             value={profile.parameters.maxTokens}
             min={256}
-            max={65536}
+            max={MAX_TOKENS_LIMIT}
             integer
             onCommit={(maxTokens) =>
               onUpdate({

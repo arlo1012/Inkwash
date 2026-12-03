@@ -349,20 +349,21 @@ export function CommitGraphPanel({
                   </div>
 
                   <div className="inkwash-timeline-main">
-                    <div className="inkwash-timeline-top">
-                      <HStack gap={1} vAlign="center" style={{ flexWrap: 'wrap' }}>
+                    <div className="inkwash-timeline-lead">
+                      <div className="inkwash-timeline-badges">
                         <Badge variant={item.isCurrent ? 'blue' : 'neutral'} label={item.tag} />
                         {item.isCurrent && <Badge variant="success" label="当前" />}
                         <Badge variant={actor.variant} label={actor.label} />
                         {item.rev.warnings.length > 0 && (
-                          <Badge variant="warning" label={`${item.rev.warnings.length} 项提醒`} />
+                          <Badge variant="warning" label={`${item.rev.warnings.length} 提醒`} />
                         )}
-                      </HStack>
-                      <span className="inkwash-timeline-time">{item.time}</span>
+                      </div>
+                      <span className="inkwash-timeline-msg" title={item.rev.message}>
+                        {item.rev.message}
+                      </span>
                     </div>
 
-                    <div className="inkwash-timeline-bottom">
-                      <span className="inkwash-timeline-msg">{item.rev.message}</span>
+                    <div className="inkwash-timeline-tail">
                       <div className="inkwash-timeline-metrics">
                         <span className="inkwash-timeline-chars">
                           {item.rev.charCount} 字
@@ -379,6 +380,7 @@ export function CommitGraphPanel({
                           <span
                             className="inkwash-timeline-score"
                             data-tone={scoreTone(item.aiProb)}
+                            title={`整段异味 ${item.aiProb.toFixed(2)}`}
                           >
                             异味 {item.aiProb.toFixed(2)}
                             {item.aiDelta !== null && Math.abs(item.aiDelta) >= 0.03 && (
@@ -390,9 +392,10 @@ export function CommitGraphPanel({
                             )}
                           </span>
                         ) : (
-                          <span className="inkwash-timeline-unscanned">未体检</span>
+                          <span className="inkwash-timeline-unscanned">未检</span>
                         )}
                       </div>
+                      <span className="inkwash-timeline-time">{item.time}</span>
                     </div>
                   </div>
                 </button>

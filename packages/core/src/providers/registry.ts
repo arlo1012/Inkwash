@@ -1,4 +1,11 @@
-import type { ProviderPreset, ProviderProfile, WireFormat } from '../schemas/provider.js';
+import {
+  DEFAULT_MAX_TOKENS,
+  type ProviderPreset,
+  type ProviderProfile,
+  type WireFormat,
+} from '../schemas/provider.js';
+
+export const DEFAULT_PROVIDER_PRESET_ID = 'custom' as const;
 
 export const WIRE_FORMAT_META: Readonly<
   Record<WireFormat, { label: string; endpointHint: string; description: string }>
@@ -6,12 +13,13 @@ export const WIRE_FORMAT_META: Readonly<
   'openai-chat': {
     label: 'OpenAI Chat Completions',
     endpointHint: 'POST {baseUrl}/chat/completions',
-    description: '最通用协议，兼容 自定义代理、OpenAI、DeepSeek、OpenRouter、Qwen、Kimi、GLM、Ollama 等',
+    description:
+      '最通用协议，兼容 OpenAI、DeepSeek、OpenRouter、Qwen、Kimi、GLM、Ollama 及各类兼容中转',
   },
   'openai-responses': {
     label: 'OpenAI Responses API',
     endpointHint: 'POST {baseUrl}/responses',
-    description: 'OpenAI 新一代流式事件与推理摘要协议，适配 GPT-5 / o3 / 自定义代理 Responses 通道',
+    description: 'OpenAI 新一代流式事件与推理摘要协议，适配 GPT-5 / o3 及兼容 Responses 通道',
   },
   'anthropic-messages': {
     label: 'Anthropic Messages API',
@@ -32,10 +40,10 @@ export const WIRE_FORMAT_META: Readonly<
 
 export const PROVIDER_PRESETS: readonly ProviderPreset[] = Object.freeze([
   {
-    id: 'custom-proxy',
-    name: '自定义代理 代理 (OpenAI-Compatible Proxy)',
-    category: 'proxy',
-    description: '自建 自定义代理 统一代理，可切换 OpenAI Chat / Responses / Claude / Gemini 四种协议通道',
+    id: 'custom',
+    name: '自定义供应商',
+    category: 'custom',
+    description: '自定义任意协议、Base URL、Header 与模型名称（支持所有 5 种格式）',
     defaultWireFormat: 'openai-chat',
     supportedWireFormats: [
       'openai-chat',
@@ -44,39 +52,9 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = Object.freeze([
       'google-gemini',
       'prompt-fallback',
     ],
-    defaultBaseUrl: 'http://127.0.0.1:8317/v1',
+    defaultBaseUrl: 'https://api.example.com/v1',
     modelsPath: '/models',
-    defaultModels: [
-      {
-        id: 'claude-sonnet-4-5',
-        label: 'Claude Sonnet 4.5 (自定义代理)',
-        supportsTools: true,
-        supportsReasoning: true,
-        supportsStreaming: true,
-      },
-      {
-        id: 'gpt-5',
-        label: 'GPT-5 (自定义代理)',
-        supportsTools: true,
-        supportsReasoning: true,
-        supportsStreaming: true,
-      },
-      {
-        id: 'gemini-2.5-pro',
-        label: 'Gemini 2.5 Pro (自定义代理)',
-        supportsTools: true,
-        supportsReasoning: true,
-        supportsStreaming: true,
-      },
-      {
-        id: 'deepseek-chat',
-        label: 'DeepSeek Chat (自定义代理)',
-        supportsTools: true,
-        supportsReasoning: false,
-        supportsStreaming: true,
-      },
-    ],
-    corsHint: '请确认你的 自定义代理 代理或反代已放行当前前端域名的 CORS 请求头。',
+    defaultModels: [],
   },
   {
     id: 'openai',
@@ -401,36 +379,23 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = Object.freeze([
       },
     ],
   },
-  {
-    id: 'custom',
-    name: '自定义供应商',
-    category: 'custom',
-    description: '自定义任意协议、Base URL、Header 与模型名称（支持所有 5 种格式）',
-    defaultWireFormat: 'openai-chat',
-    supportedWireFormats: [
-      'openai-chat',
-      'openai-responses',
-      'anthropic-messages',
-      'google-gemini',
-      'prompt-fallback',
-    ],
-    defaultBaseUrl: 'https://api.example.com/v1',
-    modelsPath: '/models',
-    defaultModels: [],
-  },
 ]);
 
 export function findProviderPreset(presetId: string): ProviderPreset {
   return (
     PROVIDER_PRESETS.find((p) => p.id === presetId) ??
-    PROVIDER_PRESETS[PROVIDER_PRESETS.length - 1]!
+    PROVIDER_PRESETS.find((p) => p.id === DEFAULT_PROVIDER_PRESET_ID) ??
+    PROVIDER_PRESETS[0]!
   );
 }
 
-export function createProfileFromPreset(presetId: string, id: string): ProviderProfile {
-  const preset = findProviderPreset(presetId);
+export function createProfileFromPreset(
+  presetId: string = DEFAULT_PROVIDER_PRESET_ID,
+  id: string = 'default',
+): ProviderProfile {
+  const preset = findProviderPreset(presetId || DEFAULT_PROVIDER_PRESET_ID);
   const now = new Date().toISOString();
-  const firstModel = preset.defaultModels[0]?.id ?? 'gpt-4.1';
+  const firstModel = preset.defaultModels[0]?.id ?? '';
   return {
     id,
     presetId: preset.id,
@@ -446,7 +411,7 @@ export function createProfileFromPreset(presetId: string, id: string): ProviderP
     supportsTools: preset.defaultWireFormat !== 'prompt-fallback',
     parameters: {
       temperature: 0.65,
-      maxTokens: 4096,
+      maxTokens: DEFAULT_MAX_TOKENS,
     },
     createdAt: now,
     updatedAt: now,

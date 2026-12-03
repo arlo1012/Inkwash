@@ -217,10 +217,7 @@ describe('upstream task boundaries', () => {
     await upstream.surgicalBatch(
       'batch-ref',
       GatewaySurgicalBatchRequestSchema.parse({
-        items: [
-          { text, source_reference: text, repair_notes: '保留因果与 503,420.50' },
-          { text },
-        ],
+        items: [{ text, source_reference: text, repair_notes: '保留因果与 503,420.50' }, { text }],
       }),
     );
 
@@ -248,10 +245,11 @@ describe('upstream task boundaries', () => {
     });
   });
 
-  it('follows same-origin 303 See Other redirects (Upstream 150s keepalive) with GET and drops request body', async () => {
+  it('follows same-origin 303 See Other keepalive redirects with GET and drops request body', async () => {
     const calls: Array<{ url: string; method?: string; hasBody: boolean; hasAuth: boolean }> = [];
-    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
-      const url = typeof input === 'string' ? input : input.toString();
+    const fetchMock = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       const headers = (init?.headers ?? {}) as Record<string, string>;
       calls.push({
         url,
@@ -260,23 +258,23 @@ describe('upstream task boundaries', () => {
         hasAuth: Boolean(headers.Authorization),
       });
       if (calls.length === 1) {
-        return new Response(null, {
-          status: 303,
-          headers: {
-            location: 'https://upstream.example.test/v1/rewrite?_call_id=fc-123',
-          },
-        });
+        return Promise.resolve(
+          new Response(null, {
+            status: 303,
+            headers: {
+              location: 'https://upstream.example.test/v1/rewrite?_call_id=fc-123',
+            },
+          }),
+        );
       }
-      return Response.json({
-        rewritten_text: '这是经过长耗时 303 重定向后成功返回的整章改写正文。',
-      });
-    });
+      return Promise.resolve(
+        Response.json({
+          rewritten_text: '这是经过长耗时 303 重定向后成功返回的整章改写正文。',
+        }),
+      );
+    }) as unknown as typeof fetch;
 
-    const upstream = new InkwashUpstreamClient(
-      upstreamConfig(),
-      new SerialTaskQueue(8),
-      fetchMock,
-    );
+    const upstream = new InkwashUpstreamClient(upstreamConfig(), new SerialTaskQueue(8), fetchMock);
     const res = await upstream.rewrite(
       'job-303',
       GatewayRewriteJobRequestSchema.parse({
@@ -301,17 +299,15 @@ describe('upstream task boundaries', () => {
   });
 
   it('blocks cross-origin 303 redirects to prevent SSRF and credential leaks', async () => {
-    const fetchMock: typeof fetch = vi.fn(async () =>
-      new Response(null, {
-        status: 303,
-        headers: { location: 'https://evil.example.net/steal' },
-      }),
-    );
-    const upstream = new InkwashUpstreamClient(
-      upstreamConfig(),
-      new SerialTaskQueue(8),
-      fetchMock,
-    );
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(null, {
+          status: 303,
+          headers: { location: 'https://evil.example.net/steal' },
+        }),
+      ),
+    ) as unknown as typeof fetch;
+    const upstream = new InkwashUpstreamClient(upstreamConfig(), new SerialTaskQueue(8), fetchMock);
     const payload = GatewaySurgicalRequestSchema.parse({
       text: '这是一段用于检验跨源重定向拦截的中文正文。',
     });

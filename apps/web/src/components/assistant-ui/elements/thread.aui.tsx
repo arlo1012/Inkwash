@@ -82,17 +82,28 @@ const DefaultToolGroup: FC<PropsWithChildren<{ group: ThreadGroupPart }>> = ({
   group,
   children,
 }) => {
-  const [open, setOpen] = useState(false);
+  const [userOpen, setUserOpen] = useState<boolean | null>(null);
+  const isRunning = group.status.type === "running";
+  const isActive = isRunning || group.counts.requiresAction > 0;
+  const open = userOpen ?? isActive;
+
+  // Single tool call renders directly as a compact inline row without an extra wrapper.
+  if (group.indices.length <= 1) {
+    return <>{children}</>;
+  }
+
+  const label = isRunning
+    ? `正在执行操作（${group.indices.length} 项）`
+    : group.counts.incomplete > 0
+      ? `已执行 ${group.indices.length} 项操作（${group.counts.incomplete} 项异常）`
+      : `已执行 ${group.indices.length} 项操作`;
 
   return (
-    <ToolGroupRoot
-      variant="ghost"
-      open={open || group.counts.requiresAction > 0}
-      onOpenChange={setOpen}
-    >
+    <ToolGroupRoot variant="ghost" open={open} onOpenChange={setUserOpen}>
       <ToolGroupTrigger
         count={group.indices.length}
-        active={group.status.type === "running"}
+        active={isRunning}
+        label={label}
       />
       <ToolGroupContent>{children}</ToolGroupContent>
     </ToolGroupRoot>
@@ -239,7 +250,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
 
   return (
     <ThreadPrimitive.Root
-      className="tw:aui-root tw:aui-thread-root tw:bg-background tw:@container tw:flex tw:h-full tw:flex-col"
+      className="tw:aui-root tw:aui-thread-root tw:bg-background tw:@container tw:flex tw:h-full tw:min-h-0 tw:flex-1 tw:flex-col"
       style={{
         ["--thread-max-width" as string]: "44rem",
         ["--composer-bg" as string]:
@@ -249,9 +260,13 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
       }}
     >
       <ThreadPrimitive.Viewport
-        turnAnchor="top"
+        turnAnchor="bottom"
+        autoScroll
+        scrollToBottomOnRunStart
+        scrollToBottomOnInitialize
+        scrollToBottomOnThreadSwitch
         data-slot="aui_thread-viewport"
-        className="tw:relative tw:flex tw:flex-1 tw:flex-col tw:overflow-x-hidden tw:overflow-y-auto tw:scroll-smooth"
+        className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-x-hidden tw:overflow-y-auto"
       >
         <div
           className={cn(
@@ -270,7 +285,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
 
           <div
             data-slot="aui_message-group"
-            className="tw:mb-14 tw:flex tw:flex-col tw:gap-y-6 tw:empty:hidden"
+            className="tw:mb-6 tw:flex tw:flex-col tw:gap-y-5 tw:empty:hidden"
           >
             <ThreadPrimitive.Messages>
               {() => <ThreadMessage />}
@@ -279,7 +294,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
 
           <ThreadPrimitive.ViewportFooter
             className={cn(
-              "tw:aui-thread-viewport-footer tw:bg-background tw:relative tw:flex tw:flex-col tw:gap-4 tw:overflow-visible tw:pt-2 tw:pb-4 tw:md:pb-6",
+              "tw:aui-thread-viewport-footer tw:bg-background tw:relative tw:flex tw:flex-col tw:gap-3 tw:overflow-visible tw:pt-2 tw:pb-4 tw:md:pb-5",
               !isEmpty &&
                 "tw:sticky tw:bottom-0 tw:mt-auto tw:rounded-t-(--composer-radius) tw:before:pointer-events-none tw:before:absolute tw:before:inset-x-0 tw:before:-top-8 tw:before:h-8 tw:before:bg-gradient-to-t tw:before:from-background tw:before:to-transparent",
             )}
@@ -482,13 +497,13 @@ const ThreadLoadEarlier: FC = () => {
 
 const ThreadScrollToBottom: FC = () => {
   return (
-    <ThreadPrimitive.ScrollToBottom asChild>
+    <ThreadPrimitive.ScrollToBottom behavior="smooth" asChild>
       <TooltipIconButton
         tooltip="滚动到底部"
         variant="outline"
-        className="tw:aui-thread-scroll-to-bottom tw:dark:border-border tw:dark:bg-background tw:dark:hover:bg-accent tw:absolute tw:-top-12 tw:z-10 tw:self-center tw:rounded-full tw:p-4 tw:disabled:invisible"
+        className="tw:aui-thread-scroll-to-bottom tw:bg-background tw:hover:bg-accent tw:dark:border-border tw:dark:bg-background tw:dark:hover:bg-accent tw:absolute tw:-top-11 tw:z-10 tw:size-8 tw:self-center tw:rounded-full tw:shadow-sm tw:disabled:invisible"
       >
-        <ArrowDownIcon />
+        <ArrowDownIcon className="tw:size-4" />
       </TooltipIconButton>
     </ThreadPrimitive.ScrollToBottom>
   );
@@ -550,7 +565,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
           <ComposerAttachments />
           <ComposerPrimitive.Input
             placeholder={placeholder}
-            className="tw:aui-composer-input tw:caret-primary tw:placeholder:text-muted-foreground/60 tw:max-h-48 tw:min-h-10 tw:w-full tw:resize-none tw:bg-transparent tw:px-2.5 tw:py-1 tw:text-base tw:leading-6 tw:outline-none"
+            className="tw:aui-composer-input tw:caret-primary tw:placeholder:text-muted-foreground/60 tw:max-h-48 tw:min-h-9 tw:w-full tw:resize-none tw:bg-transparent tw:px-2.5 tw:py-1 tw:text-sm tw:leading-6 tw:outline-none"
             rows={1}
             autoFocus={autoFocus}
             enterKeyHint="send"
@@ -735,13 +750,20 @@ const AssistantMessage: FC = () => {
     >
       <div
         data-slot="aui_assistant-message-content"
-        className="tw:text-foreground tw:px-2 tw:leading-relaxed tw:wrap-break-word"
+        className="tw:text-foreground tw:flex tw:flex-col tw:gap-2 tw:px-2 tw:text-sm tw:leading-relaxed tw:wrap-break-word"
       >
         <MessagePrimitive.GroupedParts groupBy={groupBy}>
           {({ part, children }) => {
             switch (part.type) {
               case "group-chainOfThought":
-                return <div data-slot="aui_chain-of-thought">{children}</div>;
+                return (
+                  <div
+                    data-slot="aui_chain-of-thought"
+                    className="tw:flex tw:flex-col tw:gap-1"
+                  >
+                    {children}
+                  </div>
+                );
               case "group-task":
                 return TaskGroupComponent ? (
                   <TaskGroupComponent group={part} />
@@ -761,7 +783,7 @@ const AssistantMessage: FC = () => {
                 }
                 const running = part.status.type === "running";
                 return (
-                  <ReasoningRoot streaming={running}>
+                  <ReasoningRoot variant="ghost" streaming={running}>
                     <ReasoningTrigger
                       active={running}
                       duration={reasoningDuration(part.timing)}
@@ -798,10 +820,14 @@ const AssistantMessage: FC = () => {
                 ) : (
                   <span
                     data-slot="aui_assistant-message-indicator"
-                    className="tw:animate-pulse tw:font-sans"
+                    role="status"
+                    className="tw:text-muted-foreground tw:inline-flex tw:items-center tw:gap-1.5 tw:py-1 tw:text-xs"
                     aria-label="助手正在处理"
                   >
-                    {"●"}
+                    <Loader2Icon className="tw:size-3.5 tw:animate-spin tw:motion-reduce:animate-none" />
+                    <span className="tw:shimmer tw:motion-reduce:animate-none">
+                      处理中…
+                    </span>
                   </span>
                 );
               default:
@@ -931,7 +957,7 @@ const UserMessage: FC = () => {
       <UserMessageAttachments />
 
       <div className="tw:aui-user-message-content-wrapper tw:relative tw:col-start-2 tw:min-w-0">
-        <div className="tw:aui-user-message-content tw:peer tw:bg-muted tw:text-foreground tw:rounded-(--composer-radius) tw:px-4 tw:py-2 tw:wrap-break-word tw:empty:hidden">
+        <div className="tw:aui-user-message-content tw:peer tw:bg-muted tw:text-foreground tw:rounded-(--composer-radius) tw:px-3.5 tw:py-2 tw:text-sm tw:leading-relaxed tw:wrap-break-word tw:empty:hidden">
           <MessagePrimitive.Parts
             components={{ File: UserFilePart, Image: UserImagePart }}
           />

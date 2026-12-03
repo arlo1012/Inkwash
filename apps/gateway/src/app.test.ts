@@ -296,7 +296,7 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and Inkwash re
         );
       }
       return Promise.resolve(
-        new Response('internal GPU-0 v1 super-secret-upstream-key-999 stacktrace', {
+        new Response('internal gpu-node engine-v1 super-secret-upstream-key-999 stacktrace', {
           status: 500,
         }),
       );
@@ -343,8 +343,8 @@ describe('Enterprise Gateway security, pluggable OAuth2 registry, and Inkwash re
     });
     expect(badRes.statusCode).toBe(502);
     expect(badRes.body).not.toContain('super-secret-upstream-key-999');
-    expect(badRes.body).not.toContain('GPU-0');
-    expect(badRes.body).not.toContain('v1');
+    expect(badRes.body).not.toContain('gpu-node');
+    expect(badRes.body).not.toContain('engine-v1');
     expect(badRes.body).not.toContain('stacktrace');
 
     await app.close();

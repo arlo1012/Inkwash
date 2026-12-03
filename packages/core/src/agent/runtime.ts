@@ -19,6 +19,7 @@ import {
   type AgentExecutionMode,
   type AgentToolName,
   type ChatTurn,
+  type ChatTurnPart,
   type ToolCallRecord,
 } from '../schemas/agent.js';
 import type { ProviderProfile } from '../schemas/provider.js';
@@ -286,14 +287,18 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
     role: 'assistant',
     content: '',
     reasoning: '',
+    parts: [],
     toolCalls: [],
     linkedRevisionIds: [],
     createdAt: new Date().toISOString(),
   };
 
+  const parts: ChatTurnPart[] = turn.parts!;
+
   const emit = () => {
     onTurnUpdate({
       ...turn,
+      parts: parts.map((p) => ({ ...p })),
       toolCalls: turn.toolCalls.map((tc) => ({ ...tc })),
       linkedRevisionIds: [...turn.linkedRevisionIds],
     });
@@ -329,14 +334,20 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
 
     let stepText = '';
     let stepReasoning = '';
+    let stepReasoningPart: Extract<ChatTurnPart, { type: 'reasoning' }> | null = null;
+    let stepTextPart: Extract<ChatTurnPart, { type: 'text' }> | null = null;
+    let stepReasoningSeq = 0;
+    let stepTextSeq = 0;
     const stepToolCalls: LlmToolCall[] = [];
     let stepUsage: LlmUsage | undefined;
     let providerContent: LlmProviderContent | undefined;
     let completed = false;
 
-    if (step > 0 && turn.content && !turn.content.endsWith('\n\n')) {
-      turn.content += '\n\n';
-    }
+    const closeOpenReasoning = () => {
+      if (stepReasoningPart && stepReasoningPart.completedAt === undefined) {
+        stepReasoningPart.completedAt = Date.now();
+      }
+    };
 
     for await (const ev of streamLlmCompletion({
       profile,
@@ -345,14 +356,45 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
       signal,
     })) {
       if (ev.type === 'text_delta') {
+        if (!ev.delta) continue;
+        closeOpenReasoning();
+        if (stepText.length === 0 && turn.content && !turn.content.endsWith('\n\n')) {
+          turn.content += '\n\n';
+        }
         stepText += ev.delta;
         turn.content += ev.delta;
+        if (stepTextPart && parts.at(-1) === stepTextPart) {
+          stepTextPart.text += ev.delta;
+        } else {
+          stepTextPart = {
+            type: 'text',
+            id: `t_${step}_${stepTextSeq++}`,
+            text: ev.delta,
+          };
+          parts.push(stepTextPart);
+        }
         emit();
       } else if (ev.type === 'reasoning_delta') {
+        if (!ev.delta) continue;
+        if (stepReasoning.length === 0 && turn.reasoning && !turn.reasoning.endsWith('\n\n')) {
+          turn.reasoning += '\n\n';
+        }
         stepReasoning += ev.delta;
         turn.reasoning = (turn.reasoning ?? '') + ev.delta;
+        if (stepReasoningPart && parts.at(-1) === stepReasoningPart) {
+          stepReasoningPart.text += ev.delta;
+        } else {
+          stepReasoningPart = {
+            type: 'reasoning',
+            id: `r_${step}_${stepReasoningSeq++}`,
+            text: ev.delta,
+            startedAt: Date.now(),
+          };
+          parts.push(stepReasoningPart);
+        }
         emit();
       } else if (ev.type === 'tool_call') {
+        closeOpenReasoning();
         stepToolCalls.push(ev.call);
       } else if (ev.type === 'usage') {
         stepUsage = ev.usage;
@@ -361,6 +403,11 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
       } else if (ev.type === 'done') {
         completed = true;
       }
+    }
+
+    if (stepReasoningPart && stepReasoningPart.completedAt === undefined) {
+      stepReasoningPart.completedAt = Date.now();
+      emit();
     }
 
     if (!completed) {
@@ -410,8 +457,10 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
         name: toolName,
         argsJson: rawCall.argumentsJson,
         status: 'pending',
+        startedAt: Date.now(),
       };
       turn.toolCalls.push(record);
+      parts.push({ type: 'tool-call', toolCallId: record.id });
       emit();
 
       // Enforce llm-only mode policy at runtime even if the model ignores system prompt
@@ -421,6 +470,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
         (toolName === 'run_inkwash_rewrite' || toolName === 'run_inkwash_patch')
       ) {
         record.status = 'rejected';
+        record.completedAt = Date.now();
         record.error = '当前为 llm-only（纯 Agent 模式），已拦截云端改写接口调用';
         record.summary = record.error;
         emit();
@@ -441,6 +491,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         record.status = 'failed';
+        record.completedAt = Date.now();
         record.error = `参数校验失败：${msg}`;
         record.summary = record.error;
         emit();
@@ -456,6 +507,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
       const scopeError = scopeRejection(toolName, validatedArgs, scope);
       if (scopeError) {
         record.status = 'rejected';
+        record.completedAt = Date.now();
         record.error = scopeError;
         record.summary = scopeError;
         emit();
@@ -467,6 +519,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
       if (currentExecutionMode === 'step' && MUTATING_OR_GPU_TOOLS.has(toolName)) {
         if (!requestApproval) {
           record.status = 'rejected';
+          record.completedAt = Date.now();
           record.summary = '当前为步进模式，但未提供审批处理器，已拒绝执行修改。';
           emit();
           loopMessages.push({
@@ -485,6 +538,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
         }
         if (!decision.approved) {
           record.status = 'rejected';
+          record.completedAt = Date.now();
           record.summary = decision.userNote
             ? `用户驳回并补充意见：${decision.userNote}`
             : '用户驳回了本次操作';
@@ -501,6 +555,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
 
       if (signal?.aborted) {
         record.status = 'rejected';
+        record.completedAt = Date.now();
         record.summary = '已手动中止本轮执行';
         turn.error = record.summary;
         emit();
@@ -508,6 +563,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
       }
 
       record.status = 'running';
+      record.startedAt = Date.now();
       emit();
       const t0 = performance.now();
 
@@ -565,6 +621,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
         }
 
         record.durationMs = Math.round(performance.now() - t0);
+        record.completedAt = Date.now();
         record.status = outcome.ok ? 'succeeded' : 'failed';
         record.summary = outcome.summary;
         record.resultJson = outcome.contentForModel;
@@ -584,6 +641,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         record.durationMs = Math.round(performance.now() - t0);
+        record.completedAt = Date.now();
         record.status = 'failed';
         record.error = msg;
         record.summary = `执行失败：${msg}`;
@@ -598,7 +656,9 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
     }
 
     if (step === maxSteps - 1) {
-      turn.content += `\n\n> 已达到单轮最大自动循环步数上限（${maxSteps} 步），已暂停等待你的进一步指示。`;
+      const limitNotice = `> 已达到单轮最大自动循环步数上限（${maxSteps} 步），已暂停等待你的进一步指示。`;
+      turn.content += turn.content ? `\n\n${limitNotice}` : limitNotice;
+      parts.push({ type: 'text', id: `t_limit_${step}`, text: limitNotice });
       emit();
     }
   }

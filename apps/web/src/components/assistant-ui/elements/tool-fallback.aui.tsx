@@ -140,41 +140,56 @@ function ToolFallbackDuration({
 
 function ToolFallbackTrigger({
   toolName,
+  summary,
   status,
+  statusOverride,
   isError,
   responseDeliveryStatus,
   className,
   ...props
 }: React.ComponentProps<typeof CollapsibleTrigger> & {
   toolName: string;
+  summary?: string | undefined;
   status?: ToolCallMessagePartStatus;
+  statusOverride?: "awaiting_approval" | "rejected" | undefined;
   isError?: ToolCallMessagePart["isError"];
   responseDeliveryStatus?: ToolCallMessagePart["responseDeliveryStatus"];
 }) {
   const reportedType = status?.type ?? "complete";
-  const statusType =
-    reportedType === "complete" && isError ? "incomplete" : reportedType;
+  const statusType: ToolStatus =
+    statusOverride === "awaiting_approval"
+      ? "requires-action"
+      : statusOverride === "rejected"
+        ? "incomplete"
+        : reportedType === "complete" && isError
+          ? "incomplete"
+          : reportedType;
   const isRunning = statusType === "running";
+  const isWaitingApproval = statusOverride === "awaiting_approval" || statusType === "requires-action";
+  const isRejected = statusOverride === "rejected";
   const isCancelled =
-    status?.type === "incomplete" && status.reason === "cancelled";
+    isRejected || (status?.type === "incomplete" && status.reason === "cancelled");
+  const isFailed = statusType === "incomplete" && !isCancelled;
 
-  const Icon = statusIconMap[statusType];
-  const label =
+  const Icon = isCancelled ? CircleMinusIcon : statusIconMap[statusType];
+  const stateHint =
     responseDeliveryStatus === "queued"
-      ? "Reply queued, not sent yet"
-      : statusType === "running"
-        ? "正在执行"
-        : statusType === "requires-action"
-          ? "等待执行"
-          : statusType === "incomplete"
-            ? `${isCancelled ? "已取消" : "失败"}`
-            : "已执行";
+      ? "回复已排队"
+      : isWaitingApproval
+        ? "等待审批"
+        : isRejected
+          ? "已驳回"
+          : isCancelled
+            ? "已取消"
+            : isFailed
+              ? "失败"
+              : null;
 
   return (
     <CollapsibleTrigger
       data-slot="tool-fallback-trigger"
       className={cn(
-        "tw:aui-tool-fallback-trigger tw:group/trigger tw:text-muted-foreground tw:hover:text-foreground tw:flex tw:w-fit tw:max-w-full tw:origin-left tw:items-center tw:gap-2 tw:py-1.5 tw:text-sm tw:transition-[color,scale] tw:active:scale-[0.98]",
+        "tw:aui-tool-fallback-trigger tw:group/trigger tw:text-muted-foreground tw:hover:text-foreground tw:flex tw:min-w-0 tw:max-w-full tw:origin-left tw:items-center tw:gap-1.5 tw:py-1 tw:text-xs tw:transition-[color,scale] tw:active:scale-[0.98]",
         className,
       )}
       {...props}
@@ -182,26 +197,52 @@ function ToolFallbackTrigger({
       <Icon
         data-slot="tool-fallback-trigger-icon"
         className={cn(
-          "tw:aui-tool-fallback-trigger-icon tw:size-4 tw:shrink-0",
+          "tw:aui-tool-fallback-trigger-icon tw:size-3.5 tw:shrink-0",
+          statusType === "complete" && "tw:text-emerald-600 tw:dark:text-emerald-400",
+          isWaitingApproval && "tw:text-amber-600 tw:dark:text-amber-400",
+          isFailed && "tw:text-destructive",
           isCancelled && "tw:text-muted-foreground",
-          isRunning && "tw:animate-spin tw:[animation-duration:0.6s]",
+          isRunning && "tw:animate-spin tw:[animation-duration:0.75s]",
         )}
       />
       <span
         data-slot="tool-fallback-trigger-label"
         className={cn(
-          "tw:aui-tool-fallback-trigger-label-wrapper tw:inline-block tw:min-w-0 tw:text-start tw:leading-none tw:wrap-anywhere",
-          isCancelled && "tw:text-muted-foreground tw:line-through",
+          "tw:aui-tool-fallback-trigger-label-wrapper tw:inline-flex tw:min-w-0 tw:items-baseline tw:gap-1.5 tw:text-start tw:leading-snug",
+          isCancelled && "tw:text-muted-foreground",
           isRunning && "tw:shimmer tw:motion-reduce:animate-none",
         )}
       >
-        {label}: <b>{toolName}</b>
+        <span
+          className={cn(
+            "tw:text-foreground/90 tw:shrink-0 tw:font-medium",
+            isCancelled && "tw:text-muted-foreground tw:line-through",
+          )}
+        >
+          {toolName}
+        </span>
+        {stateHint && (
+          <span
+            className={cn(
+              "tw:shrink-0 tw:text-[11px]",
+              isWaitingApproval && "tw:text-amber-600 tw:dark:text-amber-400",
+              isFailed && "tw:text-destructive",
+            )}
+          >
+            {stateHint}
+          </span>
+        )}
+        {summary && (
+          <span className="tw:text-muted-foreground tw:min-w-0 tw:truncate">
+            {summary}
+          </span>
+        )}
       </span>
       <ToolFallbackDuration />
       <ChevronDownIcon
         data-slot="tool-fallback-trigger-chevron"
         className={cn(
-          "tw:aui-tool-fallback-trigger-chevron tw:size-4 tw:shrink-0",
+          "tw:aui-tool-fallback-trigger-chevron tw:size-3.5 tw:shrink-0",
           "tw:transition-transform tw:duration-(--animation-duration) tw:ease-[cubic-bezier(0.32,0.72,0,1)] tw:motion-reduce:transition-none",
           "tw:-rotate-90",
           "tw:group-data-open/trigger:rotate-0",
@@ -234,7 +275,7 @@ function ToolFallbackContent({
     >
       <div
         className={cn(
-          "tw:flex tw:flex-col tw:gap-2 tw:ps-6 tw:pt-1 tw:pb-2 tw:ease-[cubic-bezier(0.32,0.72,0,1)] tw:motion-reduce:animate-none",
+          "tw:border-border/60 tw:ms-1.5 tw:flex tw:flex-col tw:gap-2 tw:border-l tw:ps-3 tw:pt-1 tw:pb-2 tw:ease-[cubic-bezier(0.32,0.72,0,1)] tw:motion-reduce:animate-none",
           "tw:group-data-open/collapsible-content:animate-in tw:group-data-open/collapsible-content:fade-in-0 tw:group-data-open/collapsible-content:blur-in-[2px] tw:group-data-open/collapsible-content:slide-in-from-top-1",
           "tw:group-data-closed/collapsible-content:animate-out tw:group-data-closed/collapsible-content:fade-out-0 tw:group-data-closed/collapsible-content:blur-out-[2px] tw:group-data-closed/collapsible-content:slide-out-to-top-1",
           "tw:group-data-closed/collapsible-content:animation-duration-(--animation-duration) tw:group-data-open/collapsible-content:animation-duration-(--animation-duration)",
@@ -246,6 +287,16 @@ function ToolFallbackContent({
   );
 }
 
+const formatArgsText = (argsText: string): string => {
+  const trimmed = argsText.trim();
+  if (!trimmed || trimmed === "{}") return "";
+  try {
+    return JSON.stringify(JSON.parse(trimmed), null, 2);
+  } catch {
+    return trimmed;
+  }
+};
+
 function ToolFallbackArgs({
   argsText,
   className,
@@ -254,6 +305,8 @@ function ToolFallbackArgs({
   argsText?: string;
 }) {
   if (!argsText) return null;
+  const formatted = formatArgsText(argsText);
+  if (!formatted) return null;
 
   return (
     <div
@@ -261,8 +314,11 @@ function ToolFallbackArgs({
       className={cn("tw:aui-tool-fallback-args", className)}
       {...props}
     >
-      <pre className="tw:aui-tool-fallback-args-value tw:bg-muted/50 tw:text-foreground/90 tw:rounded-md tw:p-2.5 tw:text-xs tw:break-words tw:whitespace-pre-wrap">
-        {argsText}
+      <p className="tw:text-muted-foreground tw:mb-1 tw:text-[11px] tw:font-medium">
+        参数
+      </p>
+      <pre className="tw:aui-tool-fallback-args-value tw:bg-muted/50 tw:text-foreground/90 tw:max-h-56 tw:overflow-y-auto tw:rounded-md tw:p-2 tw:font-mono tw:text-xs tw:break-words tw:whitespace-pre-wrap">
+        {formatted}
       </pre>
     </div>
   );
@@ -300,10 +356,10 @@ function ToolFallbackResult({
       className={cn("tw:aui-tool-fallback-result", className)}
       {...props}
     >
-      <p className="tw:aui-tool-fallback-result-header tw:text-muted-foreground tw:text-xs tw:font-medium">
-        Result:
+      <p className="tw:aui-tool-fallback-result-header tw:text-muted-foreground tw:text-[11px] tw:font-medium">
+        执行结果
       </p>
-      <pre className="tw:aui-tool-fallback-result-content tw:bg-muted/50 tw:text-foreground/90 tw:mt-1 tw:rounded-md tw:p-2.5 tw:text-xs tw:break-words tw:whitespace-pre-wrap">
+      <pre className="tw:aui-tool-fallback-result-content tw:bg-muted/50 tw:text-foreground/90 tw:mt-1 tw:max-h-64 tw:overflow-y-auto tw:rounded-md tw:p-2 tw:font-mono tw:text-xs tw:break-words tw:whitespace-pre-wrap">
         {formatUnknownValue(result, 2)}
       </pre>
     </div>
@@ -326,7 +382,7 @@ function ToolFallbackError({
   if (!errorText) return null;
 
   const isCancelled = status.reason === "cancelled";
-  const headerText = isCancelled ? "Cancelled reason:" : "Error:";
+  const headerText = isCancelled ? "取消原因" : "错误";
 
   return (
     <div

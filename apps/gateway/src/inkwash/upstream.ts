@@ -271,15 +271,20 @@ export class InkwashUpstreamClient {
           signal: combinedSignal,
         });
 
-        // Upstream web endpoints emit a same-origin HTTP 303 See Other after 150s to extend
-        // long-running inference calls. Follow strictly same-origin 303 hops while blocking
+        // Long-running serverless upstreams may emit a same-origin HTTP 303 See Other keepalive
+        // redirect while inference continues. Follow strictly same-origin 303 hops while blocking
         // any cross-origin or non-303 redirect to preserve SSRF & credential isolation.
         if (res.status === 303) {
           await res.body?.cancel().catch(() => undefined);
           const location = res.headers.get('location');
           if (!location || hops >= MAX_SAME_ORIGIN_303_HOPS) {
             this.logger?.warn(
-              { path, hops, hasLocation: Boolean(location), elapsedMs: Math.round(performance.now() - t0) },
+              {
+                path,
+                hops,
+                hasLocation: Boolean(location),
+                elapsedMs: Math.round(performance.now() - t0),
+              },
               'Inkwash upstream 303 redirect limit or missing Location',
             );
             throw new UpstreamError('去味服务暂时不可用，请稍后重试', 502, 'SERVICE_UNAVAILABLE');
@@ -290,11 +295,7 @@ export class InkwashUpstreamClient {
           } catch {
             throw new UpstreamError('上游服务重定向地址无效', 502, 'UPSTREAM_REDIRECT_BLOCKED');
           }
-          if (
-            nextUrl.origin !== baseUrl.origin ||
-            nextUrl.username ||
-            nextUrl.password
-          ) {
+          if (nextUrl.origin !== baseUrl.origin || nextUrl.username || nextUrl.password) {
             this.logger?.warn(
               {
                 path,
@@ -304,7 +305,11 @@ export class InkwashUpstreamClient {
               },
               'Blocked cross-origin upstream redirect',
             );
-            throw new UpstreamError('上游服务发生跨源重定向，已拦截', 502, 'UPSTREAM_REDIRECT_BLOCKED');
+            throw new UpstreamError(
+              '上游服务发生跨源重定向，已拦截',
+              502,
+              'UPSTREAM_REDIRECT_BLOCKED',
+            );
           }
           hops += 1;
           currentUrl = nextUrl.toString();
@@ -320,7 +325,11 @@ export class InkwashUpstreamClient {
             { path, status: res.status, elapsedMs: Math.round(performance.now() - t0) },
             'Blocked unsupported upstream redirect',
           );
-          throw new UpstreamError('上游服务返回了不受支持的重定向', 502, 'UPSTREAM_REDIRECT_BLOCKED');
+          throw new UpstreamError(
+            '上游服务返回了不受支持的重定向',
+            502,
+            'UPSTREAM_REDIRECT_BLOCKED',
+          );
         }
 
         break;
@@ -360,7 +369,11 @@ export class InkwashUpstreamClient {
         err instanceof Error && err.cause !== undefined
           ? err.cause instanceof Error
             ? `${err.cause.name}: ${err.cause.message}`
-            : String(err.cause)
+            : typeof err.cause === 'string' ||
+                typeof err.cause === 'number' ||
+                typeof err.cause === 'boolean'
+              ? String(err.cause)
+              : JSON.stringify(err.cause)
           : undefined;
       this.logger?.warn(
         {

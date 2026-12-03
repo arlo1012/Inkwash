@@ -10,6 +10,10 @@ import {
   type AgentToolExecutor,
 } from '../index.js';
 
+function testProfile() {
+  return { ...createProfileFromPreset('custom', 'p1'), model: 'test-model', apiKey: 'k' };
+}
+
 function makeChatSse(chunks: string[]): Response {
   const encoder = new TextEncoder();
   return new Response(
@@ -65,7 +69,7 @@ describe('Agent runtime guardrails & step-approval loop', () => {
     };
 
     const turn = await runAgentTurn({
-      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      profile: testProfile(),
       getProject: () => project,
       history: [],
       userMessage: '帮我优化',
@@ -115,7 +119,7 @@ describe('Agent runtime guardrails & step-approval loop', () => {
     };
 
     const turn = await runAgentTurn({
-      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      profile: testProfile(),
       getProject: () => project,
       history: [],
       userMessage: '优化一下',
@@ -201,7 +205,7 @@ describe('Agent execution scope and per-step context', () => {
       const executor = successfulExecutor();
       const approval = vi.fn();
       const turn = await runAgentTurn({
-        profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+        profile: testProfile(),
         getProject: () => project,
         history: [],
         userMessage: '只改所选段',
@@ -248,7 +252,7 @@ describe('Agent execution scope and per-step context', () => {
     });
     executor.patch_paragraphs = patch;
     await runAgentTurn({
-      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      profile: testProfile(),
       getProject: () => project,
       history: [],
       userMessage: '修改两段',
@@ -294,7 +298,7 @@ describe('Agent execution scope and per-step context', () => {
     });
     const approval = vi.fn().mockResolvedValue({ approved: false });
     const turn = await runAgentTurn({
-      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      profile: testProfile(),
       getProject: () => project,
       history: [],
       userMessage: '两次修改',
@@ -329,7 +333,7 @@ describe('Agent execution scope and per-step context', () => {
     const controller = new AbortController();
     const executor = successfulExecutor();
     const turn = await runAgentTurn({
-      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      profile: testProfile(),
       getProject: () => project,
       history: [],
       userMessage: '修改',
@@ -425,7 +429,7 @@ describe('Agent provider continuation', () => {
     const executor = successfulExecutor();
     await expect(
       runAgentTurn({
-        profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+        profile: testProfile(),
         getProject: () => project,
         history: [],
         userMessage: '读取正文',
@@ -477,7 +481,7 @@ describe('Agent baseline refresh and approval defaults', () => {
       });
     });
     await runAgentTurn({
-      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      profile: testProfile(),
       getProject: () => project,
       history: [],
       userMessage: '修改后读取',
@@ -515,7 +519,7 @@ describe('Agent baseline refresh and approval defaults', () => {
     });
     const executor = successfulExecutor();
     const turn = await runAgentTurn({
-      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      profile: testProfile(),
       getProject: () => project,
       history: [],
       userMessage: '修改',
@@ -564,7 +568,7 @@ describe('Agent baseline refresh and approval defaults', () => {
     });
     const executor = successfulExecutor();
     const turn = await runAgentTurn({
-      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      profile: testProfile(),
       getProject: () => project,
       history: [],
       userMessage: '修正保真硬伤并洗味',
@@ -685,7 +689,7 @@ describe('Agent baseline refresh and approval defaults', () => {
       });
 
     const turn = await runAgentTurn({
-      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      profile: testProfile(),
       getProject: () => project,
       history: [],
       userMessage: '只改第2、4段',
@@ -740,7 +744,7 @@ describe('Agent baseline refresh and approval defaults', () => {
     });
     const executor = successfulExecutor();
     const turn = await runAgentTurn({
-      profile: { ...createProfileFromPreset('custom-proxy', 'p1'), apiKey: 'k' },
+      profile: testProfile(),
       getProject: () => project,
       history: [],
       userMessage: '复原第2段',
@@ -761,5 +765,92 @@ describe('Agent baseline refresh and approval defaults', () => {
       expect.objectContaining({ allowGreenRewrite: true }),
       expect.anything(),
     );
+  });
+
+  it('records chronological interleaved reasoning, text, and tool-call parts across multi-step runs', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          makeChatSse([
+            'data: {"choices":[{"delta":{"reasoning_content":"第一步先扫描全文。"}}]}\n\n',
+            'data: {"choices":[{"delta":{"content":"我先检测全文。"}}]}\n\n',
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c_scan","function":{"name":"scan_article","arguments":"{}"}}]}}]}\n\n',
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+            'data: [DONE]\n\n',
+          ]),
+        )
+        .mockResolvedValueOnce(
+          makeChatSse([
+            'data: {"choices":[{"delta":{"reasoning_content":"检测到第 1 段需要修改。"}}]}\n\n',
+            'data: {"choices":[{"delta":{"content":"正在修改第 1 段。"}}]}\n\n',
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c_patch","function":{"name":"patch_paragraphs","arguments":"{\\"patches\\":[{\\"from\\":1,\\"newText\\":\\"改后正文。\\"}],\\"summary\\":\\"润色第一段\\"}"}}]}}]}\n\n',
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+            'data: [DONE]\n\n',
+          ]),
+        )
+        .mockResolvedValueOnce(
+          makeChatSse([
+            'data: {"choices":[{"delta":{"reasoning_content":"整理最终说明。"}}]}\n\n',
+            'data: {"choices":[{"delta":{"content":"已完成第 1 段优化。"}}]}\n\n',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+            'data: [DONE]\n\n',
+          ]),
+        ),
+    );
+
+    const project = createWorkspaceProject({
+      title: '多步时序测试',
+      initialContent: '原始第一段正文。',
+    });
+    const executor = successfulExecutor();
+    const snapshots: number[] = [];
+
+    const turn = await runAgentTurn({
+      profile: testProfile(),
+      getProject: () => project,
+      history: [],
+      userMessage: '帮我检测并优化',
+      executionMode: 'auto',
+      executor,
+      onTurnUpdate: (live) => {
+        snapshots.push(live.parts?.length ?? 0);
+      },
+    });
+
+    expect(snapshots.length).toBeGreaterThan(5);
+    expect(turn.parts?.map((p) => p.type)).toEqual([
+      'reasoning',
+      'text',
+      'tool-call',
+      'reasoning',
+      'text',
+      'tool-call',
+      'reasoning',
+      'text',
+    ]);
+    expect(turn.parts?.[0]).toMatchObject({ type: 'reasoning', text: '第一步先扫描全文。' });
+    expect(turn.parts?.[1]).toMatchObject({ type: 'text', text: '我先检测全文。' });
+    expect(turn.parts?.[2]).toEqual({ type: 'tool-call', toolCallId: 'c_scan' });
+    expect(turn.parts?.[3]).toMatchObject({
+      type: 'reasoning',
+      text: '检测到第 1 段需要修改。',
+    });
+    expect(turn.parts?.[4]).toMatchObject({ type: 'text', text: '正在修改第 1 段。' });
+    expect(turn.parts?.[5]).toEqual({ type: 'tool-call', toolCallId: 'c_patch' });
+    expect(turn.parts?.[6]).toMatchObject({ type: 'reasoning', text: '整理最终说明。' });
+    expect(turn.parts?.[7]).toMatchObject({ type: 'text', text: '已完成第 1 段优化。' });
+
+    for (const part of turn.parts ?? []) {
+      if (part.type === 'reasoning') {
+        expect(typeof part.startedAt).toBe('number');
+        expect(typeof part.completedAt).toBe('number');
+      }
+    }
+    for (const tc of turn.toolCalls) {
+      expect(typeof tc.startedAt).toBe('number');
+      expect(typeof tc.completedAt).toBe('number');
+    }
   });
 });

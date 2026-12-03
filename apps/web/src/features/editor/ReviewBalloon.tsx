@@ -1,8 +1,5 @@
 import { useState } from 'react';
 import { CheckIcon, PencilIcon, SparklesIcon, TrashIcon } from '@heroicons/react/24/outline';
-import { Button } from '@astryxdesign/core/Button';
-import { Icon } from '@astryxdesign/core/Icon';
-import { IconButton } from '@astryxdesign/core/IconButton';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { describeAiItem, formatShortRange, itemToRange, type ReviewItem } from './annotations';
 import { NoteEditorBox } from './NoteEditorBox';
@@ -60,7 +57,7 @@ export function ReviewBalloon({ item, review, isActive, onHover }: ReviewBalloon
           <span className="inkwash-balloon-mark" aria-hidden>
             <span className="inkwash-balloon-dot" />
             <span className="inkwash-balloon-check">
-              <Icon icon={CheckIcon} size="sm" />
+              <CheckIcon />
             </span>
           </span>
           {formatShortRange(item.from, item.to)}
@@ -105,71 +102,84 @@ export function ReviewBalloon({ item, review, isActive, onHover }: ReviewBalloon
         <footer className="inkwash-balloon-actions" onClick={(e) => e.stopPropagation()}>
           {item.kind === 'ai' ? (
             <>
-              <Button
-                label="精修"
-                size="sm"
-                variant="secondary"
-                tooltip="用精修引擎定点精修这些段落"
-                isDisabled={review.isLocked}
+              <button
+                type="button"
+                className="inkwash-balloon-btn"
+                data-tone="subtle"
+                title="用精修引擎定点精修这些段落"
+                disabled={review.isLocked}
                 onClick={() => review.patchViaEngine([itemToRange(item)])}
-              />
-              <Button
-                label="问助手"
-                size="sm"
-                variant="ghost"
-                tooltip="带上这些段落问助手"
+              >
+                精修
+              </button>
+              <button
+                type="button"
+                className="inkwash-balloon-btn"
+                title="带上这些段落问助手"
                 onClick={() => review.askAgentWithNote(item)}
-              />
-              <Button
-                label="修改"
-                size="sm"
-                variant="ghost"
-                tooltip="在原位直接修改这些段落（也可双击正文）"
-                isDisabled={review.isLocked}
+              >
+                问助手
+              </button>
+              <button
+                type="button"
+                className="inkwash-balloon-btn"
+                title="在原位直接修改这些段落（也可双击正文）"
+                disabled={review.isLocked}
                 onClick={() => review.startEdit(item.from, item.to)}
-              />
-              <Button
-                label="批注"
-                size="sm"
-                variant="ghost"
-                tooltip="对这些段落写批注"
+              >
+                修改
+              </button>
+              <button
+                type="button"
+                className="inkwash-balloon-btn"
+                title="对这些段落写批注"
                 onClick={() => review.startCompose(item.from, item.to)}
-              />
+              >
+                批注
+              </button>
             </>
           ) : (
             <>
               {!isResolved && (
-                <Button
-                  label="让助手改"
-                  size="sm"
-                  variant="secondary"
-                  tooltip="按这条批注让助手修改对应段落"
-                  icon={<Icon icon={SparklesIcon} size="sm" />}
+                <button
+                  type="button"
+                  className="inkwash-balloon-btn"
+                  data-tone="subtle"
+                  title="按这条批注让助手修改对应段落"
                   onClick={() => review.askAgentWithNote(item)}
-                />
+                >
+                  <SparklesIcon aria-hidden />
+                  让助手改
+                </button>
               )}
-              <Button
-                label={isResolved ? '重新打开' : '解决'}
-                size="sm"
-                variant="ghost"
+              <button
+                type="button"
+                className="inkwash-balloon-btn"
                 onClick={() => review.setNoteResolved(item.note.id, !isResolved)}
-              />
-              <IconButton
-                label="编辑批注"
-                tooltip="编辑批注"
-                size="sm"
-                variant="ghost"
-                icon={<Icon icon={PencilIcon} size="sm" />}
+              >
+                {isResolved ? '重新打开' : '解决'}
+              </button>
+              <span className="inkwash-balloon-actions-spacer" />
+              <button
+                type="button"
+                className="inkwash-balloon-btn"
+                data-icon-only="true"
+                aria-label="编辑批注"
+                title="编辑批注"
                 onClick={() => setIsEditing(true)}
-              />
-              <IconButton
-                label="删除批注"
-                tooltip="删除批注"
-                size="sm"
-                variant="ghost"
-                icon={<Icon icon={TrashIcon} size="sm" />}
+              >
+                <PencilIcon aria-hidden />
+              </button>
+              <button
+                type="button"
+                className="inkwash-balloon-btn"
+                data-icon-only="true"
+                aria-label="删除批注"
+                title="删除批注"
                 onClick={() => review.deleteNote(item.note.id)}
-              />
+              >
+                <TrashIcon aria-hidden />
+              </button>
             </>
           )}
         </footer>

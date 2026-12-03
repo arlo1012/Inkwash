@@ -33,7 +33,6 @@ import type { ChatBook } from './chatThreads';
 import { InkwashModelSelector } from './InkwashModelSelector';
 import { useInkwashChatRuntime } from './useInkwashChatRuntime';
 import { useStableCallbacks } from '../../lib/useStableCallbacks';
-import './AgentChatPanel.css';
 
 export interface AgentChatPanelProps {
   turns: ChatTurn[];
@@ -194,7 +193,10 @@ const AgentChatPanelInner = memo(function AgentChatPanelInner(props: AgentChatPa
     <AssistantRuntimeProvider runtime={runtime}>
       <ChatTurnLookupContext.Provider value={lookup}>
         <TooltipProvider delayDuration={300}>
-          <div ref={rootRef} className="aui-root inkwash-chat-root">
+          <div
+            ref={rootRef}
+            className="aui-root tw:flex tw:min-h-0 tw:w-full tw:flex-1 tw:flex-col"
+          >
             <ComposerBridge draft={draft} focusToken={focusToken} onDraftChange={onDraftChange} />
             {isHistoryOpen ? (
               <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto tw:p-3">
