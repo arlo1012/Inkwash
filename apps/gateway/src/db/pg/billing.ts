@@ -395,9 +395,12 @@ export async function listPgLedger(
             cl.elapsed_ms AS call_elapsed_ms
      FROM credit_ledger l
      LEFT JOIN call_logs cl
-       ON l.ref_type = 'call_log'
-      AND l.ref_id ~ '^[0-9]+$'
-      AND cl.id = l.ref_id::bigint
+       ON cl.id = (
+         CASE
+           WHEN l.ref_type = 'call_log' AND l.ref_id ~ '^[0-9]{1,18}$' THEN l.ref_id::bigint
+           ELSE NULL
+         END
+       )
      WHERE l.user_id = $1${kindClause}
      ORDER BY l.created_at DESC, l.id DESC
      LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
