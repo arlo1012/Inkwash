@@ -75,14 +75,14 @@ export const AdminOAuthProviderUpdateSchema = z.object({
 export type AdminOAuthProviderUpdate = z.infer<typeof AdminOAuthProviderUpdateSchema>;
 
 export const AdminSystemLimitsSchema = z.object({
-  maxQueueDepth: z.number().int().min(1).max(64),
-  globalMaxConcurrent: z.number().int().min(1).max(16),
-  actorMaxConcurrent: z.number().int().min(1).max(16),
-  actorMaxQueued: z.number().int().min(0).max(64),
-  globalRequestsPerMinute: z.number().int().min(1).max(6000),
-  rateLimitScanPerMin: z.number().int().min(1).max(600),
-  rateLimitRewritePerMin: z.number().int().min(1).max(120),
-  rateLimitAuthPerMin: z.number().int().min(1).max(200),
+  maxQueueDepth: z.number().int().min(1).max(100000),
+  globalMaxConcurrent: z.number().int().min(1).max(10000),
+  actorMaxConcurrent: z.number().int().min(1).max(10000),
+  actorMaxQueued: z.number().int().min(0).max(100000),
+  globalRequestsPerMinute: z.number().int().min(1).max(1000000),
+  rateLimitScanPerMin: z.number().int().min(1).max(100000),
+  rateLimitRewritePerMin: z.number().int().min(1).max(100000),
+  rateLimitAuthPerMin: z.number().int().min(1).max(10000),
 });
 export type AdminSystemLimits = z.infer<typeof AdminSystemLimitsSchema>;
 
