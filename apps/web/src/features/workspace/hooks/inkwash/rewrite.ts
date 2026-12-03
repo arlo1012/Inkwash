@@ -218,11 +218,16 @@ export async function runRewriteAction(
         fidelityDiff,
       });
 
+      const summarySuffix =
+        effectiveness.grade === 'improved_with_fidelity_warnings'
+          ? '含重点保真提示，请局部核查'
+          : effectiveness.grade;
+
       return {
         ok: true,
         summary: forkedBranch
-          ? `整章精修完成 → 已存入分支「${forkedBranch}」(${effectiveness.grade})`
-          : `整章精修完成 (${effectiveness.grade})`,
+          ? `整章精修完成 → 已存入分支「${forkedBranch}」(${summarySuffix})`
+          : `整章精修完成 (${summarySuffix})`,
         notes: forkedBranch
           ? `${notes}\n注意：改写期间正文已有新版本，结果已保存到分支「${forkedBranch}」，当前正文未改变。`
           : notes,

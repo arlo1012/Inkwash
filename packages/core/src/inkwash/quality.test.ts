@@ -331,7 +331,7 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
     });
     expect(cleanEff.effective).toBe(true);
 
-    // Deterministic failures: broken quote + locative flip + pause tic spike
+    // Deterministic fidelity radar hits highlight prominently WITHOUT hard-rejecting an effective rewrite
     const bad3rd =
       '林晚舟没有立刻回答。她静了一瞬，又顿了一下，把账本搁到抽屉上面。“别吭声。周掌柜说。';
     const badFid = computeFidelityDiff(orig3rd, bad3rd, ['林晚舟', '周掌柜']);
@@ -344,17 +344,49 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
       similarity: 0.6,
       fidelityDiff: badFid,
     });
-    expect(badEff.effective).toBe(false);
-    expect(badEff.grade).toBe('fidelity_degraded');
+    expect(badEff.effective).toBe(true);
+    expect(badEff.grade).toBe('improved_with_fidelity_warnings');
+    expect(badEff.reason).toContain('重点核查');
+    expect(badEff.reason).toContain('对白引号结构破损');
 
-    // 1st-person POV drop triggers hard rejection
+    // Short 1st-person POV drop still surfaces as a prominent warning (no whole-chapter rejection)
     const orig1st = '我推门进了院子，我抬头看了眼屋檐。';
     const dropped1st = '他推门进了院子，抬头看了眼屋檐。';
     const dropFid = computeFidelityDiff(orig1st, dropped1st);
     expect(dropFid.firstPersonDrop).toEqual({ before: 2, after: 0 });
-    expect(evaluateRewriteEffectiveness({ fidelityDiff: dropFid, similarity: 0.6 }).effective).toBe(
-      false,
-    );
+    const dropEff = evaluateRewriteEffectiveness({ fidelityDiff: dropFid, similarity: 0.6 });
+    expect(dropEff.effective).toBe(true);
+    expect(dropEff.grade).toBe('improved_with_fidelity_warnings');
+    expect(dropEff.reason).toContain('第一人称视角丢失');
+
+    // Long 3rd-person chapter (~3000 chars) with 3 stray unquoted/bracketed 「我」 does NOT false-trigger POV drop
+    const long3rdBody = '林晚舟沿着湿漉漉的青石板往渡口走，雨丝打在伞骨上沙沙作响。'.repeat(110);
+    const long3rdOrig =
+      long3rdBody +
+      '\n\n【系统提示：我方防线即将失守】\n\n他咬了咬牙，不行，我得趁天黑前赶回去，不然我真交代在这了，我怎么向掌柜交代。';
+    const long3rdOut =
+      long3rdBody +
+      '\n\n【系统提示：防线即将失守】\n\n他咬了咬牙，得趁天黑前赶回去，不然真要交代在这儿，没法向掌柜交代。';
+    const long3rdFid = computeFidelityDiff(long3rdOrig, long3rdOut, ['林晚舟']);
+    expect(long3rdFid.firstPersonDrop).toBeNull();
+    const long3rdEff = evaluateRewriteEffectiveness({
+      jevBefore: { chars: long3rdOrig.length, segment_ai_prob: 1.0 },
+      jevAfter: {
+        chars: long3rdOut.length,
+        segment_ai_prob: 0.04,
+        window_265: {
+          count: 16,
+          avg_ai_prob: 0.05,
+          max_ai_prob: 0.12,
+          pass_rate_lt05: 1,
+          windows: [],
+        },
+      },
+      similarity: 0.52,
+      fidelityDiff: long3rdFid,
+    });
+    expect(long3rdEff.effective).toBe(true);
+    expect(long3rdEff.grade).toBe('clean_pass');
   });
 
   it('applies exact snippet edits without rigid length caps and emits soft AI-revert warnings only', () => {

@@ -161,12 +161,17 @@ export function evaluateRewriteEffectiveness(params: {
   const severeQuoteBreak = Boolean(fidelityDiff?.quoteStructureBreak);
   const severeCoarseContam = Boolean(fidelityDiff?.injectedCoarse.length);
 
+  // Enumerated fidelity heuristics NEVER hard-reject a full-chapter rewrite: discarding a
+  // multi-minute rewrite costs far more than committing it and fixing 1-2 flagged spots locally.
+  // Surface every hit prominently as high-priority review warnings instead.
   const fidelityReasons: string[] = [];
   if (severeQuoteBreak && fidelityDiff?.quoteStructureBreak) {
     fidelityReasons.push(`对白引号结构破损(${fidelityDiff.quoteStructureBreak.reason})`);
   }
   if (severeFirstPersonDrop && fidelityDiff?.firstPersonDrop) {
-    fidelityReasons.push(`第一人称视角丢失(旁白「我」${fidelityDiff.firstPersonDrop.before}→0)`);
+    fidelityReasons.push(
+      `疑似第一人称视角丢失(旁白「我」${fidelityDiff.firstPersonDrop.before}→0)`,
+    );
   }
   if (severePronounLeak && fidelityDiff?.pronounLeak) {
     fidelityReasons.push(`第三人称旁白串入「我」(${fidelityDiff.pronounLeak.count}处)`);
@@ -175,37 +180,19 @@ export function evaluateRewriteEffectiveness(params: {
     fidelityReasons.push(`文风窜入糙词[${fidelityDiff.injectedCoarse.join('、')}]`);
   }
 
-  // Note: noisy neural speaker_error_prob is kept as a soft advisory note only and no longer
-  // hard-rejects otherwise clean rewrites unless paired with deterministic structural defects.
-  const shouldHardReject =
-    severeQuoteBreak ||
-    severeFirstPersonDrop ||
-    fidelityReasons.length >= 2 ||
-    Boolean(severePronounLeak && (fidelityDiff?.pronounLeak?.count ?? 0) >= 2);
-
-  if (shouldHardReject) {
-    return {
-      effective: false,
-      grade: 'fidelity_degraded',
-      segBefore,
-      segAfter,
-      segDrop,
-      winPassBefore,
-      winPassAfter,
-      winPassGain,
-      similarity,
-      reason: `精修虽压低异味指数但引入确定性保真退化（${fidelityReasons.join('；')}），已拦截落盘；请保留原稿或改用助手优先 / 局部精修。`,
-    };
-  }
-
   if (speakerRegressed && fidelityReasons.length === 0) {
     fidelityReasons.push(`模型估算说话人风险参考上升(${spBefore ?? 'N/A'}→${spAfter ?? 'N/A'})`);
   }
 
+  const hasFidelityWarnings = fidelityReasons.length > 0;
+  const warningSuffix = hasFidelityWarnings
+    ? `【重点核查】${fidelityReasons.join('；')}（已正常落盘，请仅局部定点核修，勿整章重洗）。`
+    : '';
+
   if (segAfter === null) {
     return {
       effective: true,
-      grade: 'unscored',
+      grade: hasFidelityWarnings ? 'improved_with_fidelity_warnings' : 'unscored',
       segBefore,
       segAfter,
       segDrop,
@@ -213,14 +200,14 @@ export function evaluateRewriteEffectiveness(params: {
       winPassAfter,
       winPassGain,
       similarity,
-      reason: '未开启改后复检，跳过有效性门控。',
+      reason: hasFidelityWarnings ? warningSuffix : '未开启改后复检，跳过有效性门控。',
     };
   }
 
   if (segAfter < 0.25 && (winPassAfter === null || winPassAfter >= 0.8)) {
     return {
       effective: true,
-      grade: fidelityReasons.length ? 'improved_with_fidelity_warnings' : 'clean_pass',
+      grade: hasFidelityWarnings ? 'improved_with_fidelity_warnings' : 'clean_pass',
       segBefore,
       segAfter,
       segDrop,
@@ -228,8 +215,8 @@ export function evaluateRewriteEffectiveness(params: {
       winPassAfter,
       winPassGain,
       similarity,
-      reason: fidelityReasons.length
-        ? `异味指数已压低（${segBefore ?? 'N/A'}→${segAfter}），但存在保真告警（${fidelityReasons.join('；')}），务必先核对修补再采用。`
+      reason: hasFidelityWarnings
+        ? `异味指数已压低（${segBefore ?? 'N/A'}→${segAfter}），${warningSuffix}`
         : `精修达标（整段 ${segBefore ?? 'N/A'}→${segAfter}，短窗过检 ${winPassAfter !== null ? `${(winPassAfter * 100).toFixed(1)}%` : 'N/A'}）。`,
     };
   }
@@ -265,7 +252,7 @@ export function evaluateRewriteEffectiveness(params: {
 
   return {
     effective: true,
-    grade: 'improved',
+    grade: hasFidelityWarnings ? 'improved_with_fidelity_warnings' : 'improved',
     segBefore,
     segAfter,
     segDrop,
@@ -273,6 +260,8 @@ export function evaluateRewriteEffectiveness(params: {
     winPassAfter,
     winPassGain,
     similarity,
-    reason: `精修有明显改善（整段 ${segBefore ?? 'N/A'}→${segAfter}，短窗过检 ${winPassBefore !== null ? `${(winPassBefore * 100).toFixed(1)}%` : 'N/A'}→${winPassAfter !== null ? `${(winPassAfter * 100).toFixed(1)}%` : 'N/A'}），残余热点可局部精修。`,
+    reason: hasFidelityWarnings
+      ? `精修有明显改善（整段 ${segBefore ?? 'N/A'}→${segAfter}，短窗过检 ${winPassBefore !== null ? `${(winPassBefore * 100).toFixed(1)}%` : 'N/A'}→${winPassAfter !== null ? `${(winPassAfter * 100).toFixed(1)}%` : 'N/A'}），${warningSuffix}`
+      : `精修有明显改善（整段 ${segBefore ?? 'N/A'}→${segAfter}，短窗过检 ${winPassBefore !== null ? `${(winPassBefore * 100).toFixed(1)}%` : 'N/A'}→${winPassAfter !== null ? `${(winPassAfter * 100).toFixed(1)}%` : 'N/A'}），残余热点可局部精修。`,
   };
 }

@@ -52,8 +52,10 @@ function extractTimeAnchors(text: string): Set<string> {
 
 const QUOTE_PAIR_STRIP_RE = /“[^“”\n]*”|‘[^‘’\n]*’|「[^「」\n]*」|『[^『』\n]*』|"[^"\n]*"/gu;
 
+const BRACKET_STRIP_RE = /【[^】\n]*】|《[^》\n]*》|（[^）\n]*）|\([^)\n]*\)/gu;
+
 const COMPOUND_WO_RE =
-  /(?:自我|忘我|无我|本我|超我|敌我|物我|大我|小我|故我|我方|我国|我军|我校|我院|你死我活|你争我吵|你追我赶|你来我往|你一言我一语|你推我搡|你侬我侬|尔虞我诈|我行我素|卿卿我我|时不我待|依然故我|不分彼此)/gu;
+  /(?:自我|忘我|无我|本我|超我|敌我|物我|大我|小我|故我|你我|我方|我国|我军|我校|我院|我司|我部|我等|我辈|我朝|我宗|我派|我门|我族|我家|非我|唯我|舍我|顺我|逆我|你死我活|你争我吵|你追我赶|你来我往|你一言我一语|你推我搡|你侬我侬|尔虞我诈|我行我素|卿卿我我|时不我待|依然故我|不分彼此)/gu;
 
 const UNQUOTED_INNER_SPEECH_RE =
   /(?:(?:仿佛|好像|像是|似乎)(?:在|正)?(?:对[^：:，,\n]{0,8})?(?:告诉|提醒|警告|暗示|表明|说)[^：:，,\n]{0,8}[：:，,][^。！？!?\n]*(?:[。！？!?]|$)|(?:(?:心里|心中|心底|暗自|暗暗|私下)(?:想道|心想|暗想|暗道|寻思|嘀咕|念叨|默念|盘算)|(?:心想|暗想|暗道|寻思))[：:，,]?[^。！？!?\n]{0,52}(?:[。！？!?]|$)|意思(?:很明白|再明白不过|很清楚)[：:，,][^。！？!?\n]*(?:[。！？!?]|$))/gu;
@@ -61,6 +63,7 @@ const UNQUOTED_INNER_SPEECH_RE =
 function stripForNarration(value: string): string {
   return value
     .replace(QUOTE_PAIR_STRIP_RE, ' ')
+    .replace(BRACKET_STRIP_RE, ' ')
     .replace(UNQUOTED_INNER_SPEECH_RE, ' ')
     .replace(COMPOUND_WO_RE, ' ');
 }
@@ -92,9 +95,15 @@ function detectFirstPersonDrop(
   orig: string,
   out: string,
 ): { before: number; after: number } | null {
-  const origFirst = (stripForNarration(orig).match(/我/gu) ?? []).length;
-  const outFirst = (stripForNarration(out).match(/我/gu) ?? []).length;
-  if (origFirst >= 2 && outFirst === 0) {
+  const origNarr = stripForNarration(orig);
+  const outNarr = stripForNarration(out);
+  const origFirst = (origNarr.match(/我/gu) ?? []).length;
+  const outFirst = (outNarr.match(/我/gu) ?? []).length;
+  const narrationChars = origNarr.replace(/\s+/gu, '').length;
+  // Scale threshold with narration length so a 3rd-person long chapter with 2-3 stray unquoted
+  // inner thoughts does not falsely fire as a 1st-person POV chapter.
+  const minCount = narrationChars <= 500 ? 2 : Math.max(4, Math.ceil(narrationChars / 250));
+  if (origFirst >= minCount && outFirst === 0) {
     return { before: origFirst, after: 0 };
   }
   return null;

@@ -1047,8 +1047,10 @@ def compute_routing(
 # ---------------------------------------------------------------------------
 
 _QUOTE_STRIP_RE = re.compile(r"“[^“”\n]*”|‘[^‘’\n]*’|「[^「」\n]*」|『[^『』\n]*』|\"[^\"\n]*\"")
+_BRACKET_STRIP_RE = re.compile(r"【[^】\n]*】|《[^》\n]*》|（[^）\n]*）|\([^)\n]*\)")
 _COMPOUND_WO_RE = re.compile(
-    r"(?:自我|忘我|无我|本我|超我|敌我|物我|大我|小我|故我|我方|我国|我军|我校|我院|"
+    r"(?:自我|忘我|无我|本我|超我|敌我|物我|大我|小我|故我|你我|我方|我国|我军|我校|我院|"
+    r"我司|我部|我等|我辈|我朝|我宗|我派|我门|我族|我家|非我|唯我|舍我|顺我|逆我|"
     r"你死我活|你争我吵|你追我赶|你来我往|你一言我一语|你推我搡|你侬我侬|尔虞我诈|"
     r"我行我素|卿卿我我|时不我待|依然故我|不分彼此)"
 )
@@ -1086,6 +1088,7 @@ _CONCRETE_CONTAINER_RE = re.compile(
 
 def _strip_for_narration(value: str) -> str:
     s = _QUOTE_STRIP_RE.sub(" ", value)
+    s = _BRACKET_STRIP_RE.sub(" ", s)
     s = _UNQUOTED_INNER_SPEECH_RE.sub(" ", s)
     s = _COMPOUND_WO_RE.sub(" ", s)
     return s
@@ -1260,7 +1263,11 @@ def compute_fidelity_diff(
                 break
         pronoun_leak = {"count": out_first, "snippets": snippets}
 
-    first_person_drop = {"before": orig_first, "after": 0} if (orig_first >= 2 and out_first == 0) else None
+    narr_chars = len(re.sub(r"\s+", "", orig_narr))
+    min_fp_count = 2 if narr_chars <= 500 else max(4, math.ceil(narr_chars / 250))
+    first_person_drop = (
+        {"before": orig_first, "after": 0} if (orig_first >= min_fp_count and out_first == 0) else None
+    )
 
     quote_break = None
     orig_q_ok, _ = _check_quote_pairing(orig)
@@ -1400,31 +1407,13 @@ def evaluate_rewrite_effectiveness(
     if q_break:
         reasons.append(f"对白引号破损({fidelity_diff['quote_structure_break']['reason']})")
     if fp_drop:
-        reasons.append("第一人称视角丢失")
+        reasons.append(f"疑似第一人称视角丢失(旁白「我」{fidelity_diff['first_person_drop']['before']}→0)")
     if p_leak:
         reasons.append(f"第三人称旁白串入「我」({fidelity_diff['pronoun_leak']['count']}处)")
     if coarse:
         reasons.append(f"文风窜入糙词[{','.join(fidelity_diff['injected_coarse'])}]")
 
-    hard_reject = (
-        q_break
-        or fp_drop
-        or len(reasons) >= 2
-        or (p_leak and fidelity_diff["pronoun_leak"]["count"] >= 2)
-    )
-    if hard_reject:
-        return {
-            "effective": False,
-            "grade": "fidelity_degraded",
-            "seg_before": seg_before,
-            "seg_after": seg_after,
-            "seg_drop": seg_drop,
-            "win_pass_before": win_pass_before,
-            "win_pass_after": win_pass_after,
-            "win_pass_gain": win_gain,
-            "similarity": similarity,
-            "reason": f"引入确定性保真退化（{'；'.join(reasons)}），已拦截落盘。",
-        }
+    warning_suffix = f"【重点核查】{'；'.join(reasons)}（已正常落盘，请仅局部定点核修）。" if reasons else ""
 
     if seg_after is None:
         return {
@@ -1437,7 +1426,7 @@ def evaluate_rewrite_effectiveness(
             "win_pass_after": win_pass_after,
             "win_pass_gain": win_gain,
             "similarity": similarity,
-            "reason": f"本地保真核验告警：{'；'.join(reasons)}" if reasons else "已完成本地保真核验（未复测 JEV）。",
+            "reason": warning_suffix or "已完成本地保真核验（未复测 JEV）。",
         }
 
     seg_before_label = "N/A" if seg_before is None else str(seg_before)
@@ -1454,7 +1443,7 @@ def evaluate_rewrite_effectiveness(
             "win_pass_gain": win_gain,
             "similarity": similarity,
             "reason": (
-                f"AI 分已压低（{seg_before_label}→{seg_after}），但存在保真告警（{'；'.join(reasons)}）。"
+                f"AI 分已压低（{seg_before_label}→{seg_after}），{warning_suffix}"
                 if reasons
                 else f"去味达标（整段 {seg_before_label}→{seg_after}）。"
             ),
@@ -1496,7 +1485,11 @@ def evaluate_rewrite_effectiveness(
         "win_pass_after": win_pass_after,
         "win_pass_gain": win_gain,
         "similarity": similarity,
-        "reason": f"去味有明显改善（整段 {seg_before_label}→{seg_after}）。",
+        "reason": (
+            f"去味有明显改善（整段 {seg_before_label}→{seg_after}），{warning_suffix}"
+            if reasons
+            else f"去味有明显改善（整段 {seg_before_label}→{seg_after}）。"
+        ),
     }
 
 

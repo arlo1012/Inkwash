@@ -194,7 +194,7 @@ class AlignmentRoutingAndFidelityTests(unittest.TestCase):
         self.assertNotIn("None", eff_local["reason"])
         self.assertIn("N/A→0.55", eff_local["reason"])
 
-        # Quotes broken + locative flip + pause tic spike
+        # Quotes broken + locative flip + pause tic spike -> prominent warning, NOT whole-chapter hard reject
         broken = (
             "林晚舟没有立刻回答。他静了一瞬，又顿了一下，把药包搁在木柜上面。“快走！他说。"
         )
@@ -203,16 +203,26 @@ class AlignmentRoutingAndFidelityTests(unittest.TestCase):
         self.assertIsNotNone(diff_bad["pause_tic_spike"])
         self.assertEqual(diff_bad["locative_shift"], [{"noun": "木柜", "before": "IN", "after": "ON"}])
         eff = inkwash_cli.evaluate_rewrite_effectiveness(fidelity_diff=diff_bad)
-        self.assertFalse(eff["effective"])
-        self.assertEqual(eff["grade"], "fidelity_degraded")
+        self.assertTrue(eff["effective"])
+        self.assertEqual(eff["grade"], "improved_with_fidelity_warnings")
+        self.assertIn("重点核查", eff["reason"])
 
-        # 1st-person POV drop
+        # Short 1st-person POV drop -> prominent warning, NOT whole-chapter hard reject
         fp_orig = "我推开木门走了进去，我又回头看了一眼院子。"
         fp_out = "林青推开木门走了进去，又回头看了一眼院子。"
         diff_fp = inkwash_cli.compute_fidelity_diff(fp_orig, fp_out)
         self.assertEqual(diff_fp["first_person_drop"], {"before": 2, "after": 0})
         eff_fp = inkwash_cli.evaluate_rewrite_effectiveness(fidelity_diff=diff_fp)
-        self.assertFalse(eff_fp["effective"])
+        self.assertTrue(eff_fp["effective"])
+        self.assertEqual(eff_fp["grade"], "improved_with_fidelity_warnings")
+
+        # Long 3rd-person chapter with 3 stray 「我」 does not false-fire first_person_drop
+        long_3rd = "林晚舟沿着石板路往渡口走去，雨丝细密。" * 120
+        diff_long = inkwash_cli.compute_fidelity_diff(
+            long_3rd + "不行，我得赶紧走，我没时间了，我真来不及了。",
+            long_3rd + "不行，得赶紧走，没时间了，真来不及了。",
+        )
+        self.assertIsNone(diff_long["first_person_drop"])
 
 
 class TransportMockTests(unittest.TestCase):

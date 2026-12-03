@@ -151,7 +151,28 @@ export function buildRewriteFeedbackNotes(params: {
     lines.push(`对白说话人重点核对段号：${spSpots}。`);
   }
   if (fidelityDiff?.summaryLines.length) {
-    lines.push(`保真差分雷达：${fidelityDiff.summaryLines.join('；')}。`);
+    const priorityLines: string[] = [];
+    const advisoryLines: string[] = [];
+    for (const line of fidelityDiff.summaryLines) {
+      if (
+        /引号结构破损|第一人称视角丢失|人称串位|新增粗口|方位极性翻转|段落粘连糊墙|专名\/人物消失/u.test(
+          line,
+        )
+      ) {
+        priorityLines.push(line);
+      } else {
+        advisoryLines.push(line);
+      }
+    }
+    if (priorityLines.length) {
+      lines.push(
+        `【⚠️ 重点核查项（已正常落盘，请仅局部定点核修、切勿整章丢弃或全篇重洗）】\n` +
+          priorityLines.map((l) => `  - ${l}`).join('\n'),
+      );
+    }
+    if (advisoryLines.length) {
+      lines.push(`保真差分参考提示：${advisoryLines.join('；')}。`);
+    }
   }
   if (residualHotspots.length) {
     const spots = residualHotspots
