@@ -44,6 +44,10 @@ export default defineConfig({
         target: process.env.GATEWAY_PROXY_TARGET ?? 'http://127.0.0.1:18391',
         changeOrigin: false,
       },
+      '/v1': {
+        target: process.env.GATEWAY_PROXY_TARGET ?? 'http://127.0.0.1:18391',
+        changeOrigin: false,
+      },
     },
   },
   preview: {
@@ -53,6 +57,10 @@ export default defineConfig({
     allowedHosts,
     proxy: {
       '/api': {
+        target: process.env.GATEWAY_PROXY_TARGET ?? 'http://127.0.0.1:18381',
+        changeOrigin: false,
+      },
+      '/v1': {
         target: process.env.GATEWAY_PROXY_TARGET ?? 'http://127.0.0.1:18381',
         changeOrigin: false,
       },
