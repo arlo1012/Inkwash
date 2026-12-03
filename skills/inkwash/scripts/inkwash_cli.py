@@ -143,6 +143,9 @@ def _env_dict_to_config(env: dict[str, str]) -> dict[str, Any]:
     target_val = env.get("INKWASH_TARGET_LEVEL")
     if target_val:
         cfg["target_level"] = target_val.strip()
+    model_val = env.get("INKWASH_MODEL_ID")
+    if model_val:
+        cfg["model_id"] = model_val.strip()
     lock_val = env.get("INKWASH_LOCK_FILE")
     if lock_val:
         cfg["lock_file"] = lock_val.strip()
@@ -1613,6 +1616,7 @@ class InkwashTransport:
         require_auth: bool = True,
         extra_headers: dict[str, str] | None = None,
         use_lock: bool = False,
+        allow_404: bool = False,
     ) -> tuple[int, dict[str, Any]]:
         url = f"{self.base_url}{path}"
         headers = {
@@ -1623,12 +1627,15 @@ class InkwashTransport:
         if body is not None:
             data_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        if self.transport == "direct" and require_auth:
-            if not self.secret_key:
-                raise RuntimeError(
-                    "direct 模式下未检测到 API Key；请在 config.json 配置 api_key_file 或设置 INKWASH_API_KEY。"
-                )
+        if self.secret_key:
             headers["Authorization"] = f"Bearer {self.secret_key}"
+        elif self.transport == "direct" and require_auth:
+            raise RuntimeError(
+                "direct 模式下未检测到 API Key；请在 config.json 配置 api_key_file 或设置 INKWASH_API_KEY。"
+            )
+        model_id = str(self.cfg.get("model_id") or "").strip()
+        if model_id:
+            headers["X-Inkwash-Model"] = model_id
         if extra_headers:
             headers.update(extra_headers)
 
@@ -1644,32 +1651,152 @@ class InkwashTransport:
             except urllib.error.HTTPError as err:
                 err_body = ""
                 try:
-                    err_body = err.read().decode("utf-8", errors="replace")[:400]
+                    err_body = err.read().decode("utf-8", errors="replace")[:800]
                 except Exception:
                     pass
                 safe_body = redact_secret(err_body, self.secret_key)
+                parsed_err: dict[str, Any] = {}
+                try:
+                    maybe = json.loads(err_body) if err_body.strip() else {}
+                    if isinstance(maybe, dict):
+                        parsed_err = maybe
+                except Exception:
+                    parsed_err = {}
+                if err.code == 404 and allow_404:
+                    return 404, parsed_err or {"error": safe_body}
                 if err.code == 428 and self.transport == "gateway":
                     return 428, {"error": safe_body, "code": "ANONYMOUS_SESSION_REQUIRED"}
+                if err.code == 503:
+                    err_code = str(parsed_err.get("code") or "")
+                    if err_code == "ENGINE_WARMING" or parsed_err.get("state") == "warming":
+                        retry_ms = parsed_err.get("retryAfterMs")
+                        if not isinstance(retry_ms, (int, float)):
+                            ra_hdr = err.headers.get("Retry-After") if err.headers else None
+                            retry_ms = int(float(ra_hdr) * 1000) if ra_hdr and ra_hdr.isdigit() else 3000
+                        return 503, {
+                            "code": "ENGINE_WARMING",
+                            "state": "warming",
+                            "retryAfterMs": int(retry_ms),
+                            "error": redact_secret(
+                                str(parsed_err.get("error") or safe_body), self.secret_key
+                            ),
+                        }
+                    if err_code == "ENGINE_COOLDOWN" or parsed_err.get("state") == "cooldown_error":
+                        retry_ms = parsed_err.get("retryAfterMs")
+                        retry_hint = (
+                            f"（约 {max(1, int(round(float(retry_ms) / 1000.0)))}s 后可重试）"
+                            if isinstance(retry_ms, (int, float))
+                            else ""
+                        )
+                        msg = redact_secret(
+                            str(parsed_err.get("error") or "引擎健康检测失败，冷却退避中"),
+                            self.secret_key,
+                        )
+                        raise RuntimeError(f"引擎冷却退避中{retry_hint}: {msg}") from None
                 raise RuntimeError(f"HTTP {err.code} 调用 {path} 失败: {safe_body}") from None
             except urllib.error.URLError as err:
                 safe_reason = redact_secret(str(err.reason), self.secret_key)
                 raise RuntimeError(f"无法连接 Inkwash 服务 ({path}): {safe_reason}") from None
 
-    def health(self) -> dict[str, Any]:
+    def _probe_health(self, *, async_probe: bool = False) -> dict[str, Any]:
         timeout = float(self.timeouts.get("health", 210))
+        qs = "?async=true" if async_probe else ""
         if self.transport == "gateway":
-            _, data = self._request_json("GET", "/api/inkwash/health", timeout_sec=timeout, require_auth=False)
+            _, data = self._request_json(
+                "GET", f"/api/inkwash/health{qs}", timeout_sec=timeout, require_auth=False
+            )
             return data
-        _, data = self._request_json("GET", "/health", timeout_sec=timeout, require_auth=False)
-        return {
-            "ok": data.get("status") == "ok",
-            "status": "ready" if data.get("status") == "ok" else str(data.get("status", "unknown")),
-            "service": {
+        status_code, data = self._request_json(
+            "GET", f"/health{qs}", timeout_sec=timeout, require_auth=False, allow_404=True
+        )
+        if status_code == 404:
+            status_code, data = self._request_json(
+                "GET", f"/v1/health{qs}", timeout_sec=timeout, require_auth=True
+            )
+        if status_code == 503 and data.get("code") == "ENGINE_WARMING":
+            return {
+                "ok": True,
+                "status": "initializing",
+                "state": "warming",
+                "retryAfterMs": data.get("retryAfterMs", 3000),
+            }
+        raw_status = str(data.get("status", "unknown"))
+        is_ready = raw_status in ("ok", "ready") or data.get("state") == "warm"
+        res: dict[str, Any] = {
+            "ok": bool(data.get("ok")) or is_ready,
+            "status": "ready" if is_ready else raw_status,
+            "service": data.get("service")
+            if isinstance(data.get("service"), dict)
+            else {
                 k: data.get(k)
                 for k in ("version", "run_name", "rewriter", "detector", "gpu", "boot_sec")
                 if data.get(k) is not None
             },
         }
+        for k in ("state", "retryAfterMs", "warmExpiresAt", "cached"):
+            if data.get(k) is not None:
+                res[k] = data.get(k)
+        return res
+
+    def _wait_for_engine_ready(
+        self, *, max_wait_sec: float, initial_retry_after_ms: int = 3000
+    ) -> None:
+        deadline = time.monotonic() + max(1.0, max_wait_sec)
+        wait_ms = max(20, min(int(initial_retry_after_ms or 3000), 10000))
+        print(
+            f"[inkwash] 引擎冷却唤醒中，等待健康检测就绪（最长等待 {int(max_wait_sec)}s）...",
+            file=sys.stderr,
+        )
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("等待引擎冷却唤醒超时，请稍后重试或运行 health 检查节点状态。")
+            time.sleep(min(wait_ms / 1000.0, remaining))
+            probe = self._probe_health(async_probe=True)
+            state = str(probe.get("state") or "")
+            status = str(probe.get("status") or "")
+            if state == "warm" or status in ("ready", "ok"):
+                return
+            next_ms = probe.get("retryAfterMs")
+            if isinstance(next_ms, (int, float)) and next_ms > 0:
+                wait_ms = max(20, min(int(next_ms), 10000))
+
+    def _request_with_warmup_retry(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: dict[str, Any] | None = None,
+        timeout_sec: float = 210.0,
+        require_auth: bool = True,
+        use_lock: bool = False,
+        max_warmup_retries: int = 2,
+    ) -> tuple[int, dict[str, Any]]:
+        max_wait = float(self.timeouts.get("health", 210))
+        for attempt in range(max_warmup_retries + 1):
+            status, resp = self._request_json(
+                method,
+                path,
+                body=body,
+                timeout_sec=timeout_sec,
+                require_auth=require_auth,
+                use_lock=use_lock,
+            )
+            if status == 503 and resp.get("code") == "ENGINE_WARMING":
+                if attempt >= max_warmup_retries:
+                    raise RuntimeError(
+                        f"引擎仍在唤醒中，已达最大重试次数: {resp.get('error') or 'ENGINE_WARMING'}"
+                    )
+                self._wait_for_engine_ready(
+                    max_wait_sec=max_wait,
+                    initial_retry_after_ms=int(resp.get("retryAfterMs") or 3000),
+                )
+                continue
+            return status, resp
+        raise RuntimeError(f"调用 {path} 失败：超过最大唤醒重试次数")
+
+    def health(self) -> dict[str, Any]:
+        return self._probe_health(async_probe=False)
 
     def scan(self, text: str) -> dict[str, Any]:
         timeout = float(self.timeouts.get("scan", 210))
@@ -1683,11 +1810,11 @@ class InkwashTransport:
             "temp": float(sp.get("temp", 0.9)),
         }
         if self.transport == "gateway":
-            _, resp = self._request_json(
+            _, resp = self._request_with_warmup_retry(
                 "POST", "/api/inkwash/scan", body=payload, timeout_sec=timeout, require_auth=False
             )
             return resp.get("data", resp)
-        _, resp = self._request_json(
+        _, resp = self._request_with_warmup_retry(
             "POST", "/v1/jev/scan", body=payload, timeout_sec=timeout, use_lock=True
         )
         return resp
@@ -1706,11 +1833,15 @@ class InkwashTransport:
             "return_jev_scores": True,
         }
         if self.transport == "gateway":
-            _, resp = self._request_json(
-                "POST", "/api/inkwash/surgical-batch", body=payload, timeout_sec=timeout, require_auth=False
+            _, resp = self._request_with_warmup_retry(
+                "POST",
+                "/api/inkwash/surgical-batch",
+                body=payload,
+                timeout_sec=timeout,
+                require_auth=False,
             )
             return resp.get("data", resp)
-        _, resp = self._request_json(
+        _, resp = self._request_with_warmup_retry(
             "POST", "/v1/rewrite/surgical-batch", body=payload, timeout_sec=timeout, use_lock=True
         )
         return resp
@@ -1739,13 +1870,17 @@ class InkwashTransport:
             "preserve_frontmatter": False,
         }
         if self.transport == "gateway":
-            status, job = self._request_json(
+            status, job = self._request_with_warmup_retry(
                 "POST", "/api/inkwash/jobs/rewrite", body=payload, timeout_sec=30.0, require_auth=False
             )
             if status == 428:
                 # Gateway issued actor cookie on 428; retry once with cookie.
-                _, job = self._request_json(
-                    "POST", "/api/inkwash/jobs/rewrite", body=payload, timeout_sec=30.0, require_auth=False
+                _, job = self._request_with_warmup_retry(
+                    "POST",
+                    "/api/inkwash/jobs/rewrite",
+                    body=payload,
+                    timeout_sec=30.0,
+                    require_auth=False,
                 )
             job_id = job.get("jobId")
             if not job_id or not isinstance(job_id, str):
@@ -1764,7 +1899,7 @@ class InkwashTransport:
                 time.sleep(2.0)
             raise RuntimeError("Gateway 整章改写轮询超时")
 
-        _, resp = self._request_json(
+        _, resp = self._request_with_warmup_retry(
             "POST", "/v1/rewrite", body=payload, timeout_sec=timeout, use_lock=True
         )
         return resp

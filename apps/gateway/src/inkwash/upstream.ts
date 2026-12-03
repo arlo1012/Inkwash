@@ -149,12 +149,21 @@ export function extractUpstreamUsage(raw: unknown): UpstreamUsage | undefined {
   return undefined;
 }
 
+export interface UpstreamClientProtocolOptions {
+  healthPath?: string;
+  authHeader?: string;
+  authScheme?: string;
+}
+
 export class InkwashUpstreamClient {
   private inFlightHealth: Promise<GatewayHealthResponse> | null = null;
   private readonly fetchImpl: typeof fetch;
   private readonly hasCustomFetch: boolean;
   private readonly authMode: ModelAuthMode;
   private readonly dnsLookup?: UpstreamDnsLookup;
+  private readonly healthPath: string;
+  private readonly authHeader: string;
+  private readonly authScheme: string;
 
   constructor(
     private readonly config: GatewayConfig['inkwash'],
@@ -163,11 +172,15 @@ export class InkwashUpstreamClient {
     private readonly logger?: UpstreamLogger,
     authMode: ModelAuthMode = 'default',
     dnsLookup?: UpstreamDnsLookup,
+    protocol?: UpstreamClientProtocolOptions,
   ) {
     this.fetchImpl = fetchImpl ?? fetch;
     this.hasCustomFetch = Boolean(fetchImpl);
     this.authMode = authMode;
     this.dnsLookup = dnsLookup;
+    this.healthPath = protocol?.healthPath?.trim() || '/health';
+    this.authHeader = protocol?.authHeader?.trim() || 'Authorization';
+    this.authScheme = protocol?.authScheme !== undefined ? protocol.authScheme.trim() : 'Bearer';
   }
 
   get isConfigured(): boolean {
@@ -242,7 +255,9 @@ export class InkwashUpstreamClient {
     const baseUrl = new URL(`${this.config.upstreamBaseUrl}${path}`);
     const apiKey = options.requireAuth ? this.requireApiKey() : null;
     const baseHeaders: Record<string, string> = { Accept: 'application/json' };
-    if (apiKey) baseHeaders.Authorization = `Bearer ${apiKey}`;
+    if (apiKey) {
+      baseHeaders[this.authHeader] = this.authScheme ? `${this.authScheme} ${apiKey}` : apiKey;
+    }
 
     const timeoutSignal = AbortSignal.timeout(options.timeoutMs);
     const combinedSignal = options.signal
@@ -419,38 +434,44 @@ export class InkwashUpstreamClient {
     return { data, elapsedMs };
   }
 
+  async probeHealth(healthPath = this.healthPath): Promise<GatewayHealthResponse> {
+    this.requireApiKey();
+    const resolvedPath = healthPath.trim() || '/health';
+    const requireAuth = resolvedPath.startsWith('/v1/') && this.authMode !== 'none';
+    const { data } = await this.requestJson(resolvedPath, {
+      method: 'GET',
+      requireAuth,
+      timeoutMs: 300_000,
+    });
+    const serviceObj =
+      data && typeof data === 'object' && !Array.isArray(data)
+        ? (data as Record<string, unknown>)
+        : null;
+    const pickStr = (key: string): string | undefined => {
+      const val = serviceObj?.[key];
+      return typeof val === 'string' && val.trim() ? val.trim().slice(0, 120) : undefined;
+    };
+    const serviceMeta = {
+      ...(pickStr('version') ? { version: pickStr('version') } : {}),
+      ...(pickStr('run_name') ? { runName: pickStr('run_name') } : {}),
+      ...(pickStr('rewriter') ? { rewriter: pickStr('rewriter') } : {}),
+      ...(pickStr('detector') ? { detector: pickStr('detector') } : {}),
+    };
+    const isOk = serviceObj?.status === 'ok' || serviceObj?.ok === true;
+    return {
+      ok: isOk,
+      status: 'ready' as const,
+      configured: this.isConfigured,
+      ...(Object.keys(serviceMeta).length ? { service: serviceMeta } : {}),
+    };
+  }
+
   async health(asyncTrigger: boolean, actorId = 'health'): Promise<GatewayHealthResponse> {
     this.requireApiKey();
     if (!this.inFlightHealth) {
       const pending = this.queue.enqueue(
         `health_${randomUUID()}`,
-        async () => {
-          const { data } = await this.requestJson('/health', {
-            method: 'GET',
-            requireAuth: false,
-            timeoutMs: 300_000,
-          });
-          const serviceObj =
-            data && typeof data === 'object' && !Array.isArray(data)
-              ? (data as Record<string, unknown>)
-              : null;
-          const pickStr = (key: string): string | undefined => {
-            const val = serviceObj?.[key];
-            return typeof val === 'string' && val.trim() ? val.trim().slice(0, 120) : undefined;
-          };
-          const serviceMeta = {
-            ...(pickStr('version') ? { version: pickStr('version') } : {}),
-            ...(pickStr('run_name') ? { runName: pickStr('run_name') } : {}),
-            ...(pickStr('rewriter') ? { rewriter: pickStr('rewriter') } : {}),
-            ...(pickStr('detector') ? { detector: pickStr('detector') } : {}),
-          };
-          return {
-            ok: serviceObj?.status === 'ok',
-            status: 'ready' as const,
-            configured: this.isConfigured,
-            ...(Object.keys(serviceMeta).length ? { service: serviceMeta } : {}),
-          };
-        },
+        async () => this.probeHealth(this.healthPath),
         { actorId },
       );
       this.inFlightHealth = pending;

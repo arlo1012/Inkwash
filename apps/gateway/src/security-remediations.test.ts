@@ -48,6 +48,7 @@ describe('Gateway security & reliability remediations (SEC-01..SEC-12, BUG-01, B
     const devConfig = loadGatewayConfig({
       NODE_ENV: 'development',
       AUTH_REQUIRED: 'false',
+      AUTH_PASSCODE: 'dev-owner-pass',
       PUBLIC_BASE_URL: 'http://localhost:18380',
       ALLOWED_ORIGINS: 'http://localhost:18380',
       SESSION_SECRET: SECRET_A,
@@ -137,6 +138,7 @@ describe('Gateway security & reliability remediations (SEC-01..SEC-12, BUG-01, B
       INKWASH_UPSTREAM_BASE_URL: 'https://boot-upstream.example.test',
       INKWASH_API_KEY: 'boot-master-key',
       INKWASH_MODEL_KEYS_DIR: allowedDir,
+      INKWASH_WARM_TTL_SEC: '0',
     });
     const app = await buildGatewayApp({
       config,
@@ -215,6 +217,7 @@ describe('Gateway security & reliability remediations (SEC-01..SEC-12, BUG-01, B
           upstreamBaseUrl: 'https://safe-node.example.org',
           authMode: 'file',
           apiKeyRef: 'custom.key',
+          warmTtlSec: 0,
         },
       });
       expect(goodFileModel.statusCode).toBe(200);
@@ -272,6 +275,7 @@ describe('Gateway security & reliability remediations (SEC-01..SEC-12, BUG-01, B
           name: 'Rebind Model',
           upstreamBaseUrl: 'https://rebind-imds.example.org',
           authMode: 'none',
+          warmTtlSec: 0,
         },
       });
       const dnsBlocked = await app.inject({
@@ -438,6 +442,7 @@ describe('Gateway security & reliability remediations (SEC-01..SEC-12, BUG-01, B
       ADMIN_USERS: 'google:admin1',
       INKWASH_UPSTREAM_BASE_URL: 'https://engine.example.test',
       INKWASH_API_KEY: 'key',
+      INKWASH_WARM_TTL_SEC: '0',
     });
     const app = await buildGatewayApp({ config, inkwashFetch, logger: false });
     const adminHeaders = {
@@ -594,6 +599,7 @@ describe('Gateway security & reliability remediations (SEC-01..SEC-12, BUG-01, B
       ADMIN_USERS: 'google:admin1',
       INKWASH_UPSTREAM_BASE_URL: 'https://engine.example.test',
       INKWASH_API_KEY: 'key',
+      INKWASH_WARM_TTL_SEC: '0',
     });
     const app = await buildGatewayApp({ config, inkwashFetch, logger: false });
     const adminHeaders = {
@@ -627,6 +633,7 @@ describe('Gateway security & reliability remediations (SEC-01..SEC-12, BUG-01, B
           authMode: 'inline',
           inlineApiKey: 'k2',
           minChargeCredits: 10,
+          warmTtlSec: 0,
         },
       });
       await app.inject({
@@ -640,6 +647,7 @@ describe('Gateway security & reliability remediations (SEC-01..SEC-12, BUG-01, B
           isDefault: true,
           maxConcurrency: 4,
           minChargeCredits: 10,
+          warmTtlSec: 0,
         },
       });
 
@@ -733,6 +741,7 @@ describe('Gateway security & reliability remediations (SEC-01..SEC-12, BUG-01, B
       ADMIN_USERS: 'google:admin1',
       INKWASH_UPSTREAM_BASE_URL: 'https://engine.example.test',
       INKWASH_API_KEY: 'key',
+      INKWASH_WARM_TTL_SEC: '0',
     });
     const inkwashFetch = vi.fn((input: string | URL) => {
       if (String(input).endsWith('/v1/rewrite/surgical')) {

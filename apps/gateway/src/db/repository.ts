@@ -17,6 +17,7 @@ import {
   type CreditsPolicySettings,
   type CreditsSummary,
   type EngineOperation,
+  type ModelHealthStatus,
   type PublicModelInfo,
   type SensitiveWordCategory,
   type SensitiveWordCreate,
@@ -27,6 +28,8 @@ import {
   type SensitiveWordStats,
   type SensitiveWordUpdate,
   type TokenSource,
+  type UserApiKeyItem,
+  type UserApiKeyStatus,
   type UserRole,
   type UserStatus,
 } from '@inkwash/core';
@@ -196,6 +199,29 @@ export interface UserFilter {
   offset?: number;
 }
 
+export interface ApiKeyFilter {
+  query?: string;
+  userId?: string;
+  status?: UserApiKeyStatus;
+  limit?: number;
+  offset?: number;
+}
+
+export interface ApiKeyCreateInput {
+  id: string;
+  userId: string;
+  name: string;
+  keyPrefix: string;
+  keyHash: string;
+  expiresAt: string | null;
+  maxActiveKeys: number;
+}
+
+export interface ApiKeyAuthRecord {
+  apiKeyId: string;
+  user: UserRecord;
+}
+
 export interface PagedResult<T> {
   items: T[];
   total: number;
@@ -260,7 +286,10 @@ export function toPublicModelInfo(model: DbModelRecord): PublicModelInfo {
   };
 }
 
-export function toAdminModelConfig(model: DbModelRecord): AdminModelConfig {
+export function toAdminModelConfig(
+  model: DbModelRecord,
+  healthLockState?: ModelHealthStatus,
+): AdminModelConfig {
   return {
     id: model.id,
     name: model.name,
@@ -283,6 +312,13 @@ export function toAdminModelConfig(model: DbModelRecord): AdminModelConfig {
     scanTimeoutMs: model.scanTimeoutMs,
     surgicalTimeoutMs: model.surgicalTimeoutMs,
     rewriteTimeoutMs: model.rewriteTimeoutMs,
+    warmTtlSec: model.warmTtlSec,
+    healthCooldownSec: model.healthCooldownSec,
+    healthPath: model.healthPath,
+    authHeader: model.authHeader,
+    authScheme: model.authScheme,
+    notes: model.notes,
+    ...(healthLockState ? { healthLockState } : {}),
     createdAt: model.createdAt,
     updatedAt: model.updatedAt,
   };
@@ -303,6 +339,17 @@ export interface GatewayRepository {
   getUserById(userId: string): Promise<UserRecord | null>;
   listUsers(filter?: UserFilter): Promise<PagedResult<AdminUserItem>>;
   updateUser(userId: string, patch: { role?: UserRole; status?: UserStatus }): Promise<UserRecord>;
+  hasActiveAdminForProviders(
+    providers: readonly string[],
+    adminAllowSet?: ReadonlySet<string>,
+  ): Promise<boolean>;
+
+  listUserApiKeys(userId: string): Promise<UserApiKeyItem[]>;
+  createUserApiKey(input: ApiKeyCreateInput): Promise<UserApiKeyItem>;
+  revokeUserApiKey(keyId: string, ownerUserId?: string): Promise<boolean>;
+  listAdminApiKeys(filter?: ApiKeyFilter): Promise<PagedResult<UserApiKeyItem>>;
+  findActiveApiKeyByHash(keyHash: string): Promise<ApiKeyAuthRecord | null>;
+  touchApiKeyLastUsed(keyId: string): Promise<void>;
 
   getAccountSummary(userId: string): Promise<CreditsSummary | null>;
   performDailyCheckin(userId: string): Promise<CheckinResponse>;

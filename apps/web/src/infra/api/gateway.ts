@@ -1,6 +1,7 @@
 import {
   AccountOverviewSchema,
   AdminModelConfigSchema,
+  AdminModelHealthTestResultSchema,
   AdminOverviewSchema,
   AdminSystemConfigSchema,
   AdminUserItemSchema,
@@ -21,8 +22,11 @@ import {
   SensitiveWordPolicySchema,
   SensitiveWordStatsSchema,
   UsageBillingSummarySchema,
+  UserApiKeyCreatedResponseSchema,
+  UserApiKeyItemSchema,
   type AccountOverview,
   type AdminModelConfig,
+  type AdminModelHealthTestResult,
   type AdminModelUpsert,
   type AdminOverview,
   type AdminSystemConfig,
@@ -52,6 +56,9 @@ import {
   type SensitiveWordStats,
   type SensitiveWordUpdate,
   type UsageBillingSummary,
+  type UserApiKeyCreate,
+  type UserApiKeyCreatedResponse,
+  type UserApiKeyItem,
   type UserRole,
   type UserStatus,
 } from '@inkwash/core';
@@ -60,12 +67,21 @@ import { z } from 'zod';
 export class GatewayApiError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly retryAfterMs?: number;
+  readonly state?: string;
 
-  constructor(message: string, status: number, code: string) {
+  constructor(
+    message: string,
+    status: number,
+    code: string,
+    meta?: { retryAfterMs?: number; state?: string },
+  ) {
     super(message);
     this.name = 'GatewayApiError';
     this.status = status;
     this.code = code;
+    this.retryAfterMs = meta?.retryAfterMs;
+    this.state = meta?.state;
   }
 }
 
@@ -115,7 +131,12 @@ async function requestGateway<T>(
   if (!res.ok) {
     const errObj =
       parsedJson && typeof parsedJson === 'object'
-        ? (parsedJson as { error?: string; code?: string })
+        ? (parsedJson as {
+            error?: string;
+            code?: string;
+            retryAfterMs?: number;
+            state?: string;
+          })
         : {};
     // The gateway issues an anonymous caller cookie on first use; retry once with it.
     if (res.status === 428 && errObj.code === 'ANONYMOUS_SESSION_REQUIRED' && !retried) {
@@ -125,6 +146,10 @@ async function requestGateway<T>(
       errObj.error ?? `服务响应异常 (${res.status})`,
       res.status,
       errObj.code ?? `HTTP_${res.status}`,
+      {
+        retryAfterMs: typeof errObj.retryAfterMs === 'number' ? errObj.retryAfterMs : undefined,
+        state: typeof errObj.state === 'string' ? errObj.state : undefined,
+      },
     );
   }
 
@@ -172,6 +197,37 @@ export function fetchInkwashHealth(
   return requestGateway(`/api/inkwash/health${qs ? `?${qs}` : ''}`, GatewayHealthResponseSchema, {
     signal,
   });
+}
+
+/**
+ * Polls `/api/inkwash/health?async=true` until the target model transitions to `ready`
+ * or a bounded timeout / abort / cooldown error occurs.
+ */
+export async function waitForEngineReady(options?: {
+  modelId?: string;
+  signal?: AbortSignal;
+  initialDelayMs?: number;
+  maxWaitMs?: number;
+}): Promise<GatewayHealthResponse> {
+  const signal = options?.signal;
+  const maxWaitMs = Math.max(5_000, options?.maxWaitMs ?? 180_000);
+  const startedAt = Date.now();
+  let nextDelayMs = Math.max(500, Math.min(10_000, options?.initialDelayMs ?? 3000));
+
+  while (Date.now() - startedAt < maxWaitMs) {
+    await delay(nextDelayMs, signal);
+    const res = await fetchInkwashHealth(true, signal, options?.modelId);
+    if (res.ok && res.status === 'ready') {
+      return res;
+    }
+    nextDelayMs = Math.max(1000, Math.min(10_000, res.retryAfterMs ?? 3000));
+  }
+
+  throw new GatewayApiError(
+    '引擎唤醒等待超时，请稍后再试或联系管理员检查节点状态',
+    503,
+    'ENGINE_WARMING_TIMEOUT',
+  );
 }
 
 const ScanEnvelopeSchema = z.object({
@@ -461,6 +517,67 @@ export function testAdminModel(id: string): Promise<GatewayHealthResponse> {
     `/api/admin/models/${encodeURIComponent(id)}/test`,
     GatewayHealthResponseSchema,
     { method: 'POST' },
+  );
+}
+
+export function healthTestAdminModel(id: string): Promise<AdminModelHealthTestResult> {
+  return requestGateway(
+    `/api/admin/models/${encodeURIComponent(id)}/health-test`,
+    AdminModelHealthTestResultSchema,
+    { method: 'POST' },
+  );
+}
+
+export function fetchAccountApiKeys(signal?: AbortSignal): Promise<{ items: UserApiKeyItem[] }> {
+  return requestGateway(
+    '/api/account/api-keys',
+    z.object({ items: z.array(UserApiKeyItemSchema) }),
+    { signal },
+  );
+}
+
+export function createAccountApiKey(payload: UserApiKeyCreate): Promise<UserApiKeyCreatedResponse> {
+  return requestGateway('/api/account/api-keys', UserApiKeyCreatedResponseSchema, {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function revokeAccountApiKey(id: string): Promise<{ ok: boolean }> {
+  return requestGateway(
+    `/api/account/api-keys/${encodeURIComponent(id)}`,
+    z.object({ ok: z.boolean() }),
+    { method: 'DELETE' },
+  );
+}
+
+export function fetchAdminApiKeys(params?: {
+  query?: string;
+  userId?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+  signal?: AbortSignal;
+}): Promise<{ items: UserApiKeyItem[]; total: number }> {
+  const qs = new URLSearchParams();
+  if (params?.query) qs.set('query', params.query);
+  if (params?.userId) qs.set('userId', params.userId);
+  if (params?.status && params.status !== 'all') qs.set('status', params.status);
+  if (params?.limit !== undefined) qs.set('limit', String(params.limit));
+  if (params?.offset !== undefined) qs.set('offset', String(params.offset));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return requestGateway(
+    `/api/admin/api-keys${suffix}`,
+    z.object({ items: z.array(UserApiKeyItemSchema), total: z.number().int() }),
+    { signal: params?.signal },
+  );
+}
+
+export function revokeAdminApiKey(id: string): Promise<{ ok: boolean }> {
+  return requestGateway(
+    `/api/admin/api-keys/${encodeURIComponent(id)}`,
+    z.object({ ok: z.boolean() }),
+    { method: 'DELETE' },
   );
 }
 

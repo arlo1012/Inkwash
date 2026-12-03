@@ -14,6 +14,7 @@ import { registerAccountRoutes } from './routes/account.js';
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerInkwashRoutes } from './routes/inkwash.js';
+import { registerV1Routes } from './routes/v1.js';
 import { RuntimeConfigManager } from './runtime-config.js';
 import {
   enforceRateLimit,
@@ -116,7 +117,7 @@ export async function buildGatewayApp(options: BuildGatewayOptions): Promise<Fas
   await runtimeConfig.init();
 
   const statusGuard = new UserStatusGuard(repository);
-  registerSecurityHooks(app, () => runtimeConfig.current(), statusGuard);
+  registerSecurityHooks(app, () => runtimeConfig.current(), statusGuard, repository);
 
   const limiter = new SlidingWindowLimiter();
   const router = new ModelRouter(
@@ -213,6 +214,7 @@ export async function buildGatewayApp(options: BuildGatewayOptions): Promise<Fas
     statusGuard,
   );
   registerInkwashRoutes(app, runtimeConfig, limiter, router, jobs, repository, sensitiveWordCache);
+  registerV1Routes(app, runtimeConfig, limiter, router, repository, sensitiveWordCache);
 
   return app;
 }

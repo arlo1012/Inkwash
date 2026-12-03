@@ -4,6 +4,7 @@ import {
   CreditCardIcon,
   DocumentTextIcon,
   GiftIcon,
+  KeyIcon,
   ShieldCheckIcon,
   UserCircleIcon,
 } from '@heroicons/react/24/outline';
@@ -155,6 +156,12 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
                 icon={DocumentTextIcon}
                 isSelected={activeView === 'calls'}
                 onClick={() => onSelectPersonalView('calls')}
+              />
+              <SideNavItem
+                label="API 密钥"
+                icon={KeyIcon}
+                isSelected={activeView === 'api-keys'}
+                onClick={() => onSelectPersonalView('api-keys')}
               />
             </SideNavSection>
           )}

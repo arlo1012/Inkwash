@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AuthProviderIdSchema } from './auth.js';
 import {
   CreditsSummarySchema,
+  ModelHealthLockStateSchema,
   ModelIdSchema,
   PublicModelInfoSchema,
   TokenSourceSchema,
@@ -143,6 +144,10 @@ export const GatewayHealthResponseSchema = z.object({
   ok: z.boolean(),
   status: z.enum(['ready', 'initializing']).default('ready'),
   configured: z.boolean().default(false),
+  state: ModelHealthLockStateSchema.optional(),
+  retryAfterMs: z.number().int().min(0).optional(),
+  warmExpiresAt: z.string().nullable().optional(),
+  cached: z.boolean().optional(),
   service: GatewayHealthServiceMetaSchema.optional(),
 });
 export type GatewayHealthResponse = z.infer<typeof GatewayHealthResponseSchema>;

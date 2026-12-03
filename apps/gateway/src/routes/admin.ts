@@ -13,6 +13,7 @@ import {
   SensitiveWordPolicySchema,
   SensitiveWordSeveritySchema,
   SensitiveWordUpdateSchema,
+  UserApiKeyStatusSchema,
   UserRoleSchema,
   UserStatusSchema,
   type AdminModelUpsert,
@@ -87,6 +88,14 @@ const SensitiveWordTestBodySchema = z.object({
   text: z.string().min(1).max(60000),
 });
 
+const AdminApiKeysQuerySchema = z.object({
+  query: z.string().max(120).optional(),
+  userId: z.string().max(120).optional(),
+  status: UserApiKeyStatusSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  offset: z.coerce.number().int().min(0).max(100000).default(0),
+});
+
 export function registerAdminRoutes(
   app: FastifyInstance,
   runtimeConfig: RuntimeConfigManager,
@@ -101,6 +110,13 @@ export function registerAdminRoutes(
     reply: FastifyReply,
   ): Promise<{ id: string } | null> => {
     const config = runtimeConfig.current();
+    if (req.authMethod === 'api_key') {
+      void reply.code(403).send({
+        error: 'API 密钥无权访问管理后台，请使用网页会话登录',
+        code: 'API_KEY_SCOPE_DENIED',
+      });
+      return null;
+    }
     if (!req.authUser) {
       void reply.code(401).send({ error: '请先登录管理员账号', code: 'AUTH_REQUIRED' });
       return null;
@@ -175,7 +191,9 @@ export function registerAdminRoutes(
     if (!(await requireAdmin(req, reply))) return;
     try {
       const models = await repository.listModels(true);
-      return { items: models.map(toAdminModelConfig) };
+      return {
+        items: models.map((m) => toAdminModelConfig(m, modelRouter.getHealthStatus(m))),
+      };
     } catch (err) {
       return handleRepoError(err, reply);
     }
@@ -210,7 +228,7 @@ export function registerAdminRoutes(
     try {
       const saved = await repository.upsertModel(parsed.data.id, parsed.data, encrypted);
       modelRouter.invalidate(saved.id);
-      return toAdminModelConfig(saved);
+      return toAdminModelConfig(saved, modelRouter.getHealthStatus(saved));
     } catch (err) {
       return handleRepoError(err, reply);
     }
@@ -243,7 +261,7 @@ export function registerAdminRoutes(
     try {
       const saved = await repository.upsertModel(validId.data, parsed.data, encrypted);
       modelRouter.invalidate(saved.id);
-      return toAdminModelConfig(saved);
+      return toAdminModelConfig(saved, modelRouter.getHealthStatus(saved));
     } catch (err) {
       return handleRepoError(err, reply);
     }
@@ -269,7 +287,52 @@ export function registerAdminRoutes(
     const { id } = req.params as { id: string };
     try {
       const runner = await modelRouter.resolve(id, { allowDisabled: true });
-      return await runner.client.health(false, `admin:${admin.id}`);
+      return await modelRouter.healthCoordinator.checkHealth(runner.model, runner.client, {
+        asyncTrigger: false,
+        force: true,
+      });
+    } catch (err) {
+      return handleRepoError(err, reply);
+    }
+  });
+
+  app.post('/api/admin/models/:id/health-test', async (req, reply) => {
+    if (!enforceRateLimit(limiter, req, reply, 'admin', 20)) return;
+    const admin = await requireAdmin(req, reply);
+    if (!admin) return;
+    const { id } = req.params as { id: string };
+    try {
+      const runner = await modelRouter.resolve(id, { allowDisabled: true });
+      return await modelRouter.healthCoordinator.runAdminHealthTest(runner.model, runner.client);
+    } catch (err) {
+      return handleRepoError(err, reply);
+    }
+  });
+
+  app.get('/api/admin/api-keys', async (req, reply) => {
+    if (!enforceRateLimit(limiter, req, reply, 'admin', 60)) return;
+    if (!(await requireAdmin(req, reply))) return;
+    const q = AdminApiKeysQuerySchema.safeParse(req.query);
+    if (!q.success) {
+      return reply.code(400).send({ error: 'API 密钥查询参数无效', code: 'VALIDATION_ERROR' });
+    }
+    try {
+      return await repository.listAdminApiKeys(q.data);
+    } catch (err) {
+      return handleRepoError(err, reply);
+    }
+  });
+
+  app.delete('/api/admin/api-keys/:id', async (req, reply) => {
+    if (!enforceRateLimit(limiter, req, reply, 'admin', 30)) return;
+    if (!(await requireAdmin(req, reply))) return;
+    const { id } = req.params as { id: string };
+    try {
+      const revoked = await repository.revokeUserApiKey(id);
+      if (!revoked) {
+        return reply.code(404).send({ error: 'API 密钥不存在', code: 'API_KEY_NOT_FOUND' });
+      }
+      return { ok: true };
     } catch (err) {
       return handleRepoError(err, reply);
     }

@@ -26,6 +26,7 @@ import {
   requestInkwashScan,
   requestInkwashSurgicalBatch,
   runAndPollInkwashRewriteJob,
+  waitForEngineReady,
 } from '../../../infra/api/gateway';
 import { loadDocumentVcsDetailed } from '../../../infra/storage/db';
 
@@ -43,9 +44,10 @@ export interface InkwashActionResult {
   forkedBranch?: string;
 }
 
-type BusyKind = 'scan' | 'patch' | 'rewrite';
+type BusyKind = 'warming' | 'scan' | 'patch' | 'rewrite';
 
 const BUSY_LABELS: Record<BusyKind, string> = {
+  warming: '引擎冷却唤醒中',
   scan: '正在体检全文',
   patch: '引擎正在定点精修所选段落',
   rewrite: '引擎正在整章精修',
@@ -107,6 +109,7 @@ export function useInkwashActions(params: {
   authRequired?: boolean;
   isAuthenticated?: boolean;
   onRequireLogin?: () => void;
+  onNotice?: (message: string, uniqueId?: string) => void;
   onBillingChanged?: () => void;
 }) {
   const {
@@ -118,6 +121,7 @@ export function useInkwashActions(params: {
     authRequired = false,
     isAuthenticated = true,
     onRequireLogin,
+    onNotice,
     onBillingChanged,
   } = params;
   const [busy, setBusy] = useState<BusyKind[]>([]);
@@ -136,9 +140,59 @@ export function useInkwashActions(params: {
       if (err instanceof GatewayApiError && err.status === 401) {
         onRequireLogin?.();
       }
+      if (err instanceof GatewayApiError && err.status === 503 && err.code === 'ENGINE_COOLDOWN') {
+        const waitSec = err.retryAfterMs ? Math.max(1, Math.ceil(err.retryAfterMs / 1000)) : 20;
+        throw new GatewayApiError(
+          `引擎健康检测失败，冷却退避中，请约 ${waitSec} 秒后重试`,
+          503,
+          'ENGINE_COOLDOWN',
+          { retryAfterMs: err.retryAfterMs, state: err.state },
+        );
+      }
       throw err;
     },
     [onRequireLogin],
+  );
+
+  // A12: a counter of running operations instead of one shared boolean.
+  const track = useCallback(async <T>(kind: BusyKind, fn: () => Promise<T>): Promise<T> => {
+    busyRef.current = [...busyRef.current, kind];
+    setBusy(busyRef.current);
+    try {
+      return await fn();
+    } finally {
+      const idx = busyRef.current.indexOf(kind);
+      busyRef.current = busyRef.current.filter((_, i) => i !== idx);
+      setBusy(busyRef.current);
+    }
+  }, []);
+
+  /**
+   * Executes an engine call and, if the gateway replies with `503 ENGINE_WARMING`,
+   * waits for the single-flight health check via `/api/inkwash/health?async=true`
+   * and retries once automatically.
+   */
+  const runWithWarmupRetry = useCallback(
+    async <T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
+      try {
+        return await fn();
+      } catch (err) {
+        if (err instanceof GatewayApiError && err.status === 503 && err.code === 'ENGINE_WARMING') {
+          onNotice?.('引擎冷却唤醒中，正在等待健康检测就绪…', 'engine-warming');
+          await track('warming', () =>
+            waitForEngineReady({
+              modelId: selectedModelId,
+              signal,
+              initialDelayMs: err.retryAfterMs ?? 3000,
+            }),
+          );
+          onNotice?.('引擎已就绪，正在自动继续执行…', 'engine-warming');
+          return await fn();
+        }
+        throw err;
+      }
+    },
+    [onNotice, selectedModelId, track],
   );
 
   useEffect(() => {
@@ -184,19 +238,6 @@ export function useInkwashActions(params: {
     [projectRef],
   );
 
-  // A12: a counter of running operations instead of one shared boolean.
-  const track = useCallback(async <T>(kind: BusyKind, fn: () => Promise<T>): Promise<T> => {
-    busyRef.current = [...busyRef.current, kind];
-    setBusy(busyRef.current);
-    try {
-      return await fn();
-    } finally {
-      const idx = busyRef.current.indexOf(kind);
-      busyRef.current = busyRef.current.filter((_, i) => i !== idx);
-      setBusy(busyRef.current);
-    }
-  }, []);
-
   const executeScan = useCallback(
     async (options?: {
       docId?: string;
@@ -215,16 +256,20 @@ export function useInkwashActions(params: {
       return track('scan', async () => {
         const { controller, release } = createManagedController(options?.signal);
         try {
-          const res = await requestInkwashScan(
-            {
-              text: trimmed,
-              include_windows: true,
-              include_paragraphs: options?.includeParagraphs ?? true,
-              window_chars: 265,
-              top_k_paragraphs: 12,
-              temp: 0.9,
-              ...(selectedModelId ? { modelId: selectedModelId } : {}),
-            },
+          const res = await runWithWarmupRetry(
+            () =>
+              requestInkwashScan(
+                {
+                  text: trimmed,
+                  include_windows: true,
+                  include_paragraphs: options?.includeParagraphs ?? true,
+                  window_chars: 265,
+                  top_k_paragraphs: 12,
+                  temp: 0.9,
+                  ...(selectedModelId ? { modelId: selectedModelId } : {}),
+                },
+                controller.signal,
+              ),
             controller.signal,
           );
 
@@ -271,6 +316,7 @@ export function useInkwashActions(params: {
       mutateDocument,
       onBillingChanged,
       resolveProject,
+      runWithWarmupRetry,
       selectedModelId,
       track,
     ],
@@ -355,17 +401,21 @@ export function useInkwashActions(params: {
       return track('patch', async () => {
         const { controller, release } = createManagedController(options?.signal);
         try {
-          const res = await requestInkwashSurgicalBatch(
-            {
-              items,
-              temperature: Math.min(0.95, Math.max(0.75, policy.surgicalTemperature)),
-              top_p: policy.topP,
-              repetition_penalty: policy.repetitionPenalty,
-              best_of: options?.bestOf ?? policy.surgicalBestOf,
-              aggressive: options?.aggressive ?? true,
-              return_jev_scores: true,
-              ...(selectedModelId ? { modelId: selectedModelId } : {}),
-            },
+          const res = await runWithWarmupRetry(
+            () =>
+              requestInkwashSurgicalBatch(
+                {
+                  items,
+                  temperature: Math.min(0.95, Math.max(0.75, policy.surgicalTemperature)),
+                  top_p: policy.topP,
+                  repetition_penalty: policy.repetitionPenalty,
+                  best_of: options?.bestOf ?? policy.surgicalBestOf,
+                  aggressive: options?.aggressive ?? true,
+                  return_jev_scores: true,
+                  ...(selectedModelId ? { modelId: selectedModelId } : {}),
+                },
+                controller.signal,
+              ),
             controller.signal,
           );
 
@@ -541,6 +591,7 @@ export function useInkwashActions(params: {
       onBillingChanged,
       projectRef,
       resolveProject,
+      runWithWarmupRetry,
       selectedModelId,
       setCompareBaseId,
       setCompareTargetId,
@@ -581,28 +632,32 @@ export function useInkwashActions(params: {
       return track('rewrite', async () => {
         const { controller, release } = createManagedController(options?.signal);
         try {
-          const jobState = await runAndPollInkwashRewriteJob(
-            {
-              text: body,
-              prev_context: '',
-              chunk_chars: policy.chunkChars,
-              temperature: policy.temperature,
-              top_p: policy.topP,
-              repetition_penalty: policy.repetitionPenalty,
-              surgical_second_pass: policy.surgicalSecondPass,
-              surgical_threshold: policy.surgicalThreshold,
-              surgical_temperature: policy.surgicalTemperature,
-              surgical_max_rounds: policy.surgicalMaxRounds,
-              surgical_best_of: policy.surgicalBestOf,
-              surgical_max_blocks: policy.surgicalMaxBlocks,
-              surgical_sliding_window: true,
-              max_elapsed_sec: policy.maxElapsedSec,
-              coalesce_micro_paragraphs: policy.coalesceMicroParagraphs,
-              return_jev_scores: true,
-              preserve_frontmatter: false,
-              ...(selectedModelId ? { modelId: selectedModelId } : {}),
-            },
-            { signal: controller.signal },
+          const jobState = await runWithWarmupRetry(
+            () =>
+              runAndPollInkwashRewriteJob(
+                {
+                  text: body,
+                  prev_context: '',
+                  chunk_chars: policy.chunkChars,
+                  temperature: policy.temperature,
+                  top_p: policy.topP,
+                  repetition_penalty: policy.repetitionPenalty,
+                  surgical_second_pass: policy.surgicalSecondPass,
+                  surgical_threshold: policy.surgicalThreshold,
+                  surgical_temperature: policy.surgicalTemperature,
+                  surgical_max_rounds: policy.surgicalMaxRounds,
+                  surgical_best_of: policy.surgicalBestOf,
+                  surgical_max_blocks: policy.surgicalMaxBlocks,
+                  surgical_sliding_window: true,
+                  max_elapsed_sec: policy.maxElapsedSec,
+                  coalesce_micro_paragraphs: policy.coalesceMicroParagraphs,
+                  return_jev_scores: true,
+                  preserve_frontmatter: false,
+                  ...(selectedModelId ? { modelId: selectedModelId } : {}),
+                },
+                { signal: controller.signal },
+              ),
+            controller.signal,
           );
 
           if (jobState.status !== 'completed' || !jobState.result) {
@@ -771,6 +826,7 @@ export function useInkwashActions(params: {
       onBillingChanged,
       projectRef,
       resolveProject,
+      runWithWarmupRetry,
       selectedModelId,
       setCompareBaseId,
       setCompareTargetId,

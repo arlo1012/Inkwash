@@ -81,5 +81,5 @@ python3 scripts/inkwash_cli.py patch chapter_fixed.txt --paras 9-11 --source-ref
 
 - 切模式：`--mode engine-auto | llm-first | llm-only`（或在配置文件设置 `"inkwash_mode"`）
 - 切档位：`--target balanced | all-green | relaxed | off`（或在配置文件设置 `"target_level"`）
-- 切通道：`--transport direct | gateway`（直接请求推理服务，或走 `Inkwash` 网关）
+- 切通道：`--transport direct | gateway`（直接请求推理服务或 `/v1/*` 兼容接口，或走 `Inkwash` 网关 `/api/inkwash/*`；两种模式均支持通过 `INKWASH_API_KEY` / `api_key_file` 携带 `Authorization: Bearer <key>`，且遇到冷启动 `503 ENGINE_WARMING` 时会自动轮询健康状态并重试；可选设置 `INKWASH_MODEL_ID` 指定模型节点）
 - 机器消费：任何命令追加 `--json` 即可输出结构化 JSON。

@@ -49,9 +49,37 @@ export async function runMigrationsAndSeed(pool: Pool, config: GatewayConfig): P
         scan_timeout_ms INTEGER NOT NULL DEFAULT 300000,
         surgical_timeout_ms INTEGER NOT NULL DEFAULT 360000,
         rewrite_timeout_ms INTEGER NOT NULL DEFAULT 600000,
+        warm_ttl_sec INTEGER NOT NULL DEFAULT 300,
+        health_cooldown_sec INTEGER NOT NULL DEFAULT 20,
+        health_path TEXT NOT NULL DEFAULT '/health',
+        auth_header TEXT NOT NULL DEFAULT 'Authorization',
+        auth_scheme TEXT NOT NULL DEFAULT 'Bearer',
+        notes TEXT NOT NULL DEFAULT '',
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE models ADD COLUMN IF NOT EXISTS warm_ttl_sec INTEGER NOT NULL DEFAULT 300;
+      ALTER TABLE models ADD COLUMN IF NOT EXISTS health_cooldown_sec INTEGER NOT NULL DEFAULT 20;
+      ALTER TABLE models ADD COLUMN IF NOT EXISTS health_path TEXT NOT NULL DEFAULT '/health';
+      ALTER TABLE models ADD COLUMN IF NOT EXISTS auth_header TEXT NOT NULL DEFAULT 'Authorization';
+      ALTER TABLE models ADD COLUMN IF NOT EXISTS auth_scheme TEXT NOT NULL DEFAULT 'Bearer';
+      ALTER TABLE models ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT '';
+    `);
+
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS user_api_keys (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        key_prefix TEXT NOT NULL,
+        key_hash TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'active',
+        last_used_at TIMESTAMPTZ,
+        expires_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        revoked_at TIMESTAMPTZ
+      );
+      CREATE INDEX IF NOT EXISTS idx_user_api_keys_user_status ON user_api_keys(user_id, status, created_at DESC);
     `);
 
     await client.query(`
@@ -179,8 +207,9 @@ export async function runMigrationsAndSeed(pool: Pool, config: GatewayConfig): P
               id, name, description, upstream_base_url, auth_mode, api_key_ref, enabled, is_default,
               sort_order, supports_scan, supports_surgical, supports_rewrite,
               scan_credits_per_1k_tokens, input_credits_per_1k_tokens, output_credits_per_1k_tokens,
-              min_charge_credits, max_concurrency, scan_timeout_ms, surgical_timeout_ms, rewrite_timeout_ms
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+              min_charge_credits, max_concurrency, scan_timeout_ms, surgical_timeout_ms, rewrite_timeout_ms,
+              warm_ttl_sec, health_cooldown_sec, health_path, auth_header, auth_scheme, notes
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
             ON CONFLICT (id) DO NOTHING`,
             [
               seed.id,
@@ -203,6 +232,12 @@ export async function runMigrationsAndSeed(pool: Pool, config: GatewayConfig): P
               seed.scanTimeoutMs,
               seed.surgicalTimeoutMs,
               seed.rewriteTimeoutMs,
+              seed.warmTtlSec,
+              seed.healthCooldownSec,
+              seed.healthPath,
+              seed.authHeader,
+              seed.authScheme,
+              seed.notes,
             ],
           );
         }
@@ -212,8 +247,9 @@ export async function runMigrationsAndSeed(pool: Pool, config: GatewayConfig): P
             id, name, description, upstream_base_url, auth_mode, enabled, is_default,
             sort_order, supports_scan, supports_surgical, supports_rewrite,
             scan_credits_per_1k_tokens, input_credits_per_1k_tokens, output_credits_per_1k_tokens,
-            min_charge_credits, max_concurrency, scan_timeout_ms, surgical_timeout_ms, rewrite_timeout_ms
-          ) VALUES ($1, $2, '', $3, 'default', true, true, 10, true, true, true, 1, 2, 6, 1, $4, $5, $6, $7)`,
+            min_charge_credits, max_concurrency, scan_timeout_ms, surgical_timeout_ms, rewrite_timeout_ms,
+            warm_ttl_sec, health_cooldown_sec
+          ) VALUES ($1, $2, '', $3, 'default', true, true, 10, true, true, true, 1, 2, 6, 1, $4, $5, $6, $7, $8, $9)`,
           [
             config.inkwash.defaultModelId,
             config.inkwash.defaultModelName,
@@ -222,6 +258,8 @@ export async function runMigrationsAndSeed(pool: Pool, config: GatewayConfig): P
             config.inkwash.scanTimeoutMs,
             config.inkwash.surgicalTimeoutMs,
             config.inkwash.rewriteTimeoutMs,
+            config.inkwash.warmTtlSec,
+            config.inkwash.healthCooldownSec,
           ],
         );
       }

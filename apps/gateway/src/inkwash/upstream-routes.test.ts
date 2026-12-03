@@ -10,6 +10,7 @@ function config(apiKey: string) {
     SESSION_SECRET: '0123456789abcdef0123456789abcdef',
     INKWASH_UPSTREAM_BASE_URL: 'https://upstream.example.test',
     INKWASH_API_KEY: apiKey,
+    INKWASH_WARM_TTL_SEC: '0',
   });
 }
 

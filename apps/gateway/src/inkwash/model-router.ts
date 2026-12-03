@@ -1,7 +1,8 @@
-import type { EngineOperation } from '@inkwash/core';
+import type { EngineOperation, ModelHealthStatus } from '@inkwash/core';
 import { hasSameHttpOrigin, readSandboxedModelKeyFile, type GatewayConfig } from '../config.js';
 import type { DbModelRecord, GatewayRepository } from '../db/repository.js';
 import { decryptSecret } from '../security/secret-box.js';
+import { ModelHealthCoordinator } from './health-coordinator.js';
 import { type ActorConcurrencyTracker, SerialTaskQueue } from './task-queue.js';
 import {
   InkwashUpstreamClient,
@@ -24,6 +25,7 @@ interface CachedRunner {
 export class ModelRouter {
   private readonly cache = new Map<string, CachedRunner>();
   private readonly modelQueues = new Map<string, SerialTaskQueue>();
+  readonly healthCoordinator = new ModelHealthCoordinator();
 
   constructor(
     private readonly getConfig: () => GatewayConfig,
@@ -47,11 +49,16 @@ export class ModelRouter {
 
   removeModelQueue(modelId: string): void {
     this.cache.delete(modelId);
+    this.healthCoordinator.remove(modelId);
     const existing = this.modelQueues.get(modelId);
     if (existing) {
       existing.dispose();
       this.modelQueues.delete(modelId);
     }
+  }
+
+  getHealthStatus(model: DbModelRecord): ModelHealthStatus {
+    return this.healthCoordinator.getStatus(model);
   }
 
   updateQueueLimits(nextLimits: {
@@ -153,6 +160,9 @@ export class ModelRouter {
       model.scanTimeoutMs,
       model.surgicalTimeoutMs,
       model.rewriteTimeoutMs,
+      model.healthPath,
+      model.authHeader,
+      model.authScheme,
       config.inkwash.maxQueueDepth,
       config.inkwash.actorMaxConcurrent,
       config.inkwash.actorMaxQueued,
@@ -183,8 +193,14 @@ export class ModelRouter {
       globalMaxConcurrent: model.maxConcurrency,
     };
 
+    const usesDefaultProtocol =
+      model.healthPath === '/health' &&
+      model.authHeader === 'Authorization' &&
+      model.authScheme === 'Bearer';
+
     const client =
       usesDefaultQueue &&
+      usesDefaultProtocol &&
       model.scanTimeoutMs === config.inkwash.scanTimeoutMs &&
       model.surgicalTimeoutMs === config.inkwash.surgicalTimeoutMs &&
       model.rewriteTimeoutMs === config.inkwash.rewriteTimeoutMs
@@ -196,6 +212,11 @@ export class ModelRouter {
             this.logger,
             model.authMode,
             this.dnsLookup,
+            {
+              healthPath: model.healthPath,
+              authHeader: model.authHeader,
+              authScheme: model.authScheme,
+            },
           );
 
     const runner: ResolvedModelRunner = { model, client, queue };
@@ -229,6 +250,12 @@ export class ModelRouter {
       scanTimeoutMs: config.inkwash.scanTimeoutMs,
       surgicalTimeoutMs: config.inkwash.surgicalTimeoutMs,
       rewriteTimeoutMs: config.inkwash.rewriteTimeoutMs,
+      warmTtlSec: config.inkwash.warmTtlSec,
+      healthCooldownSec: config.inkwash.healthCooldownSec,
+      healthPath: '/health',
+      authHeader: 'Authorization',
+      authScheme: 'Bearer',
+      notes: '',
       createdAt: now,
       updatedAt: now,
     };

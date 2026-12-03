@@ -195,6 +195,7 @@ export default function ShellSideNavWorkbench({
     authRequired: capabilities.authRequired,
     isAuthenticated: Boolean(capabilities.user),
     onRequireLogin,
+    onNotice: (message, uniqueId) => showToast({ body: message, uniqueID: uniqueId }),
     onBillingChanged: () => {
       void onCapabilitiesRefresh();
     },

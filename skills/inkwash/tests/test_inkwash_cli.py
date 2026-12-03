@@ -443,6 +443,129 @@ class TransportMockTests(unittest.TestCase):
         )
         self.assertIn(("GET", "/api/inkwash/jobs/job_1%2F..%2Fcheck"), calls)
 
+    def test_gateway_bearer_auth_and_engine_warming_cooldown_handling(self) -> None:
+        state = {"gw_scan_calls": 0, "gw_health_calls": 0, "v1_scan_calls": 0, "v1_health_calls": 0}
+        seen_auth: list[tuple[str, str | None, str | None]] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+            def do_GET(self) -> None:
+                seen_auth.append(
+                    (self.path, self.headers.get("Authorization"), self.headers.get("X-Inkwash-Model"))
+                )
+                if self.path.startswith("/api/inkwash/health"):
+                    state["gw_health_calls"] += 1
+                    if state["gw_health_calls"] == 1:
+                        self._json(
+                            200,
+                            {"ok": True, "status": "initializing", "state": "warming", "retryAfterMs": 20},
+                        )
+                    else:
+                        self._json(200, {"ok": True, "status": "ready", "state": "warm", "cached": True})
+                elif self.path.startswith("/health"):
+                    # Simulate hosted /v1 facade that exposes /v1/health rather than /health
+                    self._json(404, {"error": "not found"})
+                elif self.path.startswith("/v1/health"):
+                    state["v1_health_calls"] += 1
+                    self._json(200, {"ok": True, "status": "ready", "state": "warm", "cached": True})
+                else:
+                    self._json(404, {"error": "not found"})
+
+            def do_POST(self) -> None:
+                seen_auth.append(
+                    (self.path, self.headers.get("Authorization"), self.headers.get("X-Inkwash-Model"))
+                )
+                if self.path == "/api/inkwash/scan":
+                    state["gw_scan_calls"] += 1
+                    if state["gw_scan_calls"] == 1:
+                        self._json(
+                            503,
+                            {
+                                "code": "ENGINE_WARMING",
+                                "state": "warming",
+                                "retryAfterMs": 20,
+                                "error": "引擎正处于冷却唤醒阶段",
+                            },
+                        )
+                    else:
+                        self._json(200, {"data": {"chars": 24, "segment_ai_prob": 0.09}})
+                elif self.path == "/api/inkwash/surgical-batch":
+                    self._json(
+                        503,
+                        {
+                            "code": "ENGINE_COOLDOWN",
+                            "state": "cooldown_error",
+                            "retryAfterMs": 15000,
+                            "error": "引擎健康检测失败，冷却退避中",
+                        },
+                    )
+                elif self.path == "/v1/jev/scan":
+                    state["v1_scan_calls"] += 1
+                    if state["v1_scan_calls"] == 1:
+                        self._json(
+                            503,
+                            {
+                                "code": "ENGINE_WARMING",
+                                "state": "warming",
+                                "retryAfterMs": 20,
+                                "error": "引擎正处于冷却唤醒阶段",
+                            },
+                        )
+                    else:
+                        self._json(200, {"chars": 24, "segment_ai_prob": 0.07})
+                else:
+                    self._json(404, {"error": "not found"})
+
+            def _json(self, code: int, payload: dict) -> None:
+                data = json.dumps(payload).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}"
+            # 1. Gateway mode with Bearer API Key + ENGINE_WARMING auto-wait/retry + ENGINE_COOLDOWN fail-fast
+            cfg_gw = inkwash_cli.load_defaults()
+            cfg_gw["transport"] = "gateway"
+            cfg_gw["base_url"] = url
+            cfg_gw["model_id"] = "primary-node"
+            client_gw = inkwash_cli.InkwashTransport(cfg_gw, "iw_live_testkey123")
+            scan_res = client_gw.scan("测试网关模式携带 Bearer 密钥与冷却唤醒重试。")
+            self.assertEqual(scan_res["segment_ai_prob"], 0.09)
+            self.assertEqual(state["gw_scan_calls"], 2)
+            self.assertEqual(state["gw_health_calls"], 2)
+
+            with self.assertRaisesRegex(RuntimeError, "引擎冷却退避中.*15s"):
+                client_gw.surgical_batch([{"text": "测试冷却退避失败快速返回。"}])
+
+            # 2. Direct mode pointed at hosted /v1 facade (/health -> 404 -> /v1/health fallback + warmup retry)
+            cfg_v1 = inkwash_cli.load_defaults()
+            cfg_v1["transport"] = "direct"
+            cfg_v1["base_url"] = url
+            client_v1 = inkwash_cli.InkwashTransport(cfg_v1, "iw_live_testkey123")
+            v1_res = client_v1.scan("测试直连兼容 /v1 接口冷却唤醒重试。")
+            self.assertEqual(v1_res["segment_ai_prob"], 0.07)
+            self.assertEqual(state["v1_scan_calls"], 2)
+            self.assertEqual(state["v1_health_calls"], 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        # Verify Authorization: Bearer iw_live_... was sent on gateway & v1 calls
+        gw_auth = [a for p, a, _ in seen_auth if p.startswith("/api/inkwash/")]
+        self.assertTrue(gw_auth and all(a == "Bearer iw_live_testkey123" for a in gw_auth))
+        gw_models = [m for p, _, m in seen_auth if p.startswith("/api/inkwash/")]
+        self.assertTrue(gw_models and all(m == "primary-node" for m in gw_models))
+        v1_auth = [a for p, a, _ in seen_auth if p.startswith("/v1/")]
+        self.assertTrue(v1_auth and all(a == "Bearer iw_live_testkey123" for a in v1_auth))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -25,6 +25,12 @@ export interface ModelFormState {
   scanTimeoutMs: string;
   surgicalTimeoutMs: string;
   rewriteTimeoutMs: string;
+  warmTtlSec: string;
+  healthCooldownSec: string;
+  healthPath: string;
+  authHeader: string;
+  authScheme: string;
+  notes: string;
 }
 
 export function emptyModelForm(): ModelFormState {
@@ -53,6 +59,12 @@ export function emptyModelForm(): ModelFormState {
     scanTimeoutMs: '300000',
     surgicalTimeoutMs: '360000',
     rewriteTimeoutMs: '600000',
+    warmTtlSec: '300',
+    healthCooldownSec: '20',
+    healthPath: '/health',
+    authHeader: 'Authorization',
+    authScheme: 'Bearer',
+    notes: '',
   };
 }
 
@@ -82,6 +94,12 @@ export function modelToForm(m: AdminModelConfig): ModelFormState {
     scanTimeoutMs: String(m.scanTimeoutMs),
     surgicalTimeoutMs: String(m.surgicalTimeoutMs),
     rewriteTimeoutMs: String(m.rewriteTimeoutMs),
+    warmTtlSec: String(m.warmTtlSec ?? 300),
+    healthCooldownSec: String(m.healthCooldownSec ?? 20),
+    healthPath: m.healthPath ?? '/health',
+    authHeader: m.authHeader ?? 'Authorization',
+    authScheme: m.authScheme ?? 'Bearer',
+    notes: m.notes ?? '',
   };
 }
 
@@ -117,6 +135,34 @@ export function buildModelUpsertPayload(form: ModelFormState): AdminModelUpsert 
   if (sortOrder === null || sortOrder > 10000) {
     return '排序权重须为 0～10000 之间的非负整数';
   }
+
+  const warmTtlRaw = form.warmTtlSec.trim();
+  const warmTtlSec = warmTtlRaw === '' ? 300 : parseNonNegInt(warmTtlRaw);
+  if (warmTtlSec === null || warmTtlSec > 86400) {
+    return '冷却热窗须为 0～86400 秒之间的非负整数（0 表示常驻不走冷启动锁）';
+  }
+
+  const cooldownRaw = form.healthCooldownSec.trim();
+  const healthCooldownSec = cooldownRaw === '' ? 20 : parseNonNegInt(cooldownRaw);
+  if (healthCooldownSec === null || healthCooldownSec > 3600) {
+    return '失败退避冷却须为 0～3600 秒之间的非负整数';
+  }
+
+  const healthPath = form.healthPath.trim() || '/health';
+  if (!healthPath.startsWith('/') || healthPath.startsWith('//') || /\s/.test(healthPath)) {
+    return '健康检测路径须以 / 开头且不能包含空白字符';
+  }
+
+  const authHeader = form.authHeader.trim() || 'Authorization';
+  if (!/^[A-Za-z0-9-]+$/.test(authHeader) || authHeader.length > 64) {
+    return '鉴权请求头名称仅支持字母、数字与连字符';
+  }
+
+  const authScheme = form.authScheme.trim();
+  if (!/^[A-Za-z0-9._-]*$/.test(authScheme) || authScheme.length > 32) {
+    return '鉴权前缀仅支持字母、数字、点、下划线与连字符';
+  }
+
   return {
     ...(form.isNew ? { id: form.id.trim() } : {}),
     name: form.name.trim(),
@@ -142,5 +188,11 @@ export function buildModelUpsertPayload(form: ModelFormState): AdminModelUpsert 
     scanTimeoutMs: Math.max(5000, Number(form.scanTimeoutMs) || 300000),
     surgicalTimeoutMs: Math.max(5000, Number(form.surgicalTimeoutMs) || 360000),
     rewriteTimeoutMs: Math.max(10000, Number(form.rewriteTimeoutMs) || 600000),
+    warmTtlSec,
+    healthCooldownSec,
+    healthPath,
+    authHeader,
+    authScheme,
+    notes: form.notes.trim(),
   };
 }

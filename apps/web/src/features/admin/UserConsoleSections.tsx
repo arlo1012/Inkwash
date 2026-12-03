@@ -25,18 +25,21 @@ import type {
   CreditLedgerItem,
   CreditLedgerKind,
   GatewayCapabilities,
+  UserApiKeyItem,
 } from '@inkwash/core';
 import { TurnstileWidget } from '../../components/TurnstileWidget';
 import {
+  fetchAccountApiKeys,
   fetchAccountLedger,
   fetchAccountLogs,
   fetchAccountOverview,
   GatewayApiError,
   performDailyCheckin,
 } from '../../infra/api/gateway';
+import { UserApiKeysSection } from './UserApiKeysSection';
 import './AdminConsolePage.css';
 
-export type PersonalConsoleView = 'credits' | 'ledger' | 'calls';
+export type PersonalConsoleView = 'credits' | 'ledger' | 'calls' | 'api-keys';
 
 const OPERATION_LABELS: Record<string, string> = {
   scan: '全文检测',
@@ -822,6 +825,11 @@ const PERSONAL_VIEW_META: Record<PersonalConsoleView, { title: string; descripti
     description:
       '检索全部检测、局部精修与整章改写记录（包含失败、取消及零扣费调用，仅保留元数据）。',
   },
+  'api-keys': {
+    title: 'API 密钥',
+    description:
+      '创建与管理个人 Bearer 密钥（iw_live_...），用于自托管 Inkwash 或 CLI 远程接入检测与精修引擎。',
+  },
 };
 
 export interface PersonalAccountPaneProps {
@@ -865,15 +873,36 @@ export function PersonalAccountPane({
   const [logOp, setLogOp] = useState('all');
   const [logStatus, setLogStatus] = useState('all');
 
+  const [apiKeys, setApiKeys] = useState<UserApiKeyItem[]>([]);
+
   const ledgerAbortRef = useRef<AbortController | null>(null);
   const logsAbortRef = useRef<AbortController | null>(null);
+  const apiKeysAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     return () => {
       ledgerAbortRef.current?.abort();
       logsAbortRef.current?.abort();
+      apiKeysAbortRef.current?.abort();
     };
   }, []);
+
+  const loadApiKeys = useCallback(async () => {
+    apiKeysAbortRef.current?.abort();
+    const controller = new AbortController();
+    apiKeysAbortRef.current = controller;
+    try {
+      const res = await fetchAccountApiKeys(controller.signal);
+      if (controller.signal.aborted) return;
+      setApiKeys(res.items);
+    } catch (err) {
+      if (isAbortError(err) || controller.signal.aborted) return;
+      showToast({
+        body: err instanceof Error ? err.message : '加载 API 密钥失败',
+        uniqueID: 'pa-ak-err',
+      });
+    }
+  }, [showToast]);
 
   const loadOverview = useCallback(async () => {
     try {
@@ -952,6 +981,8 @@ export function PersonalAccountPane({
       void loadOverview();
     } else if (view === 'ledger') {
       void loadLedger(ledgerPage, ledgerPageSize, ledgerKind);
+    } else if (view === 'api-keys') {
+      void loadApiKeys();
     } else {
       void loadLogs(logsPage, logsPageSize);
     }
@@ -960,6 +991,7 @@ export function PersonalAccountPane({
     loadOverview,
     loadLedger,
     loadLogs,
+    loadApiKeys,
     ledgerPage,
     ledgerPageSize,
     ledgerKind,
@@ -972,6 +1004,7 @@ export function PersonalAccountPane({
     try {
       if (view === 'credits') await loadOverview();
       else if (view === 'ledger') await loadLedger(ledgerPage, ledgerPageSize, ledgerKind);
+      else if (view === 'api-keys') await loadApiKeys();
       else await loadLogs(logsPage, logsPageSize);
     } finally {
       setIsRefreshing(false);
@@ -1115,6 +1148,8 @@ export function PersonalAccountPane({
           }}
         />
       )}
+
+      {view === 'api-keys' && <UserApiKeysSection keys={apiKeys} onRefresh={loadApiKeys} />}
 
       {turnstileOpen && turnstileCheckinRequired && (
         <Dialog

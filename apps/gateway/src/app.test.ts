@@ -16,6 +16,7 @@ function baseTestEnv(overrides: Record<string, string> = {}): NodeJS.ProcessEnv 
     LINUXDO_MIN_TRUST_LEVEL: '1',
     INKWASH_UPSTREAM_BASE_URL: 'https://upstream.example.test',
     INKWASH_API_KEY: 'super-secret-upstream-key-999',
+    INKWASH_WARM_TTL_SEC: '0',
     ...overrides,
   };
 }

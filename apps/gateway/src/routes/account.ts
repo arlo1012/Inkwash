@@ -1,10 +1,17 @@
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { CallLogStatusSchema, CreditLedgerKindSchema, EngineOperationSchema } from '@inkwash/core';
+import {
+  CallLogStatusSchema,
+  CreditLedgerKindSchema,
+  EngineOperationSchema,
+  UserApiKeyCreateSchema,
+} from '@inkwash/core';
 import { RepositoryError, type GatewayRepository } from '../db/repository.js';
 import type { RuntimeConfigManager } from '../runtime-config.js';
 import {
   enforceRateLimit,
+  hashApiKey,
   resolveActiveDbUser,
   type SlidingWindowLimiter,
 } from '../security/middleware.js';
@@ -51,6 +58,17 @@ export function registerAccountRoutes(
     return user;
   };
 
+  const requireCookieSession = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (req.authMethod === 'api_key') {
+      void reply.code(403).send({
+        error: 'API 密钥无权访问此接口，请使用网页会话登录',
+        code: 'API_KEY_SCOPE_DENIED',
+      });
+      return null;
+    }
+    return requireSignedIn(req, reply);
+  };
+
   app.get('/api/account/summary', async (req, reply) => {
     if (!enforceRateLimit(limiter, req, reply, 'account', 60)) return;
     const user = await requireSignedIn(req, reply);
@@ -58,6 +76,72 @@ export function registerAccountRoutes(
     const summary = await repository.getAccountSummary(user.id);
     if (!summary) return reply.code(404).send({ error: '用户不存在', code: 'USER_NOT_FOUND' });
     return summary;
+  });
+
+  app.get('/api/account/credits', async (req, reply) => {
+    if (!enforceRateLimit(limiter, req, reply, 'account', 60)) return;
+    const user = await requireSignedIn(req, reply);
+    if (!user) return;
+    const summary = await repository.getAccountSummary(user.id);
+    if (!summary) return reply.code(404).send({ error: '用户不存在', code: 'USER_NOT_FOUND' });
+    return summary;
+  });
+
+  app.get('/api/account/api-keys', async (req, reply) => {
+    if (!enforceRateLimit(limiter, req, reply, 'account', 60)) return;
+    const user = await requireCookieSession(req, reply);
+    if (!user) return;
+    const items = await repository.listUserApiKeys(user.id);
+    return { items };
+  });
+
+  app.post('/api/account/api-keys', async (req, reply) => {
+    if (!enforceRateLimit(limiter, req, reply, 'account-key-write', 20)) return;
+    const user = await requireCookieSession(req, reply);
+    if (!user) return;
+    const parsed = UserApiKeyCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: parsed.error.issues[0]?.message ?? '密钥参数无效',
+        code: 'VALIDATION_ERROR',
+      });
+    }
+    const plainKey = `iw_live_${randomBytes(24).toString('base64url')}`;
+    const keyPrefix = plainKey.slice(0, 16);
+    const keyHash = hashApiKey(plainKey);
+    const expiresAt =
+      parsed.data.expiresInDays != null
+        ? new Date(Date.now() + parsed.data.expiresInDays * 86_400_000).toISOString()
+        : null;
+    try {
+      const item = await repository.createUserApiKey({
+        id: `key_${randomUUID().replace(/-/g, '').slice(0, 20)}`,
+        userId: user.id,
+        name: parsed.data.name,
+        keyPrefix,
+        keyHash,
+        expiresAt,
+        maxActiveKeys: 5,
+      });
+      return { item, plainKey };
+    } catch (err) {
+      if (err instanceof RepositoryError) {
+        return reply.code(err.status).send({ error: err.message, code: err.code });
+      }
+      throw err;
+    }
+  });
+
+  app.delete('/api/account/api-keys/:id', async (req, reply) => {
+    if (!enforceRateLimit(limiter, req, reply, 'account-key-write', 30)) return;
+    const user = await requireCookieSession(req, reply);
+    if (!user) return;
+    const { id } = req.params as { id: string };
+    const revoked = await repository.revokeUserApiKey(id, user.id);
+    if (!revoked) {
+      return reply.code(404).send({ error: 'API 密钥不存在', code: 'API_KEY_NOT_FOUND' });
+    }
+    return { ok: true };
   });
 
   app.get('/api/account/overview', async (req, reply) => {

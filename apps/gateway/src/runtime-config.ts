@@ -369,29 +369,86 @@ export class RuntimeConfigManager {
       );
     }
 
+    const nextAuthRequired = patch.authRequired ?? this.stored.authRequired;
+    const nextAdminUsers = normalizeUserList(patch.adminUsers, this.stored.adminUsers);
+    const nextOAuth = {
+      google: updateOAuthProvider(this.stored.oauth.google, patch.oauth?.google, 'google'),
+      linuxdo: updateOAuthProvider(
+        this.stored.oauth.linuxdo,
+        patch.oauth?.linuxdo,
+        'linuxdo',
+        true,
+      ),
+      github: updateOAuthProvider(this.stored.oauth.github, patch.oauth?.github, 'github'),
+    };
+
+    if (nextAuthRequired && !nextPasscodeEnabled) {
+      const enabledProviders: string[] = [];
+      if (
+        nextOAuth.google.enabled &&
+        nextOAuth.google.clientId &&
+        nextOAuth.google.clientSecretEncrypted
+      ) {
+        enabledProviders.push('google');
+      }
+      if (
+        nextOAuth.linuxdo.enabled &&
+        nextOAuth.linuxdo.clientId &&
+        nextOAuth.linuxdo.clientSecretEncrypted
+      ) {
+        enabledProviders.push('linuxdo');
+      }
+      if (
+        nextOAuth.github.enabled &&
+        nextOAuth.github.clientId &&
+        nextOAuth.github.clientSecretEncrypted
+      ) {
+        enabledProviders.push('github');
+      }
+      for (const custom of this.bootConfig.oauth.customProviders) {
+        enabledProviders.push(custom.id);
+      }
+
+      const enabledProviderSet = new Set(enabledProviders);
+      const adminAllowSet = new Set(nextAdminUsers);
+      const hasDbAdmin = await this.repository.hasActiveAdminForProviders(
+        enabledProviders,
+        adminAllowSet,
+      );
+      const hasProviderPrefixedAdmin = nextAdminUsers.some((entry) => {
+        const colon = entry.indexOf(':');
+        if (colon <= 0) return false;
+        const provider = entry.slice(0, colon);
+        return enabledProviderSet.has(provider);
+      });
+      // Email-based adminUsers can match Google/GitHub/custom OIDC verified emails (Linux.do uses private relay unless already linked in DB).
+      const hasEmailCapableProvider = enabledProviders.some((p) => p !== 'linuxdo');
+      const hasEmailAdmin =
+        hasEmailCapableProvider && nextAdminUsers.some((entry) => entry.includes('@'));
+
+      if (!hasDbAdmin && !hasProviderPrefixedAdmin && !hasEmailAdmin) {
+        throw new RepositoryError(
+          '至少需保留一种可登录管理员的认证方式，或先开启站长口令门禁，避免管理后台被锁死',
+          400,
+          'LAST_ADMIN_LOCKOUT',
+        );
+      }
+    }
+
     const nextStored: StoredSystemConfig = {
       publicBaseUrl: nextPublicBaseUrl,
       allowedOrigins: [...nextAllowedOrigins],
-      authRequired: patch.authRequired ?? this.stored.authRequired,
+      authRequired: nextAuthRequired,
       allowRegistration: patch.allowRegistration ?? this.stored.allowRegistration ?? true,
       showLandingPage: patch.showLandingPage ?? this.stored.showLandingPage ?? true,
       sessionTtlSec: patch.sessionTtlSec ?? this.stored.sessionTtlSec,
       allowedUsers: normalizeUserList(patch.allowedUsers, this.stored.allowedUsers),
-      adminUsers: normalizeUserList(patch.adminUsers, this.stored.adminUsers),
+      adminUsers: nextAdminUsers,
       passcodeEnabled: nextPasscodeEnabled,
       passcodeHashHex: nextPasscodeHashHex,
       passcodeDisplayName:
         patch.passcodeDisplayName?.trim() || this.stored.passcodeDisplayName || '站点管理员',
-      oauth: {
-        google: updateOAuthProvider(this.stored.oauth.google, patch.oauth?.google, 'google'),
-        linuxdo: updateOAuthProvider(
-          this.stored.oauth.linuxdo,
-          patch.oauth?.linuxdo,
-          'linuxdo',
-          true,
-        ),
-        github: updateOAuthProvider(this.stored.oauth.github, patch.oauth?.github, 'github'),
-      },
+      oauth: nextOAuth,
       turnstile: {
         enabled: nextTurnstileEnabled,
         siteKey: nextTurnstileSiteKey,

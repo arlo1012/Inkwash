@@ -23,11 +23,12 @@ import type {
   SensitiveWordSeverity,
   SensitiveWordStats,
   SensitiveWordUpdate,
+  UserApiKeyItem,
   UserRole,
   UserStatus,
 } from '@inkwash/core';
 import { CreditsPolicySettingsSchema, SensitiveWordPolicySchema } from '@inkwash/core';
-import type { GatewayConfig } from '../config.js';
+import { matchesUserAllowEntry, type GatewayConfig } from '../config.js';
 import { runMigrationsAndSeed } from './migrations.js';
 import {
   computeCheckinReward,
@@ -37,6 +38,9 @@ import {
   RepositoryError,
   StoredSystemConfigSchema,
   type ActiveSensitiveWordEntry,
+  type ApiKeyAuthRecord,
+  type ApiKeyCreateInput,
+  type ApiKeyFilter,
   type CallLogFilter,
   type CallLogInput,
   type CallSettlementSpec,
@@ -91,8 +95,28 @@ interface PgModelRow {
   scan_timeout_ms: number;
   surgical_timeout_ms: number;
   rewrite_timeout_ms: number;
+  warm_ttl_sec?: number | null;
+  health_cooldown_sec?: number | null;
+  health_path?: string | null;
+  auth_header?: string | null;
+  auth_scheme?: string | null;
+  notes?: string | null;
   created_at: Date | string;
   updated_at: Date | string;
+}
+
+interface PgApiKeyRow {
+  id: string;
+  user_id: string;
+  user_name?: string | null;
+  user_email?: string | null;
+  name: string;
+  key_prefix: string;
+  status: string;
+  last_used_at: Date | string | null;
+  expires_at: Date | string | null;
+  created_at: Date | string;
+  revoked_at: Date | string | null;
 }
 
 function toIso(val: Date | string): string {
@@ -142,8 +166,34 @@ function mapModelRow(row: PgModelRow): DbModelRecord {
     scanTimeoutMs: Number(row.scan_timeout_ms),
     surgicalTimeoutMs: Number(row.surgical_timeout_ms),
     rewriteTimeoutMs: Number(row.rewrite_timeout_ms),
+    warmTtlSec:
+      row.warm_ttl_sec !== undefined && row.warm_ttl_sec !== null ? Number(row.warm_ttl_sec) : 300,
+    healthCooldownSec:
+      row.health_cooldown_sec !== undefined && row.health_cooldown_sec !== null
+        ? Number(row.health_cooldown_sec)
+        : 20,
+    healthPath: row.health_path?.trim() || '/health',
+    authHeader: row.auth_header?.trim() || 'Authorization',
+    authScheme:
+      row.auth_scheme !== undefined && row.auth_scheme !== null ? row.auth_scheme : 'Bearer',
+    notes: row.notes ?? '',
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
+  };
+}
+
+function mapApiKeyRow(row: PgApiKeyRow, includeUser = false): UserApiKeyItem {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    ...(includeUser ? { userName: row.user_name ?? null, userEmail: row.user_email ?? null } : {}),
+    name: row.name,
+    keyPrefix: row.key_prefix,
+    status: row.status === 'revoked' ? 'revoked' : 'active',
+    lastUsedAt: row.last_used_at ? toIso(row.last_used_at) : null,
+    expiresAt: row.expires_at ? toIso(row.expires_at) : null,
+    createdAt: toIso(row.created_at),
+    revokedAt: row.revoked_at ? toIso(row.revoked_at) : null,
   };
 }
 
@@ -357,6 +407,164 @@ export class PostgresGatewayRepository implements GatewayRepository {
     );
     if (!res.rows[0]) throw new RepositoryError('用户不存在', 404, 'USER_NOT_FOUND');
     return mapUserRow(res.rows[0]);
+  }
+
+  async hasActiveAdminForProviders(
+    providers: readonly string[],
+    adminAllowSet?: ReadonlySet<string>,
+  ): Promise<boolean> {
+    if (providers.length === 0) return false;
+    const directRes = await this.pool.query<{ exists: boolean }>(
+      `SELECT EXISTS(
+         SELECT 1 FROM users
+         WHERE status = 'active' AND role = 'admin' AND provider = ANY($1::text[])
+       ) AS exists`,
+      [providers],
+    );
+    if (directRes.rows[0]?.exists) return true;
+    if (!adminAllowSet || adminAllowSet.size === 0) return false;
+    const candidatesRes = await this.pool.query<PgUserRow>(
+      `SELECT * FROM users WHERE status = 'active' AND provider = ANY($1::text[])`,
+      [providers],
+    );
+    return candidatesRes.rows.some((row) =>
+      matchesUserAllowEntry(
+        {
+          id: row.id,
+          provider: row.provider,
+          name: row.name,
+          username: row.username ?? undefined,
+          email: row.email ?? undefined,
+        },
+        adminAllowSet,
+      ),
+    );
+  }
+
+  async listUserApiKeys(userId: string): Promise<UserApiKeyItem[]> {
+    const res = await this.pool.query<PgApiKeyRow>(
+      `SELECT id, user_id, name, key_prefix, status, last_used_at, expires_at, created_at, revoked_at
+       FROM user_api_keys
+       WHERE user_id = $1
+       ORDER BY created_at DESC`,
+      [userId],
+    );
+    return res.rows.map((r) => mapApiKeyRow(r));
+  }
+
+  async createUserApiKey(input: ApiKeyCreateInput): Promise<UserApiKeyItem> {
+    return this.withTx(async (client) => {
+      await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [input.userId]);
+      const countRes = await client.query<{ count: string }>(
+        `SELECT COUNT(*) AS count
+         FROM user_api_keys
+         WHERE user_id = $1
+           AND status = 'active'
+           AND (expires_at IS NULL OR expires_at > NOW())`,
+        [input.userId],
+      );
+      if (Number(countRes.rows[0]?.count ?? '0') >= input.maxActiveKeys) {
+        throw new RepositoryError(
+          `每个账号最多同时持有 ${input.maxActiveKeys} 个有效 API 密钥，请先吊销旧密钥`,
+          409,
+          'API_KEY_LIMIT_EXCEEDED',
+        );
+      }
+      const res = await client.query<PgApiKeyRow>(
+        `INSERT INTO user_api_keys (id, user_id, name, key_prefix, key_hash, status, expires_at)
+         VALUES ($1, $2, $3, $4, $5, 'active', $6)
+         RETURNING id, user_id, name, key_prefix, status, last_used_at, expires_at, created_at, revoked_at`,
+        [input.id, input.userId, input.name, input.keyPrefix, input.keyHash, input.expiresAt],
+      );
+      return mapApiKeyRow(res.rows[0]!);
+    });
+  }
+
+  async revokeUserApiKey(keyId: string, ownerUserId?: string): Promise<boolean> {
+    const res = ownerUserId
+      ? await this.pool.query(
+          `UPDATE user_api_keys
+           SET status = 'revoked', revoked_at = COALESCE(revoked_at, NOW())
+           WHERE id = $1 AND user_id = $2`,
+          [keyId, ownerUserId],
+        )
+      : await this.pool.query(
+          `UPDATE user_api_keys
+           SET status = 'revoked', revoked_at = COALESCE(revoked_at, NOW())
+           WHERE id = $1`,
+          [keyId],
+        );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async listAdminApiKeys(filter: ApiKeyFilter = {}): Promise<PagedResult<UserApiKeyItem>> {
+    const limit = Math.min(100, Math.max(1, filter.limit ?? 30));
+    const offset = Math.max(0, filter.offset ?? 0);
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+
+    if (filter.userId?.trim()) {
+      params.push(filter.userId.trim());
+      conditions.push(`k.user_id = $${params.length}`);
+    }
+    if (filter.status) {
+      params.push(filter.status);
+      conditions.push(`k.status = $${params.length}`);
+    }
+    if (filter.query?.trim()) {
+      params.push(`%${filter.query.trim()}%`);
+      const idx = params.length;
+      conditions.push(
+        `(k.name ILIKE $${idx} OR k.key_prefix ILIKE $${idx} OR k.user_id ILIKE $${idx} OR u.name ILIKE $${idx} OR u.email ILIKE $${idx})`,
+      );
+    }
+
+    const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const countRes = await this.pool.query<{ count: string }>(
+      `SELECT COUNT(*) AS count
+       FROM user_api_keys k
+       LEFT JOIN users u ON u.id = k.user_id
+       ${whereClause}`,
+      params,
+    );
+    params.push(limit, offset);
+    const rowsRes = await this.pool.query<PgApiKeyRow>(
+      `SELECT k.id, k.user_id, k.name, k.key_prefix, k.status, k.last_used_at, k.expires_at, k.created_at, k.revoked_at,
+              u.name AS user_name, u.email AS user_email
+       FROM user_api_keys k
+       LEFT JOIN users u ON u.id = k.user_id
+       ${whereClause}
+       ORDER BY k.created_at DESC
+       LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params,
+    );
+    return {
+      total: Number(countRes.rows[0]?.count ?? '0'),
+      items: rowsRes.rows.map((r) => mapApiKeyRow(r, true)),
+    };
+  }
+
+  async findActiveApiKeyByHash(keyHash: string): Promise<ApiKeyAuthRecord | null> {
+    const res = await this.pool.query<PgUserRow & { api_key_id: string }>(
+      `SELECT u.*, k.id AS api_key_id
+       FROM user_api_keys k
+       INNER JOIN users u ON u.id = k.user_id
+       WHERE k.key_hash = $1
+         AND k.status = 'active'
+         AND (k.expires_at IS NULL OR k.expires_at > NOW())
+       LIMIT 1`,
+      [keyHash],
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      apiKeyId: row.api_key_id,
+      user: mapUserRow(row),
+    };
+  }
+
+  async touchApiKeyLastUsed(keyId: string): Promise<void> {
+    await this.pool.query('UPDATE user_api_keys SET last_used_at = NOW() WHERE id = $1', [keyId]);
   }
 
   async getAccountSummary(userId: string): Promise<CreditsSummary | null> {
@@ -1111,8 +1319,9 @@ export class PostgresGatewayRepository implements GatewayRepository {
             id, name, description, upstream_base_url, auth_mode, api_key_ref, api_key_encrypted,
             enabled, is_default, sort_order, supports_scan, supports_surgical, supports_rewrite,
             scan_credits_per_1k_tokens, input_credits_per_1k_tokens, output_credits_per_1k_tokens,
-            min_charge_credits, max_concurrency, scan_timeout_ms, surgical_timeout_ms, rewrite_timeout_ms
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+            min_charge_credits, max_concurrency, scan_timeout_ms, surgical_timeout_ms, rewrite_timeout_ms,
+            warm_ttl_sec, health_cooldown_sec, health_path, auth_header, auth_scheme, notes
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
           RETURNING *`,
           [
             id,
@@ -1136,6 +1345,12 @@ export class PostgresGatewayRepository implements GatewayRepository {
             input.scanTimeoutMs,
             input.surgicalTimeoutMs,
             input.rewriteTimeoutMs,
+            input.warmTtlSec,
+            input.healthCooldownSec,
+            input.healthPath,
+            input.authHeader,
+            input.authScheme,
+            input.notes,
           ],
         );
         return mapModelRow(insertRes.rows[0]!);
@@ -1163,6 +1378,12 @@ export class PostgresGatewayRepository implements GatewayRepository {
           scan_timeout_ms = $19,
           surgical_timeout_ms = $20,
           rewrite_timeout_ms = $21,
+          warm_ttl_sec = $22,
+          health_cooldown_sec = $23,
+          health_path = $24,
+          auth_header = $25,
+          auth_scheme = $26,
+          notes = $27,
           updated_at = NOW()
         WHERE id = $1
         RETURNING *`,
@@ -1188,6 +1409,12 @@ export class PostgresGatewayRepository implements GatewayRepository {
           input.scanTimeoutMs,
           input.surgicalTimeoutMs,
           input.rewriteTimeoutMs,
+          input.warmTtlSec,
+          input.healthCooldownSec,
+          input.healthPath,
+          input.authHeader,
+          input.authScheme,
+          input.notes,
         ],
       );
       return mapModelRow(updateRes.rows[0]!);

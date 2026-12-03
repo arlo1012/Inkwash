@@ -1,13 +1,36 @@
+import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AuthUser, UserStatus } from '@inkwash/core';
 import { canInjectLocalDevAdmin, LOCAL_DEV_ADMIN_USER, type GatewayConfig } from '../config.js';
 import type { GatewayRepository, UserRecord } from '../db/repository.js';
 import { readSessionUser, sessionCookieName } from './session.js';
 
+export type RequestAuthMethod = 'session' | 'api_key' | 'dev' | null;
+
 declare module 'fastify' {
   interface FastifyRequest {
     authUser: AuthUser | null;
+    authMethod: RequestAuthMethod;
+    apiKeyId: string | null;
   }
+}
+
+export function hashApiKey(plainKey: string): string {
+  return createHash('sha256').update(plainKey, 'utf8').digest('hex');
+}
+
+function isApiKeyAllowedPath(urlPath: string): boolean {
+  return (
+    urlPath.startsWith('/api/inkwash/') ||
+    urlPath.startsWith('/v1/') ||
+    urlPath === '/api/account/credits'
+  );
+}
+
+function extractBearerToken(authHeader: string | undefined): string | null {
+  if (!authHeader) return null;
+  const match = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
+  return match?.[1] ?? null;
 }
 
 export class SlidingWindowLimiter {
@@ -110,14 +133,19 @@ export function registerSecurityHooks(
   app: FastifyInstance,
   getConfig: () => GatewayConfig,
   statusGuard?: UserStatusGuard,
+  repository?: GatewayRepository,
 ): void {
   app.decorateRequest('authUser', null);
+  app.decorateRequest('authMethod', null);
+  app.decorateRequest('apiKeyId', null);
 
   // 1. Companion + core HTTP security headers
   app.addHook('onSend', async (req, reply, payload) => {
     const config = getConfig();
     // Auth state and job responses are private and change between requests.
-    if (req.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
+    if (req.url.startsWith('/api/') || req.url.startsWith('/v1/')) {
+      reply.header('Cache-Control', 'no-store');
+    }
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('X-Frame-Options', 'DENY');
     reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -137,7 +165,7 @@ export function registerSecurityHooks(
     return payload;
   });
 
-  // 2. Dynamic Origin CORS allowlist (never wildcard '*' with credentials) + Fetch Metadata
+  // 2. Dynamic Origin CORS allowlist (never wildcard '*' with credentials) + Fetch Metadata + Bearer API Key auth
   app.addHook('onRequest', async (req: FastifyRequest, reply: FastifyReply) => {
     const config = getConfig();
     reply.header('Vary', 'Origin, Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site');
@@ -147,7 +175,10 @@ export function registerSecurityHooks(
       reply.header('Access-Control-Allow-Origin', origin);
       reply.header('Access-Control-Allow-Credentials', 'true');
       reply.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-      reply.header('Access-Control-Allow-Headers', 'Content-Type, X-Client-Op-Id');
+      reply.header(
+        'Access-Control-Allow-Headers',
+        'Content-Type, X-Client-Op-Id, Authorization, X-Inkwash-Model',
+      );
       reply.header('Access-Control-Max-Age', '600');
     }
 
@@ -158,15 +189,59 @@ export function registerSecurityHooks(
       return reply.code(204).send();
     }
 
-    // Fetch Metadata Resource Isolation for non-navigational /api/* endpoints
     const urlPath = req.routeOptions.url ?? req.url.split('?', 1)[0] ?? '';
+    const bearerToken = extractBearerToken(
+      typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined,
+    );
+
+    if (bearerToken) {
+      if (!isApiKeyAllowedPath(urlPath)) {
+        return reply.code(403).send({
+          error: 'API 密钥无权访问此接口，请使用网页会话登录',
+          code: 'API_KEY_SCOPE_DENIED',
+        });
+      }
+      if (!repository || !/^iw_[A-Za-z0-9_-]{16,160}$/.test(bearerToken)) {
+        return reply.code(401).send({
+          error: 'API 密钥无效、已吊销或已过期',
+          code: 'INVALID_API_KEY',
+        });
+      }
+      const matched = await repository.findActiveApiKeyByHash(hashApiKey(bearerToken));
+      if (!matched) {
+        return reply.code(401).send({
+          error: 'API 密钥无效、已吊销或已过期',
+          code: 'INVALID_API_KEY',
+        });
+      }
+      if (matched.user.status === 'disabled') {
+        return reply.code(403).send({
+          error: '当前账号已被禁用，请联系管理员',
+          code: 'ACCOUNT_DISABLED',
+        });
+      }
+      req.authUser = {
+        id: matched.user.id,
+        provider: matched.user.provider,
+        name: matched.user.name,
+        ...(matched.user.username ? { username: matched.user.username } : {}),
+        ...(matched.user.email ? { email: matched.user.email } : {}),
+        ...(matched.user.avatarUrl ? { avatarUrl: matched.user.avatarUrl } : {}),
+      };
+      req.authMethod = 'api_key';
+      req.apiKeyId = matched.apiKeyId;
+      void repository.touchApiKeyLastUsed(matched.apiKeyId).catch(() => undefined);
+      return;
+    }
+
+    // Fetch Metadata Resource Isolation for non-navigational /api/* and /v1/* endpoints
     const mode = req.headers['sec-fetch-mode'];
     const isOAuthNavigation =
       req.method === 'GET' &&
       (mode === undefined || mode === 'navigate') &&
       (urlPath === '/api/auth/login/:provider' || urlPath === '/api/auth/callback/:provider');
 
-    if (urlPath.startsWith('/api/') && !isOAuthNavigation) {
+    if ((urlPath.startsWith('/api/') || urlPath.startsWith('/v1/')) && !isOAuthNavigation) {
       // CORS response headers alone do not prevent a request's side effects.
       if (origin !== undefined && !config.allowedOrigins.has(origin)) {
         return reply.code(403).send({ error: 'CORS origin not allowed', code: 'CORS_DENIED' });
@@ -194,7 +269,11 @@ export function registerSecurityHooks(
           path: '/',
         });
         req.authUser = null;
-        if (urlPath.startsWith('/api/') && !SESSION_BOOTSTRAP_PATHS.has(urlPath)) {
+        req.authMethod = null;
+        if (
+          (urlPath.startsWith('/api/') || urlPath.startsWith('/v1/')) &&
+          !SESSION_BOOTSTRAP_PATHS.has(urlPath)
+        ) {
           return reply.code(403).send({
             error: '当前账号已被禁用，请联系管理员',
             code: 'ACCOUNT_DISABLED',
@@ -203,9 +282,12 @@ export function registerSecurityHooks(
         return;
       }
     }
-    req.authUser = cookieUser;
-    if (!req.authUser && canInjectLocalDevAdmin(config, req.ip, req.raw.socket?.remoteAddress)) {
+    if (cookieUser) {
+      req.authUser = cookieUser;
+      req.authMethod = 'session';
+    } else if (canInjectLocalDevAdmin(config, req.ip, req.raw.socket?.remoteAddress)) {
       req.authUser = LOCAL_DEV_ADMIN_USER;
+      req.authMethod = 'dev';
     }
   });
 }

@@ -29,6 +29,7 @@ function testEnv(overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
     ADMIN_USERS: 'admin@example.com',
     INKWASH_UPSTREAM_BASE_URL: 'https://engine.example.test',
     INKWASH_API_KEY: 'default-upstream-key',
+    INKWASH_WARM_TTL_SEC: '0',
     DEFAULT_SIGNUP_CREDITS: '500',
     DEFAULT_CHECKIN_CREDITS: '50',
     ...overrides,

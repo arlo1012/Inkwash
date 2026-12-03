@@ -17,11 +17,12 @@ import type {
   SensitiveWordPolicy,
   SensitiveWordStats,
   SensitiveWordUpdate,
+  UserApiKeyItem,
   UserRole,
   UserStatus,
 } from '@inkwash/core';
 import { CreditsPolicySettingsSchema, SensitiveWordPolicySchema } from '@inkwash/core';
-import type { GatewayConfig } from '../config.js';
+import { matchesUserAllowEntry, type GatewayConfig } from '../config.js';
 import {
   computeCheckinReward,
   getShanghaiDateString,
@@ -30,6 +31,9 @@ import {
   RepositoryError,
   StoredSystemConfigSchema,
   type ActiveSensitiveWordEntry,
+  type ApiKeyAuthRecord,
+  type ApiKeyCreateInput,
+  type ApiKeyFilter,
   type CallLogFilter,
   type CallLogInput,
   type CallSettlementSpec,
@@ -49,8 +53,13 @@ interface StoredSensitiveWordRecord extends SensitiveWordItem {
   wordNormalized: string;
 }
 
+interface StoredApiKeyRecord extends UserApiKeyItem {
+  keyHash: string;
+}
+
 export class MemoryGatewayRepository implements GatewayRepository {
   private readonly users = new Map<string, UserRecord>();
+  private readonly apiKeys = new Map<string, StoredApiKeyRecord>();
   private readonly models = new Map<string, DbModelRecord>();
   private readonly ledger: CreditLedgerItem[] = [];
   private readonly checkins = new Map<
@@ -105,6 +114,12 @@ export class MemoryGatewayRepository implements GatewayRepository {
             scanTimeoutMs: seed.scanTimeoutMs,
             surgicalTimeoutMs: seed.surgicalTimeoutMs,
             rewriteTimeoutMs: seed.rewriteTimeoutMs,
+            warmTtlSec: seed.warmTtlSec,
+            healthCooldownSec: seed.healthCooldownSec,
+            healthPath: seed.healthPath,
+            authHeader: seed.authHeader,
+            authScheme: seed.authScheme,
+            notes: seed.notes,
             createdAt: now,
             updatedAt: now,
           });
@@ -134,6 +149,12 @@ export class MemoryGatewayRepository implements GatewayRepository {
           scanTimeoutMs: this.config.inkwash.scanTimeoutMs,
           surgicalTimeoutMs: this.config.inkwash.surgicalTimeoutMs,
           rewriteTimeoutMs: this.config.inkwash.rewriteTimeoutMs,
+          warmTtlSec: this.config.inkwash.warmTtlSec,
+          healthCooldownSec: this.config.inkwash.healthCooldownSec,
+          healthPath: '/health',
+          authHeader: 'Authorization',
+          authScheme: 'Bearer',
+          notes: '',
           createdAt: now,
           updatedAt: now,
         });
@@ -257,6 +278,147 @@ export class MemoryGatewayRepository implements GatewayRepository {
     };
     this.users.set(userId, updated);
     return Promise.resolve({ ...updated });
+  }
+
+  hasActiveAdminForProviders(
+    providers: readonly string[],
+    adminAllowSet?: ReadonlySet<string>,
+  ): Promise<boolean> {
+    const providerSet = new Set(providers);
+    if (providerSet.size === 0) return Promise.resolve(false);
+    for (const u of this.users.values()) {
+      if (u.status !== 'active' || !providerSet.has(u.provider)) continue;
+      if (u.role === 'admin') return Promise.resolve(true);
+      if (
+        adminAllowSet &&
+        matchesUserAllowEntry(
+          {
+            id: u.id,
+            provider: u.provider,
+            name: u.name,
+            username: u.username ?? undefined,
+            email: u.email ?? undefined,
+          },
+          adminAllowSet,
+        )
+      ) {
+        return Promise.resolve(true);
+      }
+    }
+    return Promise.resolve(false);
+  }
+
+  private toPublicApiKey(rec: StoredApiKeyRecord, includeUser = false): UserApiKeyItem {
+    const user = includeUser ? this.users.get(rec.userId) : undefined;
+    return {
+      id: rec.id,
+      userId: rec.userId,
+      ...(includeUser ? { userName: user?.name ?? null, userEmail: user?.email ?? null } : {}),
+      name: rec.name,
+      keyPrefix: rec.keyPrefix,
+      status: rec.status,
+      lastUsedAt: rec.lastUsedAt,
+      expiresAt: rec.expiresAt,
+      createdAt: rec.createdAt,
+      revokedAt: rec.revokedAt,
+    };
+  }
+
+  listUserApiKeys(userId: string): Promise<UserApiKeyItem[]> {
+    const items = [...this.apiKeys.values()]
+      .filter((k) => k.userId === userId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((k) => this.toPublicApiKey(k));
+    return Promise.resolve(items);
+  }
+
+  createUserApiKey(input: ApiKeyCreateInput): Promise<UserApiKeyItem> {
+    const activeCount = [...this.apiKeys.values()].filter(
+      (k) =>
+        k.userId === input.userId &&
+        k.status === 'active' &&
+        (!k.expiresAt || Date.parse(k.expiresAt) > Date.now()),
+    ).length;
+    if (activeCount >= input.maxActiveKeys) {
+      return Promise.reject(
+        new RepositoryError(
+          `每个账号最多同时持有 ${input.maxActiveKeys} 个有效 API 密钥，请先吊销旧密钥`,
+          409,
+          'API_KEY_LIMIT_EXCEEDED',
+        ),
+      );
+    }
+    const now = new Date().toISOString();
+    const rec: StoredApiKeyRecord = {
+      id: input.id,
+      userId: input.userId,
+      name: input.name,
+      keyPrefix: input.keyPrefix,
+      keyHash: input.keyHash,
+      status: 'active',
+      lastUsedAt: null,
+      expiresAt: input.expiresAt,
+      createdAt: now,
+      revokedAt: null,
+    };
+    this.apiKeys.set(rec.id, rec);
+    return Promise.resolve(this.toPublicApiKey(rec));
+  }
+
+  revokeUserApiKey(keyId: string, ownerUserId?: string): Promise<boolean> {
+    const rec = this.apiKeys.get(keyId);
+    if (!rec) return Promise.resolve(false);
+    if (ownerUserId && rec.userId !== ownerUserId) return Promise.resolve(false);
+    if (rec.status === 'revoked') return Promise.resolve(true);
+    rec.status = 'revoked';
+    rec.revokedAt = new Date().toISOString();
+    return Promise.resolve(true);
+  }
+
+  listAdminApiKeys(filter: ApiKeyFilter = {}): Promise<PagedResult<UserApiKeyItem>> {
+    const q = filter.query?.trim().toLowerCase() ?? '';
+    const filtered = [...this.apiKeys.values()]
+      .filter((k) => {
+        if (filter.userId?.trim() && k.userId !== filter.userId.trim()) return false;
+        if (filter.status && k.status !== filter.status) return false;
+        if (!q) return true;
+        const user = this.users.get(k.userId);
+        return [
+          k.id,
+          k.name,
+          k.keyPrefix,
+          k.userId,
+          user?.name ?? '',
+          user?.email ?? '',
+          user?.username ?? '',
+        ].some((v) => v.toLowerCase().includes(q));
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const offset = Math.max(0, filter.offset ?? 0);
+    const limit = Math.min(100, Math.max(1, filter.limit ?? 30));
+    return Promise.resolve({
+      total: filtered.length,
+      items: filtered.slice(offset, offset + limit).map((k) => this.toPublicApiKey(k, true)),
+    });
+  }
+
+  findActiveApiKeyByHash(keyHash: string): Promise<ApiKeyAuthRecord | null> {
+    const now = Date.now();
+    for (const rec of this.apiKeys.values()) {
+      if (rec.keyHash !== keyHash) continue;
+      if (rec.status !== 'active') return Promise.resolve(null);
+      if (rec.expiresAt && Date.parse(rec.expiresAt) <= now) return Promise.resolve(null);
+      const user = this.users.get(rec.userId);
+      if (!user) return Promise.resolve(null);
+      return Promise.resolve({ apiKeyId: rec.id, user: { ...user } });
+    }
+    return Promise.resolve(null);
+  }
+
+  touchApiKeyLastUsed(keyId: string): Promise<void> {
+    const rec = this.apiKeys.get(keyId);
+    if (rec) rec.lastUsedAt = new Date().toISOString();
+    return Promise.resolve();
   }
 
   getAccountSummary(userId: string): Promise<CreditsSummary | null> {
@@ -770,6 +932,12 @@ export class MemoryGatewayRepository implements GatewayRepository {
       scanTimeoutMs: input.scanTimeoutMs,
       surgicalTimeoutMs: input.surgicalTimeoutMs,
       rewriteTimeoutMs: input.rewriteTimeoutMs,
+      warmTtlSec: input.warmTtlSec,
+      healthCooldownSec: input.healthCooldownSec,
+      healthPath: input.healthPath,
+      authHeader: input.authHeader,
+      authScheme: input.authScheme,
+      notes: input.notes,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };

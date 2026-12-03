@@ -149,6 +149,13 @@ export function AccountPanel({
                     icon={<Icon icon={DocumentTextIcon} size="sm" />}
                     onClick={() => onNavigatePersonalView('calls')}
                   />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    label="API 密钥"
+                    icon={<Icon icon={KeyIcon} size="sm" />}
+                    onClick={() => onNavigatePersonalView('api-keys')}
+                  />
                 </HStack>
               ) : undefined
             }

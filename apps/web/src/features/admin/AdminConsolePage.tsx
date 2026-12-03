@@ -11,11 +11,13 @@ import {
   DocumentTextIcon,
   FunnelIcon,
   GiftIcon,
+  KeyIcon,
   MoonIcon,
   PencilSquareIcon,
   PlusIcon,
   SignalIcon,
   SunIcon,
+  TrashIcon,
   UsersIcon,
 } from '@heroicons/react/24/outline';
 import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog';
@@ -64,17 +66,21 @@ import type {
   CreditsPolicySettings,
   GatewayCapabilities,
   ModelAuthMode,
+  ModelHealthLockState,
   SensitiveWordItem,
   SensitiveWordPolicy,
   SensitiveWordStats,
+  UserApiKeyItem,
 } from '@inkwash/core';
 import {
   adjustAdminUserCredits,
   createAdminModel,
   deleteAdminModel,
+  fetchAccountApiKeys,
   fetchAccountLedger,
   fetchAccountLogs,
   fetchAccountOverview,
+  fetchAdminApiKeys,
   fetchAdminLogs,
   fetchAdminModels,
   fetchAdminOverview,
@@ -83,14 +89,16 @@ import {
   fetchAdminSystemConfig,
   fetchAdminUsers,
   GatewayApiError,
+  healthTestAdminModel,
   performDailyCheckin,
-  testAdminModel,
+  revokeAdminApiKey,
   updateAdminModel,
   updateAdminSettings,
   updateAdminSystemConfig,
   updateAdminUser,
 } from '../../infra/api/gateway';
 import { SensitiveWordsSection } from './SensitiveWordsSection';
+import { UserApiKeysSection } from './UserApiKeysSection';
 import {
   buildModelUpsertPayload,
   emptyModelForm,
@@ -106,13 +114,15 @@ export type AdminTab =
   | 'overview'
   | 'models'
   | 'users'
+  | 'api-keys'
   | 'logs'
   | 'sensitive-words'
   | 'settings'
   | 'system'
   | 'my-overview'
   | 'my-logs'
-  | 'my-ledger';
+  | 'my-ledger'
+  | 'my-api-keys';
 
 export interface AdminConsolePageProps {
   capabilities: GatewayCapabilities;
@@ -135,6 +145,10 @@ const PAGE_META: Record<AdminTab, { title: string; description: string }> = {
   users: {
     title: '用户与积分',
     description: '检索站点成员，执行积分人工调账、账号启停与管理员授权管理。',
+  },
+  'api-keys': {
+    title: 'API 密钥管理',
+    description: '审计全站用户签发的个人 Bearer 密钥，支持按用户/前缀检索与即时吊销。',
   },
   logs: {
     title: '调用日志',
@@ -165,6 +179,10 @@ const PAGE_META: Record<AdminTab, { title: string; description: string }> = {
     title: '积分流水',
     description: '查看每次注册赠分、每日签到奖励、调用扣费（内联调用详情）与管理员调账记录。',
   },
+  'my-api-keys': {
+    title: 'API 密钥',
+    description: '管理个人 Bearer 密钥（iw_live_...），用于自托管客户端或 CLI 接入本站推理引擎。',
+  },
 };
 
 const ADMIN_NAV_ITEMS: ReadonlyArray<{
@@ -176,6 +194,7 @@ const ADMIN_NAV_ITEMS: ReadonlyArray<{
   { key: 'overview', label: '概览统计', href: '#overview', icon: ChartBarSquareIcon },
   { key: 'models', label: '模型与调度', href: '#models', icon: CpuChipIcon },
   { key: 'users', label: '用户与积分', href: '#users', icon: UsersIcon },
+  { key: 'api-keys', label: 'API 密钥', href: '#api-keys', icon: KeyIcon },
   { key: 'logs', label: '调用日志', href: '#logs', icon: DocumentTextIcon },
   { key: 'sensitive-words', label: '敏感词库', href: '#sensitive-words', icon: FunnelIcon },
   { key: 'settings', label: '计费与签到', href: '#settings', icon: AdjustmentsHorizontalIcon },
@@ -191,7 +210,18 @@ const PERSONAL_NAV_ITEMS: ReadonlyArray<{
   { key: 'my-overview', label: '额度与签到', href: '#my-overview', icon: GiftIcon },
   { key: 'my-ledger', label: '积分流水', href: '#my-ledger', icon: CreditCardIcon },
   { key: 'my-logs', label: '引擎调用', href: '#my-logs', icon: DocumentTextIcon },
+  { key: 'my-api-keys', label: 'API 密钥', href: '#my-api-keys', icon: KeyIcon },
 ];
+
+const HEALTH_LOCK_META: Record<
+  ModelHealthLockState,
+  { label: string; dot: 'success' | 'warning' | 'neutral' | 'error' }
+> = {
+  warm: { label: '已就绪', dot: 'success' },
+  warming: { label: '唤醒加锁中', dot: 'warning' },
+  cold: { label: '休眠待唤醒', dot: 'neutral' },
+  cooldown_error: { label: '冷却退避', dot: 'error' },
+};
 
 const OPERATION_LABELS: Record<string, string> = {
   scan: '全文检测',
@@ -368,7 +398,7 @@ export function AdminConsolePage({
   const confirmDialog = useImperativeAlertDialog();
 
   const isPersonalTab = (t?: AdminTab) =>
-    t === 'my-overview' || t === 'my-logs' || t === 'my-ledger';
+    t === 'my-overview' || t === 'my-logs' || t === 'my-ledger' || t === 'my-api-keys';
 
   const [viewMode, setViewMode] = useState<'admin' | 'personal'>(() => {
     if (initialTab)
@@ -399,6 +429,14 @@ export function AdminConsolePage({
   const [myLedgerPage, setMyLedgerPage] = useState(1);
   const [myLedgerPageSize, setMyLedgerPageSize] = useState(30);
   const [myLedgerKind, setMyLedgerKind] = useState<string>('all');
+  const [myApiKeys, setMyApiKeys] = useState<UserApiKeyItem[]>([]);
+
+  const [adminApiKeys, setAdminApiKeys] = useState<UserApiKeyItem[]>([]);
+  const [adminApiKeysTotal, setAdminApiKeysTotal] = useState(0);
+  const [adminApiKeysPage, setAdminApiKeysPage] = useState(1);
+  const [adminApiKeysPageSize, setAdminApiKeysPageSize] = useState(20);
+  const [adminApiKeyQuery, setAdminApiKeyQuery] = useState('');
+  const [adminApiKeyStatus, setAdminApiKeyStatus] = useState('all');
 
   const [swWords, setSwWords] = useState<SensitiveWordItem[]>([]);
   const [swTotal, setSwTotal] = useState(0);
@@ -465,11 +503,13 @@ export function AdminConsolePage({
   const debouncedLogFilterModelId = useDebouncedValue(logFilterModelId, 300);
   const debouncedSwQuery = useDebouncedValue(swQuery, 300);
   const debouncedMyLogModelId = useDebouncedValue(myLogModelId, 300);
+  const debouncedAdminApiKeyQuery = useDebouncedValue(adminApiKeyQuery, 300);
 
   const usersAbortRef = useRef<AbortController | null>(null);
   const logsAbortRef = useRef<AbortController | null>(null);
   const swAbortRef = useRef<AbortController | null>(null);
   const myLogsAbortRef = useRef<AbortController | null>(null);
+  const adminApiKeysAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     return () => {
@@ -477,6 +517,7 @@ export function AdminConsolePage({
       logsAbortRef.current?.abort();
       swAbortRef.current?.abort();
       myLogsAbortRef.current?.abort();
+      adminApiKeysAbortRef.current?.abort();
     };
   }, []);
 
@@ -697,14 +738,67 @@ export function AdminConsolePage({
     [myLedgerKind, myLedgerPage, myLedgerPageSize, showToast],
   );
 
+  const loadMyApiKeys = useCallback(async () => {
+    try {
+      const res = await fetchAccountApiKeys();
+      setMyApiKeys(res.items);
+    } catch (err) {
+      showToast({
+        body: err instanceof Error ? err.message : '加载个人 API 密钥失败',
+        uniqueID: 'my-ak-err',
+      });
+    }
+  }, [showToast]);
+
+  const loadAdminApiKeys = useCallback(
+    async (
+      page = adminApiKeysPage,
+      pageSize = adminApiKeysPageSize,
+      filters?: { query?: string; status?: string },
+    ) => {
+      adminApiKeysAbortRef.current?.abort();
+      const controller = new AbortController();
+      adminApiKeysAbortRef.current = controller;
+      const activeQuery = (filters?.query ?? debouncedAdminApiKeyQuery).trim();
+      const activeStatus = filters?.status ?? adminApiKeyStatus;
+      try {
+        const res = await fetchAdminApiKeys({
+          query: activeQuery || undefined,
+          status: activeStatus === 'all' ? undefined : activeStatus,
+          limit: pageSize,
+          offset: (Math.max(1, page) - 1) * pageSize,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        setAdminApiKeys(res.items);
+        setAdminApiKeysTotal(res.total);
+      } catch (err) {
+        if (isAbortError(err) || controller.signal.aborted) return;
+        showToast({
+          body: err instanceof Error ? err.message : '加载全站 API 密钥失败',
+          uniqueID: 'adm-ak-err',
+        });
+      }
+    },
+    [
+      adminApiKeyStatus,
+      adminApiKeysPage,
+      adminApiKeysPageSize,
+      debouncedAdminApiKeyQuery,
+      showToast,
+    ],
+  );
+
   useEffect(() => {
     if (tab === 'my-overview') void loadMyOverview();
     else if (tab === 'my-logs') void loadMyLogs(myLogsPage, myLogsPageSize);
     else if (tab === 'my-ledger') void loadMyLedger(myLedgerPage, myLedgerPageSize, myLedgerKind);
+    else if (tab === 'my-api-keys') void loadMyApiKeys();
     else if (!capabilities.isAdmin) return;
     else if (tab === 'overview') void loadOverview();
     else if (tab === 'models') void loadModels();
     else if (tab === 'users') void loadUsers(usersPage, usersPageSize);
+    else if (tab === 'api-keys') void loadAdminApiKeys(adminApiKeysPage, adminApiKeysPageSize);
     else if (tab === 'logs') void loadLogs(logsPage, logsPageSize);
     else if (tab === 'sensitive-words') void loadSensitiveWords(swPage, swPageSize);
     else if (tab === 'settings') void loadSettings();
@@ -715,15 +809,19 @@ export function AdminConsolePage({
     loadMyOverview,
     loadMyLogs,
     loadMyLedger,
+    loadMyApiKeys,
     loadOverview,
     loadModels,
     loadUsers,
+    loadAdminApiKeys,
     loadLogs,
     loadSensitiveWords,
     loadSettings,
     loadSystemConfig,
     usersPage,
     usersPageSize,
+    adminApiKeysPage,
+    adminApiKeysPageSize,
     logsPage,
     logsPageSize,
     swPage,
@@ -747,9 +845,15 @@ export function AdminConsolePage({
         });
       else if (tab === 'my-ledger')
         await loadMyLedger(myLedgerPage, myLedgerPageSize, myLedgerKind);
+      else if (tab === 'my-api-keys') await loadMyApiKeys();
       else if (tab === 'overview') await loadOverview();
       else if (tab === 'models') await loadModels();
       else if (tab === 'users') await loadUsers(usersPage, usersPageSize, userQuery);
+      else if (tab === 'api-keys')
+        await loadAdminApiKeys(adminApiKeysPage, adminApiKeysPageSize, {
+          query: adminApiKeyQuery,
+          status: adminApiKeyStatus,
+        });
       else if (tab === 'logs')
         await loadLogs(logsPage, logsPageSize, {
           userId: logFilterUserId,
@@ -859,20 +963,60 @@ export function AdminConsolePage({
   const handleTestModel = async (id: string) => {
     setTestingModelId(id);
     try {
-      const res = await testAdminModel(id);
+      const res = await healthTestAdminModel(id);
+      setModels((prev) =>
+        prev.map((m) => (m.id === id ? { ...m, healthLockState: res.healthLockState } : m)),
+      );
       const version = res.service?.version ?? res.service?.rewriter ?? '在线';
-      showToast({
-        body: res.ok ? `模型「${id}」连通正常 (${version})` : `模型「${id}」未就绪`,
-        uniqueID: 'adm-mod-test',
-      });
+      if (res.ok && res.status === 'ready') {
+        showToast({
+          body: `模型「${id}」探测就绪 (${version} · ${res.latencyMs}ms)`,
+          uniqueID: 'adm-mod-test',
+        });
+      } else if (res.status === 'initializing') {
+        showToast({
+          body: `模型「${id}」正在冷启动唤醒中 (${res.latencyMs}ms)`,
+          uniqueID: 'adm-mod-test',
+        });
+      } else {
+        showToast({
+          body: `模型「${id}」探测失败：${res.error ?? res.errorCode ?? '上游未就绪'}`,
+          uniqueID: 'adm-mod-test-err',
+        });
+      }
     } catch (err) {
       showToast({
-        body: err instanceof Error ? err.message : '连通测试失败',
+        body: err instanceof Error ? err.message : '探测连通失败',
         uniqueID: 'adm-mod-test-err',
       });
     } finally {
       setTestingModelId(null);
     }
+  };
+
+  const handleRevokeAdminApiKey = (item: UserApiKeyItem) => {
+    confirmDialog.show({
+      title: `吊销用户 API 密钥「${item.name}」？`,
+      description: `归属：${item.userName ?? item.userId} · 前缀 ${item.keyPrefix}…。吊销后立即失效。`,
+      actionLabel: '确认吊销',
+      onAction: () => {
+        confirmDialog.hide();
+        void revokeAdminApiKey(item.id)
+          .then(() => {
+            showToast({ body: `已吊销密钥「${item.name}」`, uniqueID: 'adm-ak-rev' });
+            void loadAdminApiKeys(adminApiKeysPage, adminApiKeysPageSize, {
+              query: adminApiKeyQuery,
+              status: adminApiKeyStatus,
+            });
+          })
+          .catch((err) => {
+            showToast({
+              body: err instanceof Error ? err.message : '吊销密钥失败',
+              uniqueID: 'adm-ak-rev-err',
+            });
+          });
+      },
+    });
   };
 
   const handleDeleteModel = (m: AdminModelConfig) => {
@@ -1190,7 +1334,7 @@ export function AdminConsolePage({
     {
       key: 'id',
       header: '模型与调度端点',
-      width: proportional(2.4, { minWidth: 320 }),
+      width: proportional(2.2, { minWidth: 280 }),
       renderCell: (m) => (
         <VStack gap={0.5}>
           <HStack gap={2} vAlign="center" wrap="wrap">
@@ -1210,32 +1354,72 @@ export function AdminConsolePage({
           </HStack>
           <Text type="supporting" color="secondary" maxLines={1}>
             {m.id} · {m.upstreamBaseUrl}
+            {m.notes ? ` · ${m.notes}` : ''}
           </Text>
         </VStack>
       ),
     },
     {
+      key: 'healthLockState',
+      header: '健康锁状态',
+      width: pixel(152),
+      renderCell: (m) => {
+        const hs = m.healthLockState;
+        const meta = hs
+          ? HEALTH_LOCK_META[hs.state]
+          : m.warmTtlSec === 0
+            ? HEALTH_LOCK_META.warm
+            : HEALTH_LOCK_META.cold;
+        const subText =
+          hs?.state === 'cooldown_error' && hs.lastError
+            ? hs.lastError
+            : m.warmTtlSec === 0
+              ? '常驻（跳过冷启动锁）'
+              : `热窗 ${m.warmTtlSec}s · 退避 ${m.healthCooldownSec}s`;
+        return (
+          <VStack gap={0}>
+            <HStack gap={1.5} vAlign="center">
+              <StatusDot variant={meta.dot} label={meta.label} />
+              <Text type="supporting" weight="medium" maxLines={1}>
+                {meta.label}
+              </Text>
+            </HStack>
+            <Text type="supporting" color="secondary" maxLines={1}>
+              {subText}
+            </Text>
+          </VStack>
+        );
+      },
+    },
+    {
       key: 'authMode',
       header: '鉴权方式',
-      width: pixel(156),
+      width: pixel(148),
       renderCell: (m) => (
-        <Token
-          size="sm"
-          color="gray"
-          label={
-            m.authMode === 'inline'
-              ? m.hasInlineApiKey
-                ? '内联密钥(已设)'
-                : '内联密钥(未设)'
-              : AUTH_MODE_LABELS[m.authMode]
-          }
-        />
+        <VStack gap={0}>
+          <Token
+            size="sm"
+            color="gray"
+            label={
+              m.authMode === 'inline'
+                ? m.hasInlineApiKey
+                  ? '内联密钥(已设)'
+                  : '内联密钥(未设)'
+                : AUTH_MODE_LABELS[m.authMode]
+            }
+          />
+          {m.authHeader && m.authHeader !== 'Authorization' && (
+            <Text type="supporting" color="secondary" maxLines={1}>
+              {m.authHeader}
+            </Text>
+          )}
+        </VStack>
       ),
     },
     {
       key: 'scanCreditsPer1kTokens',
       header: 'Token 费率 (/1k)',
-      width: pixel(210),
+      width: pixel(190),
       renderCell: (m) => (
         <VStack gap={0.5}>
           <Text type="supporting">
@@ -1251,7 +1435,7 @@ export function AdminConsolePage({
     {
       key: 'maxConcurrency',
       header: '并发',
-      width: pixel(76),
+      width: pixel(64),
       align: 'end',
       renderCell: (m) => <Text type="supporting">{m.maxConcurrency}</Text>,
     },
@@ -1266,8 +1450,8 @@ export function AdminConsolePage({
           <IconButton
             size="sm"
             variant="ghost"
-            label={`测试模型「${m.name}」连通性`}
-            tooltip={testingModelId === m.id ? '连通测试中…' : '测试连通'}
+            label={`探测模型「${m.name}」连通性`}
+            tooltip={testingModelId === m.id ? '探测连通中…' : '探测连通'}
             isLoading={testingModelId === m.id}
             isDisabled={testingModelId === m.id}
             icon={<Icon icon={SignalIcon} size="sm" />}
@@ -1470,6 +1654,93 @@ export function AdminConsolePage({
                 },
               },
             ]}
+          />
+        </div>
+      ),
+    },
+  ];
+
+  const adminApiKeyColumns: TableColumn<UserApiKeyItem>[] = [
+    {
+      key: 'name',
+      header: '密钥名称 / 前缀',
+      width: proportional(1.5, { minWidth: 200 }),
+      renderCell: (row) => (
+        <VStack gap={0}>
+          <Text type="supporting" weight="semibold" maxLines={1}>
+            {row.name}
+          </Text>
+          <Text type="supporting" color="secondary" maxLines={1}>
+            <span className="inkwash-mono">{row.keyPrefix}…</span>
+          </Text>
+        </VStack>
+      ),
+    },
+    {
+      key: 'userName',
+      header: '归属用户',
+      width: proportional(1.3, { minWidth: 180 }),
+      renderCell: (row) => (
+        <VStack gap={0}>
+          <Text type="supporting" weight="medium" maxLines={1}>
+            {row.userName ?? row.userId}
+          </Text>
+          <Text type="supporting" color="secondary" maxLines={1}>
+            {row.userEmail ?? row.userId}
+          </Text>
+        </VStack>
+      ),
+    },
+    {
+      key: 'status',
+      header: '状态',
+      width: pixel(100),
+      renderCell: (row) => (
+        <HStack gap={1.5} vAlign="center">
+          <StatusDot
+            variant={row.status === 'active' ? 'success' : 'neutral'}
+            label={row.status === 'active' ? '生效中' : '已吊销'}
+          />
+          <Text type="supporting">{row.status === 'active' ? '生效中' : '已吊销'}</Text>
+        </HStack>
+      ),
+    },
+    {
+      key: 'lastUsedAt',
+      header: '最近使用',
+      width: pixel(162),
+      renderCell: (row) => (
+        <Text type="supporting" color="secondary" maxLines={1}>
+          {row.lastUsedAt ? formatTime(row.lastUsedAt) : '尚未使用'}
+        </Text>
+      ),
+    },
+    {
+      key: 'expiresAt',
+      header: '过期时间',
+      width: pixel(162),
+      renderCell: (row) => (
+        <Text type="supporting" color="secondary" maxLines={1}>
+          {row.expiresAt ? formatTime(row.expiresAt) : '永不过期'}
+        </Text>
+      ),
+    },
+    {
+      key: 'actions',
+      header: '操作',
+      width: pixel(72),
+      align: 'end',
+      resizable: false,
+      renderCell: (row) => (
+        <div className="inkwash-action-cell">
+          <IconButton
+            size="sm"
+            variant="ghost"
+            isDisabled={row.status !== 'active'}
+            label={`吊销密钥「${row.name}」`}
+            tooltip={row.status === 'active' ? '吊销密钥' : '已吊销'}
+            icon={<Icon icon={TrashIcon} size="sm" />}
+            onClick={() => handleRevokeAdminApiKey(row)}
           />
         </div>
       ),
@@ -2060,6 +2331,122 @@ export function AdminConsolePage({
                     onPageSizeChange={(size) => {
                       setUsersPageSize(size);
                       setUsersPage(1);
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'api-keys' && (
+            <div className="inkwash-admin-pane">
+              <div className="inkwash-admin-toolbar">
+                <HStack gap={2} vAlign="center" wrap="wrap">
+                  <TextInput
+                    size="sm"
+                    type="search"
+                    label="搜索 API 密钥"
+                    isLabelHidden
+                    startIcon="search"
+                    hasClear
+                    placeholder="按密钥名、前缀、用户搜索…"
+                    value={adminApiKeyQuery}
+                    onChange={(v) => {
+                      setAdminApiKeyQuery(v);
+                      setAdminApiKeysPage(1);
+                    }}
+                    onEnter={() => {
+                      setAdminApiKeysPage(1);
+                      void loadAdminApiKeys(1, adminApiKeysPageSize, {
+                        query: adminApiKeyQuery,
+                        status: adminApiKeyStatus,
+                      });
+                    }}
+                    width={260}
+                  />
+                  <Selector
+                    size="sm"
+                    label="按状态筛选"
+                    isLabelHidden
+                    width={116}
+                    value={adminApiKeyStatus}
+                    options={[
+                      { value: 'all', label: '全部状态' },
+                      { value: 'active', label: '仅生效' },
+                      { value: 'revoked', label: '已吊销' },
+                    ]}
+                    onChange={(v) => {
+                      setAdminApiKeyStatus(String(v ?? 'all'));
+                      setAdminApiKeysPage(1);
+                    }}
+                  />
+                  <Button
+                    size="sm"
+                    label="查询"
+                    variant="secondary"
+                    onClick={() => {
+                      setAdminApiKeysPage(1);
+                      void loadAdminApiKeys(1, adminApiKeysPageSize, {
+                        query: adminApiKeyQuery,
+                        status: adminApiKeyStatus,
+                      });
+                    }}
+                  />
+                  {(Boolean(adminApiKeyQuery.trim()) || adminApiKeyStatus !== 'all') && (
+                    <Button
+                      size="sm"
+                      label="重置"
+                      variant="ghost"
+                      onClick={() => {
+                        setAdminApiKeyQuery('');
+                        setAdminApiKeyStatus('all');
+                        setAdminApiKeysPage(1);
+                        void loadAdminApiKeys(1, adminApiKeysPageSize, {
+                          query: '',
+                          status: 'all',
+                        });
+                      }}
+                    />
+                  )}
+                </HStack>
+                <Text type="supporting" color="secondary">
+                  仅存哈希，不回传明文
+                </Text>
+              </div>
+
+              <div className="inkwash-admin-table-frame">
+                <div className="inkwash-admin-table-scroll">
+                  <Table
+                    data={adminApiKeys}
+                    columns={adminApiKeyColumns}
+                    idKey="id"
+                    density="compact"
+                    dividers="rows"
+                    hasHover
+                    emptyState={
+                      <EmptyState
+                        title="暂无用户 API 密钥"
+                        description="用户在工作台「API 密钥」菜单签发密钥后将显示在此。"
+                        isCompact
+                      />
+                    }
+                  />
+                </div>
+                <div className="inkwash-admin-pagination-bar">
+                  <Text type="supporting" color="secondary">
+                    共 {adminApiKeysTotal.toLocaleString()} 条密钥记录
+                  </Text>
+                  <Pagination
+                    size="sm"
+                    variant="pages"
+                    page={adminApiKeysPage}
+                    totalItems={adminApiKeysTotal}
+                    pageSize={adminApiKeysPageSize}
+                    pageSizeOptions={[20, 30, 50]}
+                    onChange={setAdminApiKeysPage}
+                    onPageSizeChange={(size) => {
+                      setAdminApiKeysPageSize(size);
+                      setAdminApiKeysPage(1);
                     }}
                   />
                 </div>
@@ -2941,6 +3328,10 @@ export function AdminConsolePage({
               onGoLogs={() => setTab('my-logs')}
             />
           )}
+
+          {tab === 'my-api-keys' && (
+            <UserApiKeysSection keys={myApiKeys} onRefresh={loadMyApiKeys} />
+          )}
         </div>
 
         {modelForm && (
@@ -3084,6 +3475,52 @@ export function AdminConsolePage({
                   onChange={(v) => setModelForm((f) => (f ? { ...f, sortOrder: v } : f))}
                 />
               </Grid>
+
+              <Divider variant="subtle" />
+
+              <VStack gap={2}>
+                <Text type="supporting" weight="semibold">
+                  多平台接入与冷启动健康锁
+                </Text>
+                <Grid columns={{ minWidth: 190, max: 3, repeat: 'fit' }} gap={3}>
+                  <TextInput
+                    label="冷却热窗 (秒，0=常驻跳过锁)"
+                    placeholder="默认 300（5 分钟）"
+                    value={modelForm.warmTtlSec}
+                    onChange={(v) => setModelForm((f) => (f ? { ...f, warmTtlSec: v } : f))}
+                  />
+                  <TextInput
+                    label="失败退避冷却 (秒)"
+                    placeholder="默认 20"
+                    value={modelForm.healthCooldownSec}
+                    onChange={(v) => setModelForm((f) => (f ? { ...f, healthCooldownSec: v } : f))}
+                  />
+                  <TextInput
+                    label="健康检测路径"
+                    placeholder="/health"
+                    value={modelForm.healthPath}
+                    onChange={(v) => setModelForm((f) => (f ? { ...f, healthPath: v } : f))}
+                  />
+                  <TextInput
+                    label="鉴权请求头"
+                    placeholder="Authorization"
+                    value={modelForm.authHeader}
+                    onChange={(v) => setModelForm((f) => (f ? { ...f, authHeader: v } : f))}
+                  />
+                  <TextInput
+                    label="鉴权前缀（留空直传密钥）"
+                    placeholder="Bearer"
+                    value={modelForm.authScheme}
+                    onChange={(v) => setModelForm((f) => (f ? { ...f, authScheme: v } : f))}
+                  />
+                  <TextInput
+                    label="部署区域 / 平台备注"
+                    placeholder="例如：常驻 GPU 节点"
+                    value={modelForm.notes}
+                    onChange={(v) => setModelForm((f) => (f ? { ...f, notes: v } : f))}
+                  />
+                </Grid>
+              </VStack>
 
               <Divider variant="subtle" />
 

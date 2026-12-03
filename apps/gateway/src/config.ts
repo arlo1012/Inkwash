@@ -146,6 +146,8 @@ const RawEnvSchema = z.object({
   INKWASH_ACTOR_MAX_QUEUED: IntEnv(1, 0, 64),
   INKWASH_GLOBAL_REQUESTS_PER_MINUTE: IntEnv(30, 1, 6000),
   INKWASH_SURGICAL_TIMEOUT_MS: IntEnv(360000, 5000, 900000),
+  INKWASH_WARM_TTL_SEC: IntEnv(300, 0, 86400),
+  INKWASH_HEALTH_COOLDOWN_SEC: IntEnv(20, 0, 3600),
 
   // Tiered rate limiting
   RATE_LIMIT_SCAN_PER_MIN: IntEnv(30, 1, 600),
@@ -230,6 +232,8 @@ export interface GatewayConfig {
     actorMaxQueued: number;
     globalRequestsPerMinute: number;
     surgicalTimeoutMs: number;
+    warmTtlSec: number;
+    healthCooldownSec: number;
   };
   rateLimits: {
     scanPerMin: number;
@@ -692,6 +696,8 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
       actorMaxQueued: parsed.INKWASH_ACTOR_MAX_QUEUED,
       globalRequestsPerMinute: parsed.INKWASH_GLOBAL_REQUESTS_PER_MINUTE,
       surgicalTimeoutMs: parsed.INKWASH_SURGICAL_TIMEOUT_MS,
+      warmTtlSec: parsed.INKWASH_WARM_TTL_SEC,
+      healthCooldownSec: parsed.INKWASH_HEALTH_COOLDOWN_SEC,
     },
     rateLimits: {
       scanPerMin: parsed.RATE_LIMIT_SCAN_PER_MIN,

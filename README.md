@@ -32,10 +32,10 @@ Inkwash 将「AI 味检测与定位」「对话式 Agent 精修」「专用去�
 - 支持任意两个版本的并排 / 行内中文字级 Diff、折叠未变动绿段、单段 Hunk 一键回滚、多分支横向对比与诊断仪表盘。
 - 工作区文稿、对话与版本历史默认持久化在浏览器 IndexedDB，支持项目分组与本地历史包导入导出。
 
-### 5. 额度积分、每日签到与管理后台
+### 5. 额度积分、API 密钥与管理后台
 
-- **独立清晰的个人视图**：侧栏提供「额度与签到」「积分流水」「引擎调用」一级菜单，清晰追踪签到奖励、积分增减、关联调用耗时与 Token 消耗。
-- **一站式管理后台**：支持多上游推理节点动态管理（API Key 服务端 AES-256-GCM 加密落库）、用户角色与积分调整、运行时系统配置热更新（OAuth、注册开关、Cloudflare Turnstile 人机校验、限流阈值）与敏感词词库治理。
+- **独立清晰的个人视图**：侧栏提供「额度与签到」「积分流水」「引擎调用」「API 密钥」一级菜单，清晰追踪签到奖励、积分增减、关联调用耗时与 Token 消耗，并支持签发个人 `iw_live_...` API Key 供本地自托管工作台或 CLI 远程调用。
+- **一站式管理后台**：支持多平台推理节点动态管理（API Key 服务端 AES-256-GCM 加密落库、冷启动健康锁与在线连通探测）、用户角色与积分调整、API 密钥治理、运行时系统配置热更新（首页开关、注册开关、OAuth 防锁死保护、Cloudflare Turnstile 人机校验、限流阈值）与敏感词词库治理。
 
 ### 6. 可复用 Agent Skill 与零依赖 CLI
 
@@ -140,6 +140,50 @@ pnpm dev
 - 中转网关（Fastify）：`http://127.0.0.1:18391`
 
 如需开发容器环境，可执行 `pnpm docker:dev:up`（对应 `compose.dev.yaml`）。
+
+---
+
+## 自托管客户端 + 托管 API Key 接入
+
+如果你希望 **将小说正文、版本历史与对话模型（LLM）API Key 完全留在本地**，同时复用已部署好的托管站去味与检测算力，可以采用「本地自托管 + 托管站 API Key」模式：
+
+1. **在托管站签发个人 API Key**：
+   - 登录托管站，进入左侧菜单 **「额度与记录 -> API 密钥」**，点击新建密钥（可设置名称与有效期；每个账号最多保留 5 个有效密钥，支持随时吊销）。
+   - 密钥明文（`iw_live_...`）仅在创建时展示一次，服务端仅保存哈希与前缀，请妥善保管。
+2. **在本地自托管工作台接入**：
+   - 克隆本仓库后，在 `.env` 中填入托管站地址与个人密钥即可零改代码直接接入：
+     ```bash
+     INKWASH_UPSTREAM_BASE_URL=https://<your-hosted-inkwash-domain>
+     INKWASH_API_KEY=iw_live_xxxxxxxxxxxxxxxx
+     ```
+   - 也可在本地启动后，前往管理后台 **「模型与调度」** 动态新增节点，将上游地址指向托管站并填入 `Authorization: Bearer iw_live_...` 密钥。
+3. **兼容接口与权限边界**：
+   - 托管站网关对外暴露与上游推理引擎完全兼容的 `/v1/*` 协议（`GET /v1/health`、`POST /v1/jev/scan`、`POST /v1/rewrite`、`POST /v1/rewrite/surgical`、`POST /v1/rewrite/surgical-batch`）以及 `/api/inkwash/*` 与只读余额查询 `GET /api/account/credits`，支持通过请求头 `X-Inkwash-Model` 或 `modelId` 参数指定模型节点。
+   - 每次调用自动走托管站的敏感词校验、健康锁、积分计费与调用日志；Bearer API Key 仅限引擎推理与余额查询，**不可访问管理后台或密钥管理接口**。
+4. **CLI / Agent Skill 接入**：
+   - `skills/inkwash/scripts/inkwash_cli.py` 同时支持在 `gateway` 模式和 `direct` 模式下携带 `Authorization: Bearer iw_live_...` 鉴权，并自动处理冷启动唤醒等待：
+     ```bash
+     export INKWASH_TRANSPORT=gateway
+     export INKWASH_BASE_URL=https://<your-hosted-inkwash-domain>
+     export INKWASH_API_KEY=iw_live_xxxxxxxxxxxxxxxx
+     python3 skills/inkwash/scripts/inkwash_cli.py scan chapter.txt
+     ```
+
+---
+
+## 动态接入多平台推理模型与冷启动健康锁
+
+Inkwash 网关不绑定任何特定云厂商或固定推理地址，支持在管理后台 **「模型与调度」** 中热插拔任意兼容平台（自建 GPU 服务器、无服务器弹性容器、云函数或另一套 Inkwash 网关）的推理节点：
+
+- **节点级动态配置**：
+  - 支持独立配置健康检测路径（`healthPath`，默认 `/health`）、自定义认证头与前缀（`authHeader` 默认 `Authorization`，`authScheme` 默认 `Bearer`，留空表示直接透传原始密钥）、单节点并发上限、超时时间、计费费率与部署备注（`notes`）。
+  - 管理后台每条模型记录均实时展示当前健康锁状态（`已就绪` / `唤醒加锁中` / `休眠待唤醒` / `冷却退避`），并提供一键 **「探测连通」** 按钮（`POST /api/admin/models/:id/health-test`）。
+- **全局单飞冷启动健康锁（默认 5 分钟热窗）**：
+  - 针对按需休眠的弹性 GPU 节点，可为节点配置冷却热窗 `warmTtlSec`（默认 `300` 秒；常驻热节点设为 `0` 即可跳过冷启动锁）与失败退避时间 `healthCooldownSec`（默认 `20` 秒）。
+  - 节点处于热窗内时，`/api/inkwash/health` 与 `/v1/health` 直接返回缓存就绪状态，不产生额外上游探测；当节点超过热窗休眠后，首个到达的请求会触发**全局唯一的后台健康探测**并加锁，期间其他并发检测/改写请求直接返回 `503 ENGINE_WARMING`（不预扣用户积分、不向冷启动上游堆积请求），Web 前端与 CLI 会自动轮询健康状态并在就绪后无缝重试。
+  - 若上游探测失败，节点进入 `healthCooldownSec` 冷却退避并返回 `503 ENGINE_COOLDOWN`，防止故障期请求雪崩。
+- **管理员防锁死保护**：
+  - 在管理后台 **「系统与登录」** 修改 OAuth 或口令登录开关时，网关会自动校验当前是否至少保留一种可登录的管理员入口；若操作会导致所有管理员无法登录，将直接拒绝保存并返回明确提示。
 
 ---
 
