@@ -10,15 +10,15 @@ import {
 import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
-import { Dialog } from '@astryxdesign/core/Dialog';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { HStack, Layout, LayoutContent, LayoutFooter, VStack } from '@astryxdesign/core/Layout';
 import { Selector } from '@astryxdesign/core/Selector';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { pixel, proportional, Table, type TableColumn } from '@astryxdesign/core/Table';
-import { Heading, Text } from '@astryxdesign/core/Text';
+import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import type { UserApiKeyCreatedResponse, UserApiKeyItem } from '@inkwash/core';
@@ -300,44 +300,59 @@ export function UserApiKeysPage() {
                 }}
                 purpose="form"
                 width={440}
-                padding={5}
+                maxHeight="calc(100dvh - 2rem)"
+                padding={0}
               >
-                <VStack gap={4}>
-                  <VStack gap={0.5}>
-                    <Heading level={4}>创建个人 API 密钥</Heading>
-                    <Text type="supporting" color="secondary">
-                      密钥仅在创建成功时展示一次明文，服务端仅保存 SHA-256 哈希。
-                    </Text>
-                  </VStack>
-                  <TextInput
-                    label="密钥名称"
-                    placeholder="例如：本机自托管工作台 / CLI 脚本"
-                    value={newName}
-                    onChange={setNewName}
-                    onEnter={() => void handleCreate()}
-                  />
-                  <Selector
-                    label="有效期"
-                    value={expiryChoice}
-                    options={EXPIRY_OPTIONS}
-                    onChange={(v) => setExpiryChoice(String(v ?? 'never'))}
-                  />
-                  <HStack hAlign="end" gap={2}>
-                    <Button
-                      label="取消"
-                      variant="secondary"
-                      isDisabled={creating}
-                      onClick={() => setCreateOpen(false)}
+                <Layout
+                  header={
+                    <DialogHeader
+                      title="创建个人 API 密钥"
+                      subtitle="密钥仅在创建成功时展示一次明文，服务端仅保存 SHA-256 哈希。"
+                      hasDivider
+                      onOpenChange={(open) => {
+                        if (!open && !creating) setCreateOpen(false);
+                      }}
                     />
-                    <Button
-                      label={creating ? '创建中…' : '创建密钥'}
-                      variant="primary"
-                      isLoading={creating}
-                      isDisabled={creating}
-                      onClick={() => void handleCreate()}
-                    />
-                  </HStack>
-                </VStack>
+                  }
+                  content={
+                    <LayoutContent padding={4}>
+                      <VStack gap={4}>
+                        <TextInput
+                          label="密钥名称"
+                          placeholder="例如：本机自托管工作台 / CLI 脚本"
+                          value={newName}
+                          onChange={setNewName}
+                          onEnter={() => void handleCreate()}
+                        />
+                        <Selector
+                          label="有效期"
+                          value={expiryChoice}
+                          options={EXPIRY_OPTIONS}
+                          onChange={(v) => setExpiryChoice(String(v ?? 'never'))}
+                        />
+                      </VStack>
+                    </LayoutContent>
+                  }
+                  footer={
+                    <LayoutFooter hasDivider padding={3}>
+                      <HStack hAlign="end" gap={2}>
+                        <Button
+                          label="取消"
+                          variant="secondary"
+                          isDisabled={creating}
+                          onClick={() => setCreateOpen(false)}
+                        />
+                        <Button
+                          label={creating ? '创建中…' : '创建密钥'}
+                          variant="primary"
+                          isLoading={creating}
+                          isDisabled={creating}
+                          onClick={() => void handleCreate()}
+                        />
+                      </HStack>
+                    </LayoutFooter>
+                  }
+                />
               </Dialog>
             )}
 
@@ -349,95 +364,120 @@ export function UserApiKeysPage() {
                 }}
                 purpose="form"
                 width={560}
-                padding={5}
+                maxHeight="calc(100dvh - 2rem)"
+                padding={0}
               >
-                <VStack gap={4}>
-                  <Heading level={4}>API 密钥已创建：{createdResult.item.name}</Heading>
-                  <Banner
-                    status="warning"
-                    collapsible={false}
-                    title="此密钥仅展示一次，关闭后无法再次查看"
-                    description="请立即复制并妥善保管。如不慎泄露，请随时在列表中吊销并重新生成。"
-                  />
-                  <VStack gap={1.5}>
-                    <HStack hAlign="between" vAlign="center">
-                      <Text type="supporting" weight="semibold">
-                        明文密钥（Bearer Token）
-                      </Text>
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        label={copiedId === 'plain' ? '已复制' : '复制密钥'}
-                        icon={
-                          <Icon
-                            icon={copiedId === 'plain' ? CheckIcon : ClipboardDocumentIcon}
-                            size="sm"
-                          />
-                        }
-                        onClick={() =>
-                          void copyText(createdResult.plainKey, 'plain', '已复制 API 密钥到剪贴板')
-                        }
-                      />
-                    </HStack>
-                    <pre
-                      className="inkwash-mono"
-                      style={{
-                        margin: 0,
-                        padding: '10px 12px',
-                        borderRadius: 'var(--radius-element)',
-                        border: '1px solid var(--color-border)',
-                        backgroundColor: 'var(--color-background-body)',
-                        fontSize: 12.5,
-                        wordBreak: 'break-all',
-                        whiteSpace: 'pre-wrap',
+                <Layout
+                  header={
+                    <DialogHeader
+                      title={`API 密钥已创建：${createdResult.item.name}`}
+                      hasDivider
+                      onOpenChange={(open) => {
+                        if (!open) setCreatedResult(null);
                       }}
-                    >
-                      {createdResult.plainKey}
-                    </pre>
-                  </VStack>
-                  <VStack gap={1.5}>
-                    <HStack hAlign="between" vAlign="center">
-                      <Text type="supporting" weight="semibold">
-                        自托管 .env 快速接入配置
-                      </Text>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        label={copiedId === 'created-env' ? '已复制' : '复制 .env 片段'}
-                        icon={
-                          <Icon
-                            icon={copiedId === 'created-env' ? CheckIcon : ClipboardDocumentIcon}
-                            size="sm"
-                          />
-                        }
-                        onClick={() =>
-                          void copyText(envSnippet, 'created-env', '已复制 .env 配置片段')
-                        }
-                      />
-                    </HStack>
-                    <pre
-                      className="inkwash-mono"
-                      style={{
-                        margin: 0,
-                        padding: '10px 12px',
-                        borderRadius: 'var(--radius-element)',
-                        border: '1px solid var(--color-border)',
-                        backgroundColor: 'var(--color-background-body)',
-                        fontSize: 12,
-                        overflowX: 'auto',
-                      }}
-                    >
-                      {envSnippet}
-                    </pre>
-                  </VStack>
-                  <HStack hAlign="end">
-                    <Button
-                      label="我已保存，关闭窗口"
-                      variant="primary"
-                      onClick={() => setCreatedResult(null)}
                     />
-                  </HStack>
-                </VStack>
+                  }
+                  content={
+                    <LayoutContent padding={4}>
+                      <VStack gap={4}>
+                        <Banner
+                          status="warning"
+                          collapsible={false}
+                          title="此密钥仅展示一次，关闭后无法再次查看"
+                          description="请立即复制并妥善保管。如不慎泄露，请随时在列表中吊销并重新生成。"
+                        />
+                        <VStack gap={1.5}>
+                          <HStack hAlign="between" vAlign="center">
+                            <Text type="supporting" weight="semibold">
+                              明文密钥（Bearer Token）
+                            </Text>
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              label={copiedId === 'plain' ? '已复制' : '复制密钥'}
+                              icon={
+                                <Icon
+                                  icon={copiedId === 'plain' ? CheckIcon : ClipboardDocumentIcon}
+                                  size="sm"
+                                />
+                              }
+                              onClick={() =>
+                                void copyText(
+                                  createdResult.plainKey,
+                                  'plain',
+                                  '已复制 API 密钥到剪贴板',
+                                )
+                              }
+                            />
+                          </HStack>
+                          <pre
+                            className="inkwash-mono"
+                            style={{
+                              margin: 0,
+                              padding: '10px 12px',
+                              borderRadius: 'var(--radius-element)',
+                              border: '1px solid var(--color-border)',
+                              backgroundColor: 'var(--color-background-body)',
+                              fontSize: 12.5,
+                              wordBreak: 'break-all',
+                              whiteSpace: 'pre-wrap',
+                            }}
+                          >
+                            {createdResult.plainKey}
+                          </pre>
+                        </VStack>
+                        <VStack gap={1.5}>
+                          <HStack hAlign="between" vAlign="center">
+                            <Text type="supporting" weight="semibold">
+                              自托管 .env 快速接入配置
+                            </Text>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              label={copiedId === 'created-env' ? '已复制' : '复制 .env 片段'}
+                              icon={
+                                <Icon
+                                  icon={
+                                    copiedId === 'created-env' ? CheckIcon : ClipboardDocumentIcon
+                                  }
+                                  size="sm"
+                                />
+                              }
+                              onClick={() =>
+                                void copyText(envSnippet, 'created-env', '已复制 .env 配置片段')
+                              }
+                            />
+                          </HStack>
+                          <pre
+                            className="inkwash-mono"
+                            style={{
+                              margin: 0,
+                              padding: '10px 12px',
+                              borderRadius: 'var(--radius-element)',
+                              border: '1px solid var(--color-border)',
+                              backgroundColor: 'var(--color-background-body)',
+                              fontSize: 12,
+                              overflowX: 'auto',
+                            }}
+                          >
+                            {envSnippet}
+                          </pre>
+                        </VStack>
+                      </VStack>
+                    </LayoutContent>
+                  }
+                  footer={
+                    <LayoutFooter hasDivider padding={3}>
+                      <HStack hAlign="end">
+                        <Button
+                          label="我已保存，关闭窗口"
+                          variant="primary"
+                          onClick={() => setCreatedResult(null)}
+                        />
+                      </HStack>
+                    </LayoutFooter>
+                  }
+                />
               </Dialog>
             )}
 
@@ -449,90 +489,112 @@ export function UserApiKeysPage() {
                 }}
                 purpose="form"
                 width={600}
-                padding={5}
+                maxHeight="calc(100dvh - 2rem)"
+                padding={0}
               >
-                <VStack gap={4}>
-                  <VStack gap={0.5}>
-                    <Heading level={4}>自托管与 CLI 接入指引</Heading>
-                    <Text type="supporting" color="secondary">
-                      本地部署 Inkwash 时，文稿正文与对话模型 API Key
-                      均留在本地，仅通过该密钥远程调用本站检测与精修推理引擎并按当前账号积分结算。
-                    </Text>
-                  </VStack>
-                  <VStack gap={1.5}>
-                    <HStack hAlign="between" vAlign="center">
-                      <Text type="supporting" weight="semibold">
-                        方式一：自托管网关 .env 配置（兼容 /v1/* 接口）
-                      </Text>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        label={copiedId === 'guide-env' ? '已复制' : '复制 .env'}
-                        icon={
-                          <Icon
-                            icon={copiedId === 'guide-env' ? CheckIcon : ClipboardDocumentIcon}
-                            size="sm"
-                          />
-                        }
-                        onClick={() =>
-                          void copyText(envSnippet, 'guide-env', '已复制 .env 配置片段')
-                        }
-                      />
-                    </HStack>
-                    <pre
-                      className="inkwash-mono"
-                      style={{
-                        margin: 0,
-                        padding: '10px 12px',
-                        borderRadius: 'var(--radius-element)',
-                        border: '1px solid var(--color-border)',
-                        backgroundColor: 'var(--color-background-body)',
-                        fontSize: 12,
-                        overflowX: 'auto',
+                <Layout
+                  header={
+                    <DialogHeader
+                      title="自托管与 CLI 接入指引"
+                      subtitle="本地部署 Inkwash 时，文稿正文与对话模型 API Key 均留在本地，仅通过该密钥远程调用本站检测与精修推理引擎并按当前账号积分结算。"
+                      hasDivider
+                      onOpenChange={(open) => {
+                        if (!open) setGuideOpen(false);
                       }}
-                    >
-                      {envSnippet}
-                    </pre>
-                  </VStack>
-                  <VStack gap={1.5}>
-                    <HStack hAlign="between" vAlign="center">
-                      <Text type="supporting" weight="semibold">
-                        方式二：CLI 命令行调用（支持自动等待冷启动唤醒）
-                      </Text>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        label={copiedId === 'guide-cli' ? '已复制' : '复制命令'}
-                        icon={
-                          <Icon
-                            icon={copiedId === 'guide-cli' ? CheckIcon : ClipboardDocumentIcon}
-                            size="sm"
-                          />
-                        }
-                        onClick={() =>
-                          void copyText(cliSnippet, 'guide-cli', '已复制 CLI 调用命令')
-                        }
-                      />
-                    </HStack>
-                    <pre
-                      className="inkwash-mono"
-                      style={{
-                        margin: 0,
-                        padding: '10px 12px',
-                        borderRadius: 'var(--radius-element)',
-                        border: '1px solid var(--color-border)',
-                        backgroundColor: 'var(--color-background-body)',
-                        fontSize: 12,
-                        overflowX: 'auto',
-                      }}
-                    >
-                      {cliSnippet}
-                    </pre>
-                  </VStack>
-                  <HStack hAlign="end">
-                    <Button label="关闭" variant="secondary" onClick={() => setGuideOpen(false)} />
-                  </HStack>
-                </VStack>
+                    />
+                  }
+                  content={
+                    <LayoutContent padding={4}>
+                      <VStack gap={4}>
+                        <VStack gap={1.5}>
+                          <HStack hAlign="between" vAlign="center">
+                            <Text type="supporting" weight="semibold">
+                              方式一：自托管网关 .env 配置（兼容 /v1/* 接口）
+                            </Text>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              label={copiedId === 'guide-env' ? '已复制' : '复制 .env'}
+                              icon={
+                                <Icon
+                                  icon={
+                                    copiedId === 'guide-env' ? CheckIcon : ClipboardDocumentIcon
+                                  }
+                                  size="sm"
+                                />
+                              }
+                              onClick={() =>
+                                void copyText(envSnippet, 'guide-env', '已复制 .env 配置片段')
+                              }
+                            />
+                          </HStack>
+                          <pre
+                            className="inkwash-mono"
+                            style={{
+                              margin: 0,
+                              padding: '10px 12px',
+                              borderRadius: 'var(--radius-element)',
+                              border: '1px solid var(--color-border)',
+                              backgroundColor: 'var(--color-background-body)',
+                              fontSize: 12,
+                              overflowX: 'auto',
+                            }}
+                          >
+                            {envSnippet}
+                          </pre>
+                        </VStack>
+                        <VStack gap={1.5}>
+                          <HStack hAlign="between" vAlign="center">
+                            <Text type="supporting" weight="semibold">
+                              方式二：CLI 命令行调用（支持自动等待冷启动唤醒）
+                            </Text>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              label={copiedId === 'guide-cli' ? '已复制' : '复制命令'}
+                              icon={
+                                <Icon
+                                  icon={
+                                    copiedId === 'guide-cli' ? CheckIcon : ClipboardDocumentIcon
+                                  }
+                                  size="sm"
+                                />
+                              }
+                              onClick={() =>
+                                void copyText(cliSnippet, 'guide-cli', '已复制 CLI 调用命令')
+                              }
+                            />
+                          </HStack>
+                          <pre
+                            className="inkwash-mono"
+                            style={{
+                              margin: 0,
+                              padding: '10px 12px',
+                              borderRadius: 'var(--radius-element)',
+                              border: '1px solid var(--color-border)',
+                              backgroundColor: 'var(--color-background-body)',
+                              fontSize: 12,
+                              overflowX: 'auto',
+                            }}
+                          >
+                            {cliSnippet}
+                          </pre>
+                        </VStack>
+                      </VStack>
+                    </LayoutContent>
+                  }
+                  footer={
+                    <LayoutFooter hasDivider padding={3}>
+                      <HStack hAlign="end">
+                        <Button
+                          label="关闭"
+                          variant="secondary"
+                          onClick={() => setGuideOpen(false)}
+                        />
+                      </HStack>
+                    </LayoutFooter>
+                  }
+                />
               </Dialog>
             )}
 

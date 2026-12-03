@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { HStack, Layout, LayoutContent, VStack } from '@astryxdesign/core/Layout';
+import { HStack, Layout, LayoutContent, LayoutFooter, VStack } from '@astryxdesign/core/Layout';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Button } from '@astryxdesign/core/Button';
 import { TextInput } from '@astryxdesign/core/TextInput';
@@ -27,6 +27,8 @@ export function RenameProjectDialog({ project, onClose, onConfirm }: RenameProje
       }}
       purpose="form"
       width={440}
+      maxHeight="calc(100dvh - 2rem)"
+      padding={0}
     >
       <Layout
         header={
@@ -47,22 +49,26 @@ export function RenameProjectDialog({ project, onClose, onConfirm }: RenameProje
                 onChange={setTitle}
                 placeholder="输入新的文稿名称"
               />
-              <HStack gap={2} hAlign="end">
-                <Button label="取消" variant="ghost" onClick={onClose} />
-                <Button
-                  label="保存"
-                  variant="primary"
-                  isDisabled={!title.trim()}
-                  onClick={() => {
-                    if (project && title.trim()) {
-                      onConfirm(project.id, title.trim());
-                      onClose();
-                    }
-                  }}
-                />
-              </HStack>
             </VStack>
           </LayoutContent>
+        }
+        footer={
+          <LayoutFooter hasDivider padding={3}>
+            <HStack gap={2} hAlign="end">
+              <Button label="取消" variant="secondary" onClick={onClose} />
+              <Button
+                label="保存"
+                variant="primary"
+                isDisabled={!title.trim()}
+                onClick={() => {
+                  if (project && title.trim()) {
+                    onConfirm(project.id, title.trim());
+                    onClose();
+                  }
+                }}
+              />
+            </HStack>
+          </LayoutFooter>
         }
       />
     </Dialog>

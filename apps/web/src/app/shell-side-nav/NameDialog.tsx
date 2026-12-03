@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { HStack, Layout, LayoutContent, VStack } from '@astryxdesign/core/Layout';
+import { HStack, Layout, LayoutContent, LayoutFooter, VStack } from '@astryxdesign/core/Layout';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Button } from '@astryxdesign/core/Button';
 import { TextInput } from '@astryxdesign/core/TextInput';
@@ -44,6 +44,8 @@ export function NameDialog({
       }}
       purpose="form"
       width={400}
+      maxHeight="calc(100dvh - 2rem)"
+      padding={0}
     >
       <Layout
         header={
@@ -66,17 +68,21 @@ export function NameDialog({
                   if (e.key === 'Enter') submit();
                 }}
               />
-              <HStack gap={2} hAlign="end">
-                <Button label="取消" variant="ghost" onClick={onClose} />
-                <Button
-                  label={request?.confirmLabel ?? '保存'}
-                  variant="primary"
-                  isDisabled={!value.trim()}
-                  onClick={submit}
-                />
-              </HStack>
             </VStack>
           </LayoutContent>
+        }
+        footer={
+          <LayoutFooter hasDivider padding={3}>
+            <HStack gap={2} hAlign="end">
+              <Button label="取消" variant="secondary" onClick={onClose} />
+              <Button
+                label={request?.confirmLabel ?? '保存'}
+                variant="primary"
+                isDisabled={!value.trim()}
+                onClick={submit}
+              />
+            </HStack>
+          </LayoutFooter>
         }
       />
     </Dialog>

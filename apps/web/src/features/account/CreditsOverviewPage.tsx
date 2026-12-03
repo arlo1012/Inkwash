@@ -4,11 +4,11 @@ import { GiftIcon } from '@heroicons/react/24/outline';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
-import { Dialog } from '@astryxdesign/core/Dialog';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Grid } from '@astryxdesign/core/Grid';
 import { Icon } from '@astryxdesign/core/Icon';
-import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { HStack, Layout, LayoutContent, LayoutFooter, VStack } from '@astryxdesign/core/Layout';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
@@ -434,31 +434,50 @@ export function CreditsOverviewPage() {
           }}
           purpose="form"
           width={380}
-          padding={5}
+          maxHeight="calc(100dvh - 2rem)"
+          padding={0}
         >
-          <VStack gap={4} hAlign="center">
-            <Heading level={4}>人机安全校验</Heading>
-            <Text type="supporting" color="secondary">
-              请完成 Cloudflare Turnstile 验证后自动领取今日签到积分。
-            </Text>
-            <TurnstileWidget
-              siteKey={capabilities.turnstile.siteKey}
-              action="checkin"
-              resetKey={turnstileReset}
-              onToken={(token) => {
-                if (token && !checkingIn) {
-                  void submitCheckin(token);
-                }
-              }}
-              onError={(msg) => showToast({ body: msg, uniqueID: 'pa-checkin-ts-err' })}
-            />
-            <Button
-              label="取消"
-              variant="secondary"
-              isDisabled={checkingIn}
-              onClick={() => setTurnstileOpen(false)}
-            />
-          </VStack>
+          <Layout
+            header={
+              <DialogHeader
+                title="人机安全校验"
+                subtitle="请完成 Cloudflare Turnstile 验证后自动领取今日签到积分。"
+                hasDivider
+                onOpenChange={(open) => {
+                  if (!open && !checkingIn) setTurnstileOpen(false);
+                }}
+              />
+            }
+            content={
+              <LayoutContent padding={4}>
+                <VStack gap={3} hAlign="center">
+                  <TurnstileWidget
+                    siteKey={capabilities.turnstile.siteKey}
+                    action="checkin"
+                    resetKey={turnstileReset}
+                    onToken={(token) => {
+                      if (token && !checkingIn) {
+                        void submitCheckin(token);
+                      }
+                    }}
+                    onError={(msg) => showToast({ body: msg, uniqueID: 'pa-checkin-ts-err' })}
+                  />
+                </VStack>
+              </LayoutContent>
+            }
+            footer={
+              <LayoutFooter hasDivider padding={3}>
+                <HStack hAlign="end">
+                  <Button
+                    label="取消"
+                    variant="secondary"
+                    isDisabled={checkingIn}
+                    onClick={() => setTurnstileOpen(false)}
+                  />
+                </HStack>
+              </LayoutFooter>
+            }
+          />
         </Dialog>
       )}
     </AccountPageShell>

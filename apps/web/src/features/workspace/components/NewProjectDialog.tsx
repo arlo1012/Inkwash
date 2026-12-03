@@ -10,7 +10,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Icon } from '@astryxdesign/core/Icon';
-import { HStack, Layout, LayoutContent, VStack } from '@astryxdesign/core/Layout';
+import { HStack, Layout, LayoutContent, LayoutFooter, VStack } from '@astryxdesign/core/Layout';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
@@ -241,6 +241,8 @@ export function NewProjectDialog({
       }}
       purpose="form"
       width={660}
+      maxHeight="min(760px, calc(100dvh - 2rem))"
+      padding={0}
     >
       <Layout
         header={
@@ -489,25 +491,28 @@ export function NewProjectDialog({
                   </SegmentedControl>
                 </HStack>
               )}
-
-              <HStack gap={2} hAlign="end">
-                <Button
-                  label="取消"
-                  variant="ghost"
-                  onClick={() => {
-                    resetForm();
-                    onOpenChange(false);
-                  }}
-                />
-                <Button
-                  label="创建项目"
-                  variant="primary"
-                  icon={<Icon icon={PlusIcon} size="sm" />}
-                  onClick={() => void handleSubmit()}
-                />
-              </HStack>
             </VStack>
           </LayoutContent>
+        }
+        footer={
+          <LayoutFooter hasDivider padding={3}>
+            <HStack gap={2} hAlign="end">
+              <Button
+                label="取消"
+                variant="secondary"
+                onClick={() => {
+                  resetForm();
+                  onOpenChange(false);
+                }}
+              />
+              <Button
+                label="创建项目"
+                variant="primary"
+                icon={<Icon icon={PlusIcon} size="sm" />}
+                onClick={() => void handleSubmit()}
+              />
+            </HStack>
+          </LayoutFooter>
         }
       />
     </Dialog>
