@@ -15,12 +15,12 @@ import { Card } from '@astryxdesign/core/Card';
 import { Divider } from '@astryxdesign/core/Divider';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Banner } from '@astryxdesign/core/Banner';
-import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import type { GatewayCapabilities } from '@inkwash/core';
 import { TurnstileWidget } from '../../components/TurnstileWidget';
 import { GatewayApiError } from '../../infra/api/http';
 import { submitPasscodeLogin, verifyLoginTurnstile } from '../../infra/api/auth';
+import './page.css';
 
 type SvgIconComponent = ComponentType<SVGProps<SVGSVGElement>>;
 
@@ -76,22 +76,7 @@ const pageStyle: CSSProperties = {
 
 const contentStyle: CSSProperties = {
   width: '100%',
-  maxWidth: 440,
-};
-
-const brandButtonStyle: CSSProperties = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  padding: '4px 8px',
-  border: 0,
-  background: 'transparent',
-  cursor: 'pointer',
-  color: 'var(--color-text-primary)',
-  fontSize: 20,
-  fontWeight: 700,
-  letterSpacing: '-0.02em',
-  lineHeight: 1.2,
+  maxWidth: 420,
 };
 
 export type AuthCardMode = 'login' | 'register';
@@ -146,6 +131,7 @@ export default function LoginCardPage({
 
   const handleSwitchMode = (next: AuthCardMode) => {
     if (!allowRegistration && next === 'register') return;
+    if (next === activeMode) return;
     setRequestedMode(next);
     setPasscodeError(null);
     onModeChange?.(next);
@@ -210,6 +196,7 @@ export default function LoginCardPage({
 
   const isRegisterMode = activeMode === 'register';
   const showModeToggle = allowRegistration && anyOAuthEnabled;
+  const showFooterLinks = Boolean(onBackToLanding || onContinueOpenAccess);
 
   return (
     <Center role="main" axis="both" padding={6} style={pageStyle}>
@@ -217,7 +204,7 @@ export default function LoginCardPage({
         {onBackToLanding ? (
           <button
             type="button"
-            style={brandButtonStyle}
+            className="inkwash-auth-brand"
             aria-label="返回 Inkwash 介绍首页"
             onClick={onBackToLanding}
           >
@@ -232,31 +219,40 @@ export default function LoginCardPage({
         <Card padding={8} width="100%">
           <VStack gap={4} hAlign="stretch">
             {showModeToggle && (
-              <SegmentedControl
-                label="认证方式切换"
-                size="md"
-                value={activeMode}
-                onChange={(value) => {
-                  if (value === 'login' || value === 'register') {
-                    handleSwitchMode(value);
-                  }
-                }}
-              >
-                <SegmentedControlItem value="login" label="登录已有账号" />
-                <SegmentedControlItem value="register" label="注册新账号" />
-              </SegmentedControl>
+              <div className="inkwash-auth-tabs" role="tablist" aria-label="登录或注册模式">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!isRegisterMode}
+                  data-active={!isRegisterMode}
+                  className="inkwash-auth-tab"
+                  onClick={() => handleSwitchMode('login')}
+                >
+                  登录
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isRegisterMode}
+                  data-active={isRegisterMode}
+                  className="inkwash-auth-tab"
+                  onClick={() => handleSwitchMode('register')}
+                >
+                  注册
+                </button>
+              </div>
             )}
 
             <VStack gap={1} hAlign="center">
               <Heading level={2} accessibilityLevel={1}>
-                {isRegisterMode ? '注册新账号' : '登录工作台'}
+                {isRegisterMode ? '创建新账号' : '登录工作台'}
               </Heading>
               <Text type="body" color="secondary" style={{ textAlign: 'center' }}>
                 {isRegisterMode
-                  ? '使用第三方账号一键完成注册并进入创作工作台'
+                  ? '使用第三方账号一键注册并进入工作台'
                   : capabilities.passcodeEnabled && !anyOAuthEnabled
                     ? '输入自用访问口令继续'
-                    : '登录已有账号以进入创作工作台'}
+                    : '选择登录方式以进入创作工作台'}
               </Text>
             </VStack>
 
@@ -368,29 +364,34 @@ export default function LoginCardPage({
               你的对话模型配置、API Key 及文章版本历史均保存在本机浏览器，不会上传至服务器。
             </span>
 
-            {onContinueOpenAccess && (
-              <Button
-                label={
-                  capabilities.authRequired
-                    ? '返回工作台（检测与精修仍需登录）'
-                    : '进入本地工作台（当前已放开免登录）'
-                }
-                variant="ghost"
-                size="md"
-                width="100%"
-                onClick={onContinueOpenAccess}
-              />
-            )}
-
-            {onBackToLanding && (
-              <Button
-                label="返回介绍首页"
-                variant="ghost"
-                size="md"
-                width="100%"
-                icon={<Icon icon={ArrowLeftIcon} size="sm" />}
-                onClick={onBackToLanding}
-              />
+            {showFooterLinks && (
+              <div className="inkwash-auth-footer-links">
+                {onBackToLanding && (
+                  <button
+                    type="button"
+                    className="inkwash-auth-footer-btn"
+                    onClick={onBackToLanding}
+                  >
+                    <Icon icon={ArrowLeftIcon} size="sm" />
+                    <span>返回介绍首页</span>
+                  </button>
+                )}
+                {onBackToLanding && onContinueOpenAccess && (
+                  <span className="inkwash-auth-footer-sep" aria-hidden="true">
+                    ·
+                  </span>
+                )}
+                {onContinueOpenAccess && (
+                  <button
+                    type="button"
+                    className="inkwash-auth-footer-btn"
+                    title={capabilities.authRequired ? '检测与精修仍需登录' : undefined}
+                    onClick={onContinueOpenAccess}
+                  >
+                    {capabilities.authRequired ? '先看工作台' : '进入本地工作台'}
+                  </button>
+                )}
+              </div>
             )}
           </VStack>
         </Card>

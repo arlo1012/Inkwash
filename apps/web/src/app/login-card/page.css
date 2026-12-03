@@ -1,0 +1,115 @@
+/* Styles used only by login-card/page.tsx. */
+
+.inkwash-auth-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.inkwash-auth-brand:hover {
+  opacity: 0.82;
+}
+
+.inkwash-auth-tabs {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background-color: color-mix(in srgb, var(--color-text-primary) 5%, var(--color-background-body));
+  border: 1px solid color-mix(in srgb, var(--color-border) 75%, transparent);
+}
+
+.inkwash-auth-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.inkwash-auth-tab:hover:not([data-active='true']) {
+  color: var(--color-text-primary);
+}
+
+.inkwash-auth-tab:focus-visible {
+  outline: 2px solid var(--color-border-emphasized);
+  outline-offset: -2px;
+}
+
+.inkwash-auth-tab[data-active='true'] {
+  background-color: var(--color-background-surface);
+  color: var(--color-text-primary);
+  font-weight: 600;
+  border-color: color-mix(in srgb, var(--color-border) 82%, transparent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.inkwash-auth-footer-links {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding-top: 2px;
+}
+
+.inkwash-auth-footer-sep {
+  color: var(--color-border-emphasized);
+  font-size: 13px;
+  user-select: none;
+}
+
+.inkwash-auth-footer-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition:
+    color 140ms ease,
+    background-color 140ms ease;
+}
+
+.inkwash-auth-footer-btn:hover {
+  color: var(--color-text-primary);
+  background-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+}
+
+.inkwash-auth-footer-btn:focus-visible {
+  outline: 2px solid var(--color-border-emphasized);
+  outline-offset: 1px;
+}
