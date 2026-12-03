@@ -155,7 +155,7 @@ export function LandingPage({
             <div className="inkwash-landing-hero-inner">
               <div className="inkwash-landing-hero-pill">
                 <span className="inkwash-landing-eyebrow-dot" aria-hidden="true" />
-                <span>开源 · 中文小说去 AI 味诊断、局部精修与保真审计工作台</span>
+                <span>中文小说去 AI 味诊断、局部精修与保真审计工作台</span>
               </div>
 
               <h1 className="inkwash-landing-hero-title">洗去机械痕迹，保留叙事本真</h1>
