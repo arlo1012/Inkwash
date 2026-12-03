@@ -1,14 +1,26 @@
 FROM node:24-slim AS build
 WORKDIR /app
-RUN corepack enable
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
-COPY packages/core/package.json packages/core/tsconfig.json packages/core/tsconfig.build.json ./packages/core/
-COPY apps/gateway/package.json apps/gateway/tsconfig.json apps/gateway/tsconfig.build.json ./apps/gateway/
-RUN pnpm install --frozen-lockfile
+ENV COREPACK_ENABLE_STRICT=0 \
+    pnpm_config_store_dir=/pnpm/store
+RUN corepack enable && corepack prepare pnpm@10.29.2 --activate
+
+# Copy ONLY workspace manifest & lockfile first so pnpm install is cached across all source/config edits.
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY packages/core/package.json ./packages/core/
+COPY apps/gateway/package.json ./apps/gateway/
+RUN --mount=type=cache,id=inkwash-pnpm-store,target=/pnpm/store \
+    pnpm install --frozen-lockfile
+
+# Copy build configs and source code AFTER dependency installation.
+COPY tsconfig.base.json ./
+COPY packages/core/tsconfig.json packages/core/tsconfig.build.json ./packages/core/
 COPY packages/core/src ./packages/core/src
+COPY apps/gateway/tsconfig.json apps/gateway/tsconfig.build.json ./apps/gateway/
 COPY apps/gateway/src ./apps/gateway/src
 RUN pnpm --filter @inkwash/core build && pnpm --filter @inkwash/gateway build
-RUN rm -rf node_modules packages/core/node_modules apps/gateway/node_modules && pnpm install --prod --frozen-lockfile --offline
+RUN --mount=type=cache,id=inkwash-pnpm-store,target=/pnpm/store \
+    rm -rf node_modules packages/core/node_modules apps/gateway/node_modules \
+    && pnpm install --prod --frozen-lockfile --offline
 
 FROM node:24-slim AS runtime
 WORKDIR /app
