@@ -11,6 +11,8 @@ import type {
   CreditLedgerKind,
   CreditsPolicySettings,
   CreditsSummary,
+  EditTraceDetail,
+  EditTraceSummaryItem,
   SensitiveWordCreate,
   SensitiveWordImport,
   SensitiveWordItem,
@@ -73,6 +75,13 @@ import {
   updatePgSensitiveWordPolicy,
 } from './pg/sensitive-words.js';
 import {
+  createPgEditTrace,
+  deletePgEditTrace,
+  exportPgEditTraces,
+  getPgEditTraceById,
+  listPgEditTraces,
+} from './pg/traces.js';
+import {
   ensurePgUser,
   getPgUserById,
   hasPgActiveAdminForProviders,
@@ -88,6 +97,8 @@ import type {
   CallLogInput,
   CallSettlementSpec,
   DbModelRecord,
+  EditTraceCreateInput,
+  EditTraceFilter,
   GatewayRepository,
   PagedResult,
   ReclaimedReservationsResult,
@@ -354,5 +365,25 @@ export class PostgresGatewayRepository implements GatewayRepository {
 
   updateSensitiveWordPolicy(patch: Partial<SensitiveWordPolicy>): Promise<SensitiveWordPolicy> {
     return updatePgSensitiveWordPolicy(this.ctx, patch);
+  }
+
+  createEditTrace(input: EditTraceCreateInput): Promise<EditTraceSummaryItem> {
+    return createPgEditTrace(this.ctx, input);
+  }
+
+  listEditTraces(filter?: EditTraceFilter): Promise<PagedResult<EditTraceSummaryItem>> {
+    return listPgEditTraces(this.ctx, filter);
+  }
+
+  getEditTraceById(id: string): Promise<EditTraceDetail | null> {
+    return getPgEditTraceById(this.ctx, id);
+  }
+
+  deleteEditTrace(id: string): Promise<boolean> {
+    return deletePgEditTrace(this.ctx, id);
+  }
+
+  exportEditTraces(filter?: Omit<EditTraceFilter, 'limit' | 'offset'>): Promise<EditTraceDetail[]> {
+    return exportPgEditTraces(this.ctx, filter);
   }
 }

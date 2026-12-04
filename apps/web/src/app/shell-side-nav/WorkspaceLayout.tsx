@@ -1,15 +1,15 @@
-import { Suspense, useCallback, type CSSProperties } from 'react';
+import { Suspense, useCallback, useMemo, useState, type CSSProperties } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
-import { FolderOpenIcon, ViewColumnsIcon } from '@heroicons/react/24/outline';
+import { FolderOpenIcon } from '@heroicons/react/24/outline';
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Button } from '@astryxdesign/core/Button';
 import { Center } from '@astryxdesign/core/Center';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Icon } from '@astryxdesign/core/Icon';
-import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { VStack } from '@astryxdesign/core/Layout';
 import { ResizeHandle } from '@astryxdesign/core/Resizable';
+import { SizeProvider } from '@astryxdesign/core/SizeContext';
 import { Text } from '@astryxdesign/core/Text';
-import { Toolbar } from '@astryxdesign/core/Toolbar';
 import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden';
 import { getRootRevision } from '@inkwash/core';
 import { useAppSession } from '../AppSessionContext';
@@ -23,7 +23,8 @@ import { splitScopedUserText } from '../../features/chat/chatThreads';
 import { FolderFileTreePanel } from '../../features/file-tree/FolderFileTreePanel';
 import { MobileBottomNav } from '../../features/workspace/components/MobileBottomNav';
 import { RightInspectorPane } from '../../features/workspace/components/RightInspectorPane';
-import { WorkspaceViewSwitcher } from '../../features/workspace/components/WorkspaceViewSwitcher';
+import { UploadTraceDialog } from '../../features/workspace/components/UploadTraceDialog';
+import { WorkspaceTopbar } from '../../features/workspace/components/WorkspaceTopbar';
 import type { PersonalConsoleView } from '../../features/admin/UserConsoleSections';
 import { WorkspaceSideNav, type SidebarActiveView } from './WorkspaceSideNav';
 import { WorkspaceModals } from './WorkspaceModals';
@@ -145,6 +146,25 @@ function WorkspaceLayoutInner({
     diskSyncProps,
   } = ctrl;
 
+  const [isUploadTraceOpen, setIsUploadTraceOpen] = useState(false);
+  const [uploadedTraceHeads, setUploadedTraceHeads] = useState<Record<string, string>>({});
+
+  const traceProject = useMemo(() => {
+    if (!activeDoc || !effectivePolicy) return null;
+    const mergedEntities = [
+      ...new Set([
+        ...(activeMeta?.sharedEntities ?? []),
+        ...(activeDoc.fileEntities ?? []),
+        ...(activeDoc.knownEntities ?? []),
+      ]),
+    ];
+    return {
+      ...activeDoc,
+      policy: effectivePolicy,
+      knownEntities: mergedEntities,
+    };
+  }, [activeDoc, activeMeta?.sharedEntities, effectivePolicy]);
+
   if (!activeMeta || !effectivePolicy || !diskSyncProps) {
     return (
       <VStack hAlign="center" vAlign="center" style={{ height: '100dvh' }}>
@@ -259,7 +279,8 @@ function WorkspaceLayoutInner({
   );
 
   return (
-    <div ref={ctrl.rootRef} className="inkwash-shell-root">
+    <SizeProvider value="sm">
+      <div ref={ctrl.rootRef} className="inkwash-shell-root">
       <VisuallyHidden as="h1">Inkwash — 文稿审阅与版本对比工作台</VisuallyHidden>
 
       <AppShell
@@ -421,57 +442,24 @@ function WorkspaceLayoutInner({
                       onFormatText={ctrl.handleFormatText}
                       onScanNow={ctrl.handleScanNow}
                       onRewriteViaEngine={ctrl.handleRewriteViaEngine}
+                      canUploadTraces={capabilities.canUploadTraces}
+                      isTraceUploadedForHead={Boolean(
+                        activeDoc && uploadedTraceHeads[activeDoc.id] === activeDoc.headRevisionId,
+                      )}
+                      onOpenUploadTrace={() => setIsUploadTraceOpen(true)}
                     />
                   ) : (
                     <>
-                      <Toolbar
+                      <WorkspaceTopbar
                         label="工作区标题栏"
-                        className="inkwash-pane-topbar"
-                        startContent={
-                          <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
-                            {isFolderProject && (
-                              <span className="inkwash-tree-mobile-trigger">
-                                <Button
-                                  label="目录"
-                                  variant="secondary"
-                                  icon={<Icon icon={FolderOpenIcon} size="sm" />}
-                                  onClick={() => ctrl.setIsTreeDrawerOpen(true)}
-                                />
-                              </span>
-                            )}
-                            <Text
-                              type="body"
-                              weight="semibold"
-                              maxLines={1}
-                              style={{ minWidth: 0 }}
-                            >
-                              {activeDoc ? activeDoc.title : activeMeta.title}
-                            </Text>
-                            <span
-                              className="inkwash-toolbar-sep"
-                              role="separator"
-                              aria-orientation="vertical"
-                            />
-                            <WorkspaceViewSwitcher
-                              activeSection={ctrl.section}
-                              onSelectSection={ctrl.handleSelectSection}
-                            />
-                          </HStack>
-                        }
-                        endContent={
-                          <HStack gap={1} vAlign="center" style={{ flexShrink: 0 }}>
-                            {diskSyncControl}
-                            <span className="inkwash-desktop-only">
-                              <Button
-                                label={ctrl.isInspectorOpen ? '收起侧栏' : '展开侧栏'}
-                                size="sm"
-                                variant="ghost"
-                                icon={<Icon icon={ViewColumnsIcon} size="sm" />}
-                                onClick={() => ctrl.setIsInspectorOpen((v) => !v)}
-                              />
-                            </span>
-                          </HStack>
-                        }
+                        title={activeDoc ? activeDoc.title : activeMeta.title}
+                        activeSection={ctrl.section}
+                        onSelectSection={ctrl.handleSelectSection}
+                        isFolderProject={isFolderProject}
+                        onOpenTreeDrawer={() => ctrl.setIsTreeDrawerOpen(true)}
+                        diskSyncControl={diskSyncControl}
+                        isInspectorOpen={ctrl.isInspectorOpen}
+                        onToggleInspector={() => ctrl.setIsInspectorOpen((v) => !v)}
                       />
 
                       {diskSyncBanner}
@@ -745,8 +733,27 @@ function WorkspaceLayoutInner({
         onConfirmRename={store.renameProject}
       />
 
+      {traceProject && (
+        <UploadTraceDialog
+          isOpen={isUploadTraceOpen}
+          onClose={() => setIsUploadTraceOpen(false)}
+          project={traceProject}
+          turns={store.turns}
+          modelId={ctrl.effectiveSelectedModelId}
+          assistantModel={activeProfile?.model ?? null}
+          lastUploadedHeadId={uploadedTraceHeads[traceProject.id] ?? null}
+          onUploaded={({ headRevisionId }) => {
+            setUploadedTraceHeads((prev) => ({
+              ...prev,
+              [traceProject.id]: headRevisionId,
+            }));
+          }}
+        />
+      )}
+
       {confirmDialog.element}
-    </div>
+      </div>
+    </SizeProvider>
   );
 }
 

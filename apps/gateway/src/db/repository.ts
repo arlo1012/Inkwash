@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   AdminSystemLimitsSchema,
   HttpUrlWithoutCredsSchema,
+  TraceUploadModeSchema,
   type AccountOverview,
   type AdminModelConfig,
   type AdminModelUpsert,
@@ -16,6 +17,9 @@ import {
   type CreditLedgerKind,
   type CreditsPolicySettings,
   type CreditsSummary,
+  type EditTraceCreatePayload,
+  type EditTraceDetail,
+  type EditTraceSummaryItem,
   type EngineOperation,
   type ModelHealthStatus,
   type PublicModelInfo,
@@ -28,6 +32,8 @@ import {
   type SensitiveWordStats,
   type SensitiveWordUpdate,
   type TokenSource,
+  type TraceUploadMode,
+  type TraceVerdict,
   type UserApiKeyItem,
   type UserApiKeyStatus,
   type UserRole,
@@ -56,6 +62,7 @@ export interface StoredSystemConfig {
   authRequired: boolean;
   allowRegistration: boolean;
   showLandingPage: boolean;
+  traceUploadMode?: TraceUploadMode;
   sessionTtlSec: number;
   allowedUsers: string[];
   adminUsers: string[];
@@ -93,6 +100,7 @@ export const StoredSystemConfigSchema: z.ZodType<StoredSystemConfig> = z.object(
   authRequired: z.boolean().default(false),
   allowRegistration: z.boolean().default(true),
   showLandingPage: z.boolean().default(true),
+  traceUploadMode: TraceUploadModeSchema.default('admin_only'),
   sessionTtlSec: z.number().int().min(300).max(2592000).default(604800),
   allowedUsers: z.array(z.string()).default([]),
   adminUsers: z.array(z.string()).default([]),
@@ -226,6 +234,22 @@ export interface ApiKeyCreateInput {
 export interface ApiKeyAuthRecord {
   apiKeyId: string;
   user: UserRecord;
+}
+
+export interface EditTraceFilter {
+  verdict?: TraceVerdict;
+  tag?: string;
+  query?: string;
+  userId?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface EditTraceCreateInput {
+  id: string;
+  userId: string | null;
+  payload: EditTraceCreatePayload;
+  payloadBytes: number;
 }
 
 export interface PagedResult<T> {
@@ -425,4 +449,10 @@ export interface GatewayRepository {
   getOrInitRuntimeSecrets(seedSecret?: string): Promise<RuntimeSecretsRecord>;
   getStoredSystemConfig(): Promise<StoredSystemConfig | null>;
   saveStoredSystemConfig(value: StoredSystemConfig): Promise<StoredSystemConfig>;
+
+  createEditTrace(input: EditTraceCreateInput): Promise<EditTraceSummaryItem>;
+  listEditTraces(filter?: EditTraceFilter): Promise<PagedResult<EditTraceSummaryItem>>;
+  getEditTraceById(id: string): Promise<EditTraceDetail | null>;
+  deleteEditTrace(id: string): Promise<boolean>;
+  exportEditTraces(filter?: Omit<EditTraceFilter, 'limit' | 'offset'>): Promise<EditTraceDetail[]>;
 }

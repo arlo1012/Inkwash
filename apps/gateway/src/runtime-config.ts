@@ -70,6 +70,7 @@ export function buildStoredSystemConfigFromBoot(
     authRequired: boot.authRequired,
     allowRegistration: boot.allowRegistration,
     showLandingPage: boot.showLandingPage,
+    traceUploadMode: boot.traceUploadMode,
     sessionTtlSec: boot.sessionTtlSec,
     allowedUsers: [...boot.allowedUsers],
     adminUsers: [...boot.adminUsers],
@@ -235,6 +236,7 @@ export class RuntimeConfigManager {
       authRequired: this.stored.authRequired,
       allowRegistration: this.stored.allowRegistration ?? true,
       showLandingPage: this.stored.showLandingPage ?? true,
+      traceUploadMode: this.stored.traceUploadMode ?? this.bootConfig.traceUploadMode,
       sessionTtlSec: this.stored.sessionTtlSec,
       allowedUsers: [...this.stored.allowedUsers],
       adminUsers: [...this.stored.adminUsers],
@@ -441,6 +443,8 @@ export class RuntimeConfigManager {
       authRequired: nextAuthRequired,
       allowRegistration: patch.allowRegistration ?? this.stored.allowRegistration ?? true,
       showLandingPage: patch.showLandingPage ?? this.stored.showLandingPage ?? true,
+      traceUploadMode:
+        patch.traceUploadMode ?? this.stored.traceUploadMode ?? this.bootConfig.traceUploadMode,
       sessionTtlSec: patch.sessionTtlSec ?? this.stored.sessionTtlSec,
       allowedUsers: normalizeUserList(patch.allowedUsers, this.stored.allowedUsers),
       adminUsers: nextAdminUsers,
@@ -510,6 +514,7 @@ export class RuntimeConfigManager {
       authRequired: this.isLocalDevNoAuth() ? false : this.stored.authRequired,
       allowRegistration: this.stored.allowRegistration ?? true,
       showLandingPage: this.stored.showLandingPage ?? true,
+      traceUploadMode: this.stored.traceUploadMode ?? this.bootConfig.traceUploadMode,
       sessionSecret: this.sessionSecret,
       sessionTtlSec: this.stored.sessionTtlSec,
       passcode: {

@@ -339,4 +339,114 @@ describe('upstream task boundaries', () => {
       }
     }
   });
+
+  it('attaches Modal-Key and Modal-Secret only to Modal endpoints (including /health and 303 hops) and redacts them', async () => {
+    const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+    const fetchMock = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      seen.push({ url, headers });
+      if (url.endsWith('/health')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ status: 'ok', echo: 'ws-modal-secret-999', version: '2.3.3' }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith('/v1/jev/scan')) {
+        return Promise.resolve(
+          new Response(null, { status: 303, headers: { location: '/v1/jev/scan-result' } }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ chars: 12, segment_ai_prob: 0.12 }), { status: 200 }),
+      );
+    }) as unknown as typeof fetch;
+
+    const modalClient = new InkwashUpstreamClient(
+      {
+        upstreamBaseUrl: 'https://demo--inkwash-v2-service-web.us-east.modal.run',
+        defaultModelId: 'default',
+        defaultModelName: '默认',
+        seedModels: [],
+        apiKey: 'app-bearer-key',
+        modalProxyKey: 'wk-modal-key-123',
+        modalProxySecret: 'ws-modal-secret-999',
+        modalProxyAuthHosts: new Set(),
+        modelKeysDir: '/tmp',
+        allowedUpstreamHosts: new Set(),
+        scanTimeoutMs: 10000,
+        rewriteTimeoutMs: 10000,
+        surgicalTimeoutMs: 10000,
+        maxQueueDepth: 4,
+        globalMaxConcurrent: 2,
+        actorMaxConcurrent: 2,
+        actorMaxQueued: 2,
+        globalRequestsPerMinute: 60,
+        warmTtlSec: 300,
+        healthCooldownSec: 20,
+      },
+      new SerialTaskQueue(4),
+      fetchMock,
+    );
+
+    const health = await modalClient.probeHealth('/health');
+    expect(health.ok).toBe(true);
+    await modalClient.scan('t1', {
+      text: '这是一段用来测试 Modal 边缘代理鉴权的中文正文。',
+      include_windows: true,
+      include_paragraphs: false,
+      window_chars: 265,
+      top_k_paragraphs: 5,
+      temp: 0.9,
+    });
+
+    expect(seen).toHaveLength(3);
+    // GET /health MUST carry Modal-Key and Modal-Secret even without Bearer auth
+    expect(seen[0]?.headers['Modal-Key']).toBe('wk-modal-key-123');
+    expect(seen[0]?.headers['Modal-Secret']).toBe('ws-modal-secret-999');
+    expect(seen[0]?.headers.Authorization).toBeUndefined();
+    // POST /v1/jev/scan and same-origin 303 follow-up both carry Modal-Key + Modal-Secret + Bearer
+    expect(seen[1]?.headers['Modal-Key']).toBe('wk-modal-key-123');
+    expect(seen[1]?.headers.Authorization).toBe('Bearer app-bearer-key');
+    expect(seen[2]?.headers['Modal-Key']).toBe('wk-modal-key-123');
+    expect(seen[2]?.headers['Modal-Secret']).toBe('ws-modal-secret-999');
+
+    // Non-Modal host MUST NOT receive Modal-Key or Modal-Secret
+    const otherSeen: Array<Record<string, string>> = [];
+    const otherFetch = vi.fn((_input: string | URL | Request, init?: RequestInit) => {
+      otherSeen.push((init?.headers ?? {}) as Record<string, string>);
+      return Promise.resolve(new Response(JSON.stringify({ status: 'ok' }), { status: 200 }));
+    }) as unknown as typeof fetch;
+    const nonModalClient = new InkwashUpstreamClient(
+      {
+        upstreamBaseUrl: 'https://selfhosted-vllm.example.com',
+        defaultModelId: 'default',
+        defaultModelName: '默认',
+        seedModels: [],
+        apiKey: 'app-bearer-key',
+        modalProxyKey: 'wk-modal-key-123',
+        modalProxySecret: 'ws-modal-secret-999',
+        modalProxyAuthHosts: new Set(),
+        modelKeysDir: '/tmp',
+        allowedUpstreamHosts: new Set(),
+        scanTimeoutMs: 10000,
+        rewriteTimeoutMs: 10000,
+        surgicalTimeoutMs: 10000,
+        maxQueueDepth: 4,
+        globalMaxConcurrent: 2,
+        actorMaxConcurrent: 2,
+        actorMaxQueued: 2,
+        globalRequestsPerMinute: 60,
+        warmTtlSec: 300,
+        healthCooldownSec: 20,
+      },
+      new SerialTaskQueue(4),
+      otherFetch,
+    );
+    await nonModalClient.probeHealth('/health');
+    expect(otherSeen[0]?.['Modal-Key']).toBeUndefined();
+    expect(otherSeen[0]?.['Modal-Secret']).toBeUndefined();
+  });
 });

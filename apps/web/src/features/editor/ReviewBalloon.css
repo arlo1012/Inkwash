@@ -16,27 +16,43 @@
   height: 10px;
 }
 .inkwash-balloon-text {
-  margin: 2px 0 0;
+  display: block;
+  margin: 1px 0 0;
+  font-size: 11px;
+  line-height: 1.28;
   color: var(--reader-muted, var(--color-text-secondary));
-  white-space: pre-wrap;
-  word-break: break-word;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .inkwash-balloon-note {
   color: var(--reader-fg, var(--color-text-primary));
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: visible;
+  text-overflow: clip;
+}
+.inkwash-balloon-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex-shrink: 0;
 }
 .inkwash-balloon-time {
-  display: block;
-  margin-top: 2px;
-  font-size: 11px;
-  line-height: 1.3;
+  display: inline;
+  margin-top: 0;
+  font-size: 10.5px;
+  line-height: 1;
   color: var(--reader-muted, var(--color-text-secondary));
-  opacity: 0.85;
+  white-space: nowrap;
+  opacity: 0.78;
 }
 .inkwash-balloon-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   margin: 6px 0 0;
   padding-top: 5px;
   border-top: 1px solid color-mix(in srgb, var(--reader-line, var(--color-border)) 58%, transparent);

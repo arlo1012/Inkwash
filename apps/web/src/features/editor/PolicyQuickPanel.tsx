@@ -1,5 +1,4 @@
-import { memo } from 'react';
-import { Button } from '@astryxdesign/core/Button';
+import { memo, type CSSProperties } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Slider } from '@astryxdesign/core/Slider';
@@ -31,16 +30,15 @@ export const PolicyQuickPanel = memo(function PolicyQuickPanel({
   onChange,
   onOpenFullSettings,
 }: PolicyQuickPanelProps) {
-  const modeMeta = INKWASH_MODES[policy.inkwashMode];
-  const levelMeta = INKWASH_TARGET_LEVELS[policy.targetLevel];
   const isOff = policy.targetLevel === 'off';
   const segValue = Math.min(0.6, Math.max(0.03, policy.skipThresholdSegment));
   const winValue = Math.min(0.8, Math.max(0.08, policy.skipThresholdWindowMax));
+  const sliderRowStyle = { '--slider-label-w': '52px' } as CSSProperties;
 
   return (
-    <VStack gap={3} style={{ width: 320 }}>
+    <VStack gap={2} className="inkwash-compact-popover" style={{ width: 248 }}>
       <div className="inkwash-reader-setting-row">
-        <span className="inkwash-section-kicker">处理模式</span>
+        <span className="inkwash-section-kicker">模式</span>
         <SegmentedControl
           label="处理模式"
           size="sm"
@@ -56,11 +54,10 @@ export const PolicyQuickPanel = memo(function PolicyQuickPanel({
             <SegmentedControlItem key={id} value={id} label={INKWASH_MODES[id].shortLabel} />
           ))}
         </SegmentedControl>
-        <span className="inkwash-meta-text">{modeMeta.label}</span>
       </div>
 
       <div className="inkwash-reader-setting-row">
-        <span className="inkwash-section-kicker">严格档位</span>
+        <span className="inkwash-section-kicker">档位</span>
         <SegmentedControl
           label="严格档位"
           size="sm"
@@ -80,50 +77,62 @@ export const PolicyQuickPanel = memo(function PolicyQuickPanel({
             />
           ))}
         </SegmentedControl>
-        <span className="inkwash-meta-text">{levelMeta.description}</span>
       </div>
 
-      <Slider
-        label="整段异味阈值"
-        min={0.03}
-        max={0.6}
-        step={0.01}
-        value={segValue}
-        isDisabled={isOff}
-        valueDisplay="text"
-        formatValue={(v: number) => (isOff ? '已关闭' : v.toFixed(2))}
-        onChange={(v: number) =>
-          onChange({ ...policy, skipThresholdSegment: Number(v.toFixed(2)) })
-        }
-      />
+      <VStack gap={0.5}>
+        <div className="inkwash-popover-slider-row" style={sliderRowStyle}>
+          <span className="inkwash-popover-label">整段阈值</span>
+          <Slider
+            label="整段异味阈值"
+            isLabelHidden
+            valueDisplay="none"
+            min={0.03}
+            max={0.6}
+            step={0.01}
+            value={segValue}
+            isDisabled={isOff}
+            onChange={(v: number) =>
+              onChange({ ...policy, skipThresholdSegment: Number(v.toFixed(2)) })
+            }
+          />
+          <span className="inkwash-popover-val">{isOff ? '关闭' : segValue.toFixed(2)}</span>
+        </div>
 
-      <Slider
-        label="265字短窗阈值"
-        min={0.08}
-        max={0.8}
-        step={0.01}
-        value={winValue}
-        isDisabled={isOff}
-        valueDisplay="text"
-        formatValue={(v: number) => (isOff ? '已关闭' : v.toFixed(2))}
-        onChange={(v: number) => {
-          const rounded = Number(v.toFixed(2));
-          onChange({
-            ...policy,
-            skipThresholdWindowMax: rounded,
-            surgicalThreshold: Math.max(0.05, rounded),
-          });
-        }}
-      />
+        <div className="inkwash-popover-slider-row" style={sliderRowStyle}>
+          <span className="inkwash-popover-label">短窗阈值</span>
+          <Slider
+            label="265字短窗阈值"
+            isLabelHidden
+            valueDisplay="none"
+            min={0.08}
+            max={0.8}
+            step={0.01}
+            value={winValue}
+            isDisabled={isOff}
+            onChange={(v: number) => {
+              const rounded = Number(v.toFixed(2));
+              onChange({
+                ...policy,
+                skipThresholdWindowMax: rounded,
+                surgicalThreshold: Math.max(0.05, rounded),
+              });
+            }}
+          />
+          <span className="inkwash-popover-val">{isOff ? '关闭' : winValue.toFixed(2)}</span>
+        </div>
+      </VStack>
 
       <HStack hAlign="between" vAlign="center" style={{ paddingTop: 2 }}>
-        <Button
-          label="恢复当前档位推荐默认"
-          size="sm"
-          variant="ghost"
+        <button
+          type="button"
+          className="inkwash-act"
           onClick={() => onChange(resetPolicyToRecommended(policy))}
-        />
-        <Button label="高级设置…" size="sm" variant="ghost" onClick={onOpenFullSettings} />
+        >
+          恢复默认
+        </button>
+        <button type="button" className="inkwash-act" onClick={onOpenFullSettings}>
+          高级设置
+        </button>
       </HStack>
     </VStack>
   );

@@ -156,6 +156,8 @@ export class ModelRouter {
       model.upstreamBaseUrl,
       model.authMode,
       apiKey ?? '',
+      config.inkwash.modalProxyKey ?? '',
+      config.inkwash.modalProxySecret ?? '',
       model.maxConcurrency,
       model.scanTimeoutMs,
       model.surgicalTimeoutMs,

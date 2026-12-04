@@ -154,7 +154,7 @@ export class ModelHealthCoordinator {
     const promise = (async (): Promise<GatewayHealthResponse> => {
       const res = await client.probeHealth(model.healthPath);
       if (!res.ok) {
-        throw new UpstreamError('去味服务健康检测未通过，请稍后重试', 502, 'SERVICE_UNAVAILABLE');
+        throw new UpstreamError('服务健康检测未通过，请稍后重试', 502, 'SERVICE_UNAVAILABLE');
       }
       const now = Date.now();
       entry.lastWarmAtMs = now;

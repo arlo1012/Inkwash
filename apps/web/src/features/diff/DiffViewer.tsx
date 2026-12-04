@@ -195,6 +195,7 @@ export function DiffViewer({
       {/* Comparison Toolbar */}
       <Toolbar
         label="版本对比工具栏"
+        size="sm"
         className="inkwash-sub-toolbar"
         startContent={
           <div className="inkwash-diff-pair">

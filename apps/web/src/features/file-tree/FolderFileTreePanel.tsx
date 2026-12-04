@@ -412,6 +412,7 @@ export function FolderFileTreePanel({
     <aside className="inkwash-file-tree-pane" aria-label="项目文件目录">
       <Toolbar
         label="文件树工具栏"
+        size="sm"
         className="inkwash-pane-topbar"
         startContent={
           <HStack gap={1.5} vAlign="center" className="inkwash-tree-header-title">

@@ -7,6 +7,7 @@ import { ModelsTab } from './tabs/ModelsTab';
 import { OverviewTab } from './tabs/OverviewTab';
 import { SensitiveWordsTab } from './tabs/SensitiveWordsTab';
 import { SystemConfigTab } from './tabs/SystemConfigTab';
+import { TracesTab } from './tabs/TracesTab';
 import { UsersTab } from './tabs/UsersTab';
 
 export {
@@ -18,6 +19,7 @@ export {
   OverviewTab,
   SensitiveWordsTab,
   SystemConfigTab,
+  TracesTab,
   UsersTab,
 };
 
@@ -35,6 +37,7 @@ export function AdminBundle() {
         <Route path="users" element={<UsersTab />} />
         <Route path="api-keys" element={<ApiKeysTab />} />
         <Route path="logs" element={<LogsTab />} />
+        <Route path="traces" element={<TracesTab />} />
         <Route path="sensitive-words" element={<SensitiveWordsTab />} />
         <Route path="billing" element={<BillingTab />} />
         <Route path="system" element={<SystemConfigTab />} />

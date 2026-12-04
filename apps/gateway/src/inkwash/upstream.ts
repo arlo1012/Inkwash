@@ -59,6 +59,32 @@ export interface UpstreamLogger {
   warn(obj: Record<string, unknown>, msg: string): void;
 }
 
+export function shouldAttachModalProxyAuth(
+  hostname: string,
+  extraHosts?: ReadonlySet<string>,
+): boolean {
+  const normalized = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+  if (!normalized) return false;
+  if (normalized.endsWith('.modal.run') || normalized.endsWith('.modal.direct')) {
+    return true;
+  }
+  if (!extraHosts || extraHosts.size === 0) return false;
+  for (const rawEntry of extraHosts) {
+    const entry = rawEntry.trim().toLowerCase().replace(/\.+$/, '');
+    if (!entry) continue;
+    if (entry.startsWith('.')) {
+      if (normalized.endsWith(entry) && normalized.length > entry.length) return true;
+    } else if (normalized === entry) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function redactJson(value: unknown, secret: string | null): unknown {
   if (!secret) return value;
   if (typeof value === 'string') {
@@ -77,9 +103,28 @@ export function redactJson(value: unknown, secret: string | null): unknown {
   return value;
 }
 
-function redactUpstreamText(text: string, secret: string | null): string {
-  const escapedSecret = secret ? JSON.stringify(secret).slice(1, -1) : undefined;
-  return redactSecret(redactSecret(text, secret ?? undefined), escapedSecret);
+function redactJsonMany(
+  value: unknown,
+  secrets: ReadonlyArray<string | null | undefined>,
+): unknown {
+  let out = value;
+  for (const secret of secrets) {
+    if (secret) out = redactJson(out, secret);
+  }
+  return out;
+}
+
+function redactUpstreamText(
+  text: string,
+  secrets: ReadonlyArray<string | null | undefined>,
+): string {
+  let out = text;
+  for (const secret of secrets) {
+    if (!secret) continue;
+    const escapedSecret = JSON.stringify(secret).slice(1, -1);
+    out = redactSecret(redactSecret(out, secret), escapedSecret);
+  }
+  return out;
 }
 
 class ResponseTooLargeError extends Error {
@@ -193,7 +238,7 @@ export class InkwashUpstreamClient {
   private requireApiKey(): string | null {
     if (!this.isConfigured) {
       this.logger?.warn({ code: 'SERVICE_UNCONFIGURED' }, 'Inkwash backend credentials missing');
-      throw new UpstreamError('去味服务暂未就绪，请联系管理员', 503, 'SERVICE_UNAVAILABLE');
+      throw new UpstreamError('服务暂未就绪，请联系管理员', 503, 'SERVICE_UNAVAILABLE');
     }
     return this.authMode === 'none' ? null : this.config.apiKey!;
   }
@@ -221,7 +266,7 @@ export class InkwashUpstreamClient {
       try {
         records = await resolveFn(checked.hostname);
       } catch {
-        throw new UpstreamError('去味服务暂时不可用，请稍后重试', 502, 'SERVICE_UNAVAILABLE');
+        throw new UpstreamError('服务暂时不可用，请稍后重试', 502, 'SERVICE_UNAVAILABLE');
       }
       if (records.length === 0 || records.some((rec) => isBlockedUpstreamIp(rec.address))) {
         this.logger?.warn(
@@ -248,7 +293,7 @@ export class InkwashUpstreamClient {
     },
   ): Promise<{ data: unknown; elapsedMs: number }> {
     if (!this.config.upstreamBaseUrl) {
-      throw new UpstreamError('去味服务暂未就绪，请联系管理员', 503, 'SERVICE_UNAVAILABLE');
+      throw new UpstreamError('服务暂未就绪，请联系管理员', 503, 'SERVICE_UNAVAILABLE');
     }
     await this.verifyUpstreamNetworkSafety();
 
@@ -258,6 +303,18 @@ export class InkwashUpstreamClient {
     if (apiKey) {
       baseHeaders[this.authHeader] = this.authScheme ? `${this.authScheme} ${apiKey}` : apiKey;
     }
+    const attachModalProxyAuth = Boolean(
+      this.config.modalProxyKey &&
+      this.config.modalProxySecret &&
+      shouldAttachModalProxyAuth(baseUrl.hostname, this.config.modalProxyAuthHosts),
+    );
+    if (attachModalProxyAuth) {
+      baseHeaders['Modal-Key'] = this.config.modalProxyKey!;
+      baseHeaders['Modal-Secret'] = this.config.modalProxySecret!;
+    }
+    const activeSecrets: Array<string | null | undefined> = attachModalProxyAuth
+      ? [apiKey, this.config.modalProxyKey, this.config.modalProxySecret]
+      : [apiKey];
 
     const timeoutSignal = AbortSignal.timeout(options.timeoutMs);
     const combinedSignal = options.signal
@@ -302,7 +359,7 @@ export class InkwashUpstreamClient {
               },
               'Inkwash upstream 303 redirect limit or missing Location',
             );
-            throw new UpstreamError('去味服务暂时不可用，请稍后重试', 502, 'SERVICE_UNAVAILABLE');
+            throw new UpstreamError('服务暂时不可用，请稍后重试', 502, 'SERVICE_UNAVAILABLE');
           }
           let nextUrl: URL;
           try {
@@ -394,12 +451,12 @@ export class InkwashUpstreamClient {
         {
           path,
           elapsedMs,
-          err: redactUpstreamText(rawMsg, apiKey),
-          ...(rawCause ? { cause: redactUpstreamText(rawCause, apiKey) } : {}),
+          err: redactUpstreamText(rawMsg, activeSecrets),
+          ...(rawCause ? { cause: redactUpstreamText(rawCause, activeSecrets) } : {}),
         },
         'Inkwash network failure',
       );
-      throw new UpstreamError('去味服务暂时不可用，请稍后重试', 502, 'SERVICE_UNAVAILABLE');
+      throw new UpstreamError('服务暂时不可用，请稍后重试', 502, 'SERVICE_UNAVAILABLE');
     }
 
     const elapsedMs = Math.round(performance.now() - t0);
@@ -409,11 +466,12 @@ export class InkwashUpstreamClient {
           path,
           status: res.status,
           elapsedMs,
+          ...(res.status === 401 ? { modalProxyAuthAttached: attachModalProxyAuth } : {}),
         },
         'Inkwash service returned non-OK status',
       );
       if (res.status === 401 || res.status === 403) {
-        throw new UpstreamError('去味服务暂不可用，请联系管理员', 502, 'SERVICE_UNAVAILABLE');
+        throw new UpstreamError('服务暂不可用，请联系管理员', 502, 'SERVICE_UNAVAILABLE');
       }
       if (res.status === 429) {
         throw new UpstreamError('当前请求较多，请稍后再试', 429, 'SERVICE_BUSY');
@@ -427,7 +485,7 @@ export class InkwashUpstreamClient {
     let data: unknown = null;
     try {
       // Redact decoded strings so escaped keys are matched and numbers keep their type.
-      if (rawText) data = redactJson(JSON.parse(rawText), apiKey);
+      if (rawText) data = redactJsonMany(JSON.parse(rawText), activeSecrets);
     } catch {
       data = null;
     }
@@ -565,7 +623,7 @@ export class InkwashUpstreamClient {
             'Invalid rewrite response schema',
           );
           throw new UpstreamError(
-            '去味服务返回数据异常，请稍后重试',
+            '服务返回数据异常，请稍后重试',
             502,
             'SERVICE_INVALID_RESPONSE',
           );

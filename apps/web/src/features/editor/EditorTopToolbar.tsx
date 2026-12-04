@@ -6,27 +6,35 @@ import {
   ArrowUpTrayIcon,
   CheckIcon,
   ClipboardDocumentIcon,
+  CloudArrowUpIcon,
   DocumentTextIcon,
   EllipsisHorizontalIcon,
-  FolderOpenIcon,
   PencilSquareIcon,
   SparklesIcon,
   WrenchScrewdriverIcon,
 } from '@heroicons/react/24/outline';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
-import { HStack } from '@astryxdesign/core/Layout';
 import { Popover } from '@astryxdesign/core/Popover';
-import { Text } from '@astryxdesign/core/Text';
-import { Toolbar } from '@astryxdesign/core/Toolbar';
 import { INKWASH_TARGET_LEVELS, type InkwashPolicyConfig, type RevisionNode } from '@inkwash/core';
 import type { WorkspaceSection } from '../../app/shell-side-nav/WorkspaceSideNav';
 import { ReaderSettingsPanel } from '../reader/ReaderSettingsPanel';
 import type { ReaderSettings } from '../reader/readerSettings';
-import { WorkspaceViewSwitcher } from '../workspace/components/WorkspaceViewSwitcher';
+import { WorkspaceTopbar } from '../workspace/components/WorkspaceTopbar';
+import { ActionConfirmPopover } from './ActionConfirmPopover';
 import { PolicyQuickPanel } from './PolicyQuickPanel';
 
 const ZHUQUE_DETECT_URL = 'https://matrix.tencent.com/ai-detect/';
+
+export interface TopbarQuickAction {
+  kind: 'surgical' | 'assistant';
+  label: string;
+  title: string;
+  confirmTitle?: string;
+  confirmDescription?: string;
+  confirmLabel?: string;
+  onClick: () => void;
+}
 
 export interface EditorTopToolbarProps {
   activeSection: WorkspaceSection;
@@ -46,17 +54,21 @@ export interface EditorTopToolbarProps {
   policy: InkwashPolicyConfig;
   settings: ReaderSettings;
   canFormatNow: boolean;
+  canUploadTraces?: boolean;
+  isTraceUploadedForHead?: boolean;
   diskSyncControl?: ReactNode;
   onOpenTreeDrawer: () => void;
   onScanNow: () => void;
   onToggleFullDocEdit: () => void;
   onCopyFullText: () => void;
+  onOpenUploadTrace?: () => void;
   onChangePolicy: (next: InkwashPolicyConfig) => void;
   onOpenPolicySettings: () => void;
   onUpdateReaderSettings: (patch: Partial<ReaderSettings>) => void;
   onResetReaderSettings: () => void;
   onFormatNow: () => void;
   onRewriteViaEngine?: () => void;
+  quickAction?: TopbarQuickAction;
   onRequestImportFile: () => void;
   onExportMd: () => void;
   onToggleInspector: () => void;
@@ -80,83 +92,151 @@ export function EditorTopToolbar({
   policy,
   settings,
   canFormatNow,
+  canUploadTraces = false,
+  isTraceUploadedForHead = false,
   diskSyncControl,
   onOpenTreeDrawer,
   onScanNow,
   onToggleFullDocEdit,
   onCopyFullText,
+  onOpenUploadTrace,
   onChangePolicy,
   onOpenPolicySettings,
   onUpdateReaderSettings,
   onResetReaderSettings,
   onFormatNow,
   onRewriteViaEngine,
+  quickAction,
   onRequestImportFile,
   onExportMd,
   onToggleInspector,
 }: EditorTopToolbarProps) {
+  const policyShortLabel =
+    policy.targetLevel === 'off' ? '体检' : INKWASH_TARGET_LEVELS[policy.targetLevel].shortLabel;
+  const scanDisabled = isFullDocEdit || paragraphCount === 0 || isBusy;
+  const rewriteDisabled =
+    isBusy || isFullDocEdit || paragraphCount === 0 || policy.inkwashMode === 'llm-only';
+  const quickDisabled = isBusy || isFullDocEdit || paragraphCount === 0;
+
   return (
-    <Toolbar
+    <WorkspaceTopbar
       label="正文标题栏"
-      className="inkwash-pane-topbar"
-      startContent={
-        <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
-          {isFolderProject && (
-            <span className="inkwash-tree-mobile-trigger">
-              <button
-                type="button"
-                className="inkwash-act"
-                data-icon-only="true"
-                aria-label="目录"
-                title="打开目录"
-                onClick={onOpenTreeDrawer}
-              >
-                <FolderOpenIcon aria-hidden />
-              </button>
-            </span>
-          )}
-          <Text type="body" weight="semibold" maxLines={1} style={{ minWidth: 0 }}>
-            {docTitle}
-          </Text>
-          <span className="inkwash-toolbar-sep" role="separator" aria-orientation="vertical" />
-          <WorkspaceViewSwitcher activeSection={activeSection} onSelectSection={onSelectSection} />
-          {paragraphCount > 0 && (
-            <span
-              className="inkwash-meta-text inkwash-topbar-meta"
-              style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
-            >
-              {versionTag} · {paragraphCount} 段 · {revision.charCount} 字
-            </span>
-          )}
-        </HStack>
+      title={docTitle}
+      activeSection={activeSection}
+      onSelectSection={onSelectSection}
+      isFolderProject={isFolderProject}
+      onOpenTreeDrawer={onOpenTreeDrawer}
+      isInspectorOpen={isInspectorOpen}
+      onToggleInspector={onToggleInspector}
+      diskSyncControl={diskSyncControl}
+      showDiskSyncSep={!isEmptyDoc}
+      meta={
+        paragraphCount > 0 ? (
+          <span
+            className="inkwash-meta-text inkwash-topbar-meta"
+            style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+          >
+            {versionTag} · {paragraphCount} 段 · {revision.charCount} 字
+          </span>
+        ) : undefined
       }
-      endContent={
-        <div className="inkwash-topbar-actions">
-          {diskSyncControl}
-          {diskSyncControl && !isEmptyDoc && (
-            <span className="inkwash-toolbar-sep" role="separator" aria-orientation="vertical" />
-          )}
+      actions={
+        <>
           {!isEmptyDoc && (
             <>
-              <button
-                type="button"
-                className="inkwash-act"
-                data-tone="primary"
-                disabled={isFullDocEdit || paragraphCount === 0 || isBusy}
-                aria-busy={isBusy || undefined}
-                onClick={onScanNow}
+              <ActionConfirmPopover
+                disabled={scanDisabled}
+                title={hasScan ? '重新检测全文？' : '开始检测全文？'}
+                description={`将调用检测模型评估全文 ${paragraphCount} 段（${revision.charCount} 字）。`}
+                confirmLabel="确认检测"
+                placement="below"
+                alignment="start"
+                onConfirm={onScanNow}
               >
-                {isBusy ? (
-                  <span className="inkwash-act-spin" aria-hidden />
-                ) : (
-                  <SparklesIcon aria-hidden />
+                {(triggerProps) => (
+                  <button
+                    type="button"
+                    {...triggerProps}
+                    className="inkwash-act"
+                    data-tone="primary"
+                    disabled={scanDisabled}
+                    aria-busy={isBusy || undefined}
+                    title={hasScan ? '重新检测全文' : '开始检测全文'}
+                  >
+                    {isBusy ? (
+                      <span className="inkwash-act-spin" aria-hidden />
+                    ) : (
+                      <SparklesIcon aria-hidden />
+                    )}
+                    <span>检测</span>
+                  </button>
                 )}
-                <span>{hasScan ? '重新检测' : '开始检测'}</span>
-              </button>
+              </ActionConfirmPopover>
+              {onRewriteViaEngine && (
+                <ActionConfirmPopover
+                  disabled={rewriteDisabled}
+                  title="确认整章精修？"
+                  description={`将调用去味引擎对全文 ${paragraphCount} 段（${revision.charCount} 字）重构精修并生成新版本。`}
+                  confirmLabel="确认精修"
+                  placement="below"
+                  alignment="start"
+                  onConfirm={onRewriteViaEngine}
+                >
+                  {(triggerProps) => (
+                    <button
+                      type="button"
+                      {...triggerProps}
+                      className="inkwash-act"
+                      disabled={rewriteDisabled}
+                      title="整章引擎精修（整章重构 + 滑窗精修，生成独立版本）"
+                    >
+                      <WrenchScrewdriverIcon aria-hidden />
+                      <span>精修</span>
+                    </button>
+                  )}
+                </ActionConfirmPopover>
+              )}
+              {quickAction &&
+                (quickAction.kind === 'surgical' ? (
+                  <ActionConfirmPopover
+                    disabled={quickDisabled}
+                    title={quickAction.confirmTitle ?? '确认定点精修？'}
+                    description={quickAction.confirmDescription}
+                    confirmLabel={quickAction.confirmLabel ?? '确认定修'}
+                    placement="below"
+                    alignment="start"
+                    onConfirm={quickAction.onClick}
+                  >
+                    {(triggerProps) => (
+                      <button
+                        type="button"
+                        {...triggerProps}
+                        className="inkwash-act"
+                        disabled={quickDisabled}
+                        title={quickAction.title}
+                      >
+                        <WrenchScrewdriverIcon aria-hidden />
+                        <span>{quickAction.label}</span>
+                      </button>
+                    )}
+                  </ActionConfirmPopover>
+                ) : (
+                  <button
+                    type="button"
+                    className="inkwash-act"
+                    disabled={quickDisabled}
+                    title={quickAction.title}
+                    onClick={quickAction.onClick}
+                  >
+                    <SparklesIcon aria-hidden />
+                    <span>{quickAction.label}</span>
+                  </button>
+                ))}
               <button
                 type="button"
                 className="inkwash-act"
                 disabled={isBusy && !isFullDocEdit}
+                title={isFullDocEdit ? '切换回阅读审阅模式' : '切换为全文编辑模式'}
                 onClick={onToggleFullDocEdit}
               >
                 {isFullDocEdit ? (
@@ -164,7 +244,7 @@ export function EditorTopToolbar({
                 ) : (
                   <PencilSquareIcon aria-hidden />
                 )}
-                <span>{isFullDocEdit ? '阅读审阅' : '全文编辑'}</span>
+                <span>{isFullDocEdit ? '审阅' : '编辑'}</span>
               </button>
               <button
                 type="button"
@@ -175,24 +255,15 @@ export function EditorTopToolbar({
                 onClick={onCopyFullText}
               >
                 {isBodyCopied ? <CheckIcon aria-hidden /> : <ClipboardDocumentIcon aria-hidden />}
-                <span>{isBodyCopied ? '已复制' : '复制正文'}</span>
+                <span>{isBodyCopied ? '完成' : '复制'}</span>
               </button>
             </>
           )}
-          <a
-            className="inkwash-act"
-            href={ZHUQUE_DETECT_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="前往腾讯朱雀 AI 文本检测（新标签页）"
-          >
-            <ArrowTopRightOnSquareIcon aria-hidden />
-            <span>朱雀检测</span>
-          </a>
           <Popover
             label="策略速调"
             placement="below"
             alignment="end"
+            padding={2}
             content={
               <PolicyQuickPanel
                 policy={policy}
@@ -206,10 +277,10 @@ export function EditorTopToolbar({
                 type="button"
                 {...triggerProps}
                 className="inkwash-act"
-                title="快速调整处理模式、严格档位与异味阈值"
+                title={`策略速调（当前：${INKWASH_TARGET_LEVELS[policy.targetLevel].label}）`}
               >
                 <AdjustmentsHorizontalIcon aria-hidden />
-                <span>策略·{INKWASH_TARGET_LEVELS[policy.targetLevel].shortLabel}</span>
+                <span>{policyShortLabel}</span>
               </button>
             )}
           </Popover>
@@ -217,6 +288,7 @@ export function EditorTopToolbar({
             label="阅读设置"
             placement="below"
             alignment="end"
+            padding={2}
             content={
               <ReaderSettingsPanel
                 settings={settings}
@@ -239,79 +311,60 @@ export function EditorTopToolbar({
               </button>
             )}
           </Popover>
-          {!isEmptyDoc && (
-            <DropdownMenu
-              alignment="end"
-              hasChevron={false}
-              renderTrigger={(triggerProps) => (
-                <button
-                  type="button"
-                  {...triggerProps}
-                  className="inkwash-act"
-                  data-icon-only="true"
-                  aria-label="更多操作"
-                  title="更多操作"
-                >
-                  <EllipsisHorizontalIcon aria-hidden />
-                </button>
-              )}
-              items={[
-                ...(onRewriteViaEngine
-                  ? [
-                      {
-                        label: '整章引擎精修',
-                        icon: <Icon icon={WrenchScrewdriverIcon} size="sm" />,
-                        isDisabled:
-                          isBusy ||
-                          isFullDocEdit ||
-                          paragraphCount === 0 ||
-                          policy.inkwashMode === 'llm-only',
-                        onClick: onRewriteViaEngine,
-                      },
-                      { type: 'divider' as const },
-                    ]
-                  : []),
-                {
-                  label: '复制正文',
-                  icon: <Icon icon={ClipboardDocumentIcon} size="sm" />,
-                  isDisabled: !hasCopyableBody,
-                  onClick: onCopyFullText,
-                },
-                {
-                  label: '导入本地文件（覆盖为新版本）',
-                  icon: <Icon icon={ArrowUpTrayIcon} size="sm" />,
-                  isDisabled: isBusy,
-                  onClick: onRequestImportFile,
-                },
-                {
-                  label: '导出 Markdown',
-                  icon: <Icon icon={ArrowDownTrayIcon} size="sm" />,
-                  isDisabled: paragraphCount === 0,
-                  onClick: onExportMd,
-                },
-                { type: 'divider' },
-                {
-                  label: '策略设置…',
-                  icon: <Icon icon={AdjustmentsHorizontalIcon} size="sm" />,
-                  onClick: onOpenPolicySettings,
-                },
-              ]}
-            />
-          )}
-          <span className="inkwash-desktop-only">
-            {!isInspectorOpen && (
-              <button
-                type="button"
-                className="inkwash-act"
-                title="打开助手"
-                onClick={onToggleInspector}
-              >
-                <SparklesIcon aria-hidden />
-                <span>助手</span>
-              </button>
-            )}
-          </span>
-        </div>
+          <DropdownMenu
+            alignment="end"
+            hasChevron={false}
+            button={{
+              label: '更多操作',
+              tooltip: '更多操作',
+              variant: 'ghost',
+              size: 'sm',
+              isIconOnly: true,
+              icon: <Icon icon={EllipsisHorizontalIcon} size="sm" />,
+            }}
+            items={[
+              {
+                label: '朱雀检测',
+                icon: <Icon icon={ArrowTopRightOnSquareIcon} size="sm" />,
+                href: ZHUQUE_DETECT_URL,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+              },
+              ...(!isEmptyDoc && canUploadTraces && onOpenUploadTrace
+                ? [
+                    {
+                      label: isTraceUploadedForHead ? '重新上传' : '上传记录',
+                      icon: <Icon icon={CloudArrowUpIcon} size="sm" />,
+                      isDisabled: isBusy || paragraphCount === 0,
+                      onClick: onOpenUploadTrace,
+                    },
+                  ]
+                : []),
+              {
+                label: '导入文件',
+                icon: <Icon icon={ArrowUpTrayIcon} size="sm" />,
+                isDisabled: isBusy,
+                onClick: onRequestImportFile,
+              },
+              ...(!isEmptyDoc
+                ? [
+                    {
+                      label: '导出 MD',
+                      icon: <Icon icon={ArrowDownTrayIcon} size="sm" />,
+                      isDisabled: paragraphCount === 0,
+                      onClick: onExportMd,
+                    },
+                  ]
+                : []),
+              { type: 'divider' },
+              {
+                label: '策略设置',
+                icon: <Icon icon={AdjustmentsHorizontalIcon} size="sm" />,
+                onClick: onOpenPolicySettings,
+              },
+            ]}
+          />
+        </>
       }
     />
   );

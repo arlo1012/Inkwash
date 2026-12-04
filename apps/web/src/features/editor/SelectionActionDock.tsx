@@ -1,7 +1,6 @@
 import {
   ArrowPathRoundedSquareIcon,
   ChatBubbleLeftEllipsisIcon,
-  ChevronDownIcon,
   PencilSquareIcon,
   SparklesIcon,
   WrenchScrewdriverIcon,
@@ -10,6 +9,7 @@ import {
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Toolbar } from '@astryxdesign/core/Toolbar';
 import type { InkwashPolicyConfig, ParagraphRange } from '@inkwash/core';
+import { ActionConfirmPopover } from './ActionConfirmPopover';
 import type { ArticleReviewController, EditingState } from './useArticleReviewState';
 
 export interface SelectionActionDockProps {
@@ -73,18 +73,12 @@ export function SelectionActionDock({
             <DropdownMenu
               alignment="start"
               placement="above"
-              renderTrigger={(triggerProps) => (
-                <button
-                  type="button"
-                  {...triggerProps}
-                  className="inkwash-act"
-                  data-tone="subtle"
-                  title={`已选 ${rangeSummary} · 点击调整选区（选中问题段 / 全选 / 反选）`}
-                >
-                  <span>已选 {selectedNums.length} 段</span>
-                  <ChevronDownIcon aria-hidden />
-                </button>
-              )}
+              button={{
+                label: `已选 ${selectedNums.length} 段`,
+                tooltip: `已选 ${rangeSummary} · 点击调整选区（选中问题段 / 全选 / 反选）`,
+                variant: 'secondary',
+                size: 'sm',
+              }}
               items={[
                 {
                   label: `选中全部问题段（${problemCount}）`,
@@ -121,10 +115,11 @@ export function SelectionActionDock({
               type="button"
               className="inkwash-act"
               data-tone="primary"
+              title="保存为新版本（Ctrl+S）"
               disabled={!editing.draft.trim() || editing.draft.trim() === editing.original.trim()}
               onClick={review.saveEdit}
             >
-              保存为新版本
+              保存
             </button>
           </div>
         ) : (
@@ -170,44 +165,69 @@ export function SelectionActionDock({
                 type="button"
                 className="inkwash-act"
                 data-tone="subtle"
+                title="把所选段落发给助手讨论"
                 onClick={() => review.askAgent(selectedNums)}
               >
                 <SparklesIcon aria-hidden />
-                <span>问助手</span>
+                <span>助手</span>
               </button>
-              <button
-                type="button"
-                className="inkwash-act"
-                data-tone="primary"
+              <ActionConfirmPopover
                 disabled={isBusy || selectedRanges.length > 12}
-                aria-busy={isBusy || undefined}
-                title={selectedRanges.length > 12 ? '一次最多 12 个不连续区间' : '定点精修所选段落'}
-                onClick={() => {
+                title="确认定修所选段落？"
+                description={`将调用去味引擎局部精修 ${rangeSummary}（共 ${selectedNums.length} 段）。`}
+                confirmLabel="确认定修"
+                placement="above"
+                alignment="end"
+                onConfirm={() => {
                   review.patchViaEngine(selectedRanges);
                   review.clearSelection();
                 }}
               >
-                {isBusy ? (
-                  <span className="inkwash-act-spin" aria-hidden />
-                ) : (
-                  <WrenchScrewdriverIcon aria-hidden />
+                {(triggerProps) => (
+                  <button
+                    type="button"
+                    {...triggerProps}
+                    className="inkwash-act"
+                    data-tone="primary"
+                    disabled={isBusy || selectedRanges.length > 12}
+                    aria-busy={isBusy || undefined}
+                    title={selectedRanges.length > 12 ? '一次最多 12 个不连续区间' : '对所选段落定点精修'}
+                  >
+                    {isBusy ? (
+                      <span className="inkwash-act-spin" aria-hidden />
+                    ) : (
+                      <WrenchScrewdriverIcon aria-hidden />
+                    )}
+                    <span>定修</span>
+                  </button>
                 )}
-                <span>精修</span>
-              </button>
+              </ActionConfirmPopover>
               {canSectionDeepRewrite && onRewriteSection && selectedRanges[0] && (
-                <button
-                  type="button"
-                  className="inkwash-act"
+                <ActionConfirmPopover
                   disabled={isBusy}
-                  title="对所选连续区段执行完整两阶段（Pass 1 + 多轮滑窗）深度整洗，区间外绿段逐字不动"
-                  onClick={() => {
+                  title="确认深洗所选区段？"
+                  description={`将调用去味引擎对 ${rangeSummary}（共 ${selectedNums.length} 段）执行两阶段深洗，区间外不动。`}
+                  confirmLabel="确认深洗"
+                  placement="above"
+                  alignment="end"
+                  onConfirm={() => {
                     onRewriteSection(selectedRanges[0]!);
                     review.clearSelection();
                   }}
                 >
-                  <ArrowPathRoundedSquareIcon aria-hidden />
-                  <span>区段深洗</span>
-                </button>
+                  {(triggerProps) => (
+                    <button
+                      type="button"
+                      {...triggerProps}
+                      className="inkwash-act"
+                      disabled={isBusy}
+                      title="对所选连续区段执行完整两阶段（Pass 1 + 多轮滑窗）深度整洗，区间外绿段逐字不动"
+                    >
+                      <ArrowPathRoundedSquareIcon aria-hidden />
+                      <span>深洗</span>
+                    </button>
+                  )}
+                </ActionConfirmPopover>
               )}
             </div>
           </div>

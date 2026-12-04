@@ -30,6 +30,7 @@ export const FALLBACK_CAPABILITIES: GatewayCapabilities = {
   engineConfigured: false,
   user: null,
   isAdmin: false,
+  canUploadTraces: false,
   credits: null,
   models: [],
   turnstile: {

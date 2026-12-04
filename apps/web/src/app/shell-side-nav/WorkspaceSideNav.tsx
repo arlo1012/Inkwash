@@ -142,10 +142,21 @@ const WorkspaceSideNavInner = memo(function WorkspaceSideNavInner(props: Workspa
           {capabilities.user && onSelectPersonalView && (
             <SideNavSection title="额度与记录">
               <SideNavItem
-                label={
-                  capabilities.credits
-                    ? `额度与签到 · ${capabilities.credits.balance}分${capabilities.credits.checkedInToday ? '' : ' (可签)'}`
-                    : '额度与签到'
+                label="额度"
+                endContent={
+                  capabilities.credits ? (
+                    <span
+                      style={{
+                        fontSize: 12,
+                        color: 'var(--color-text-secondary)',
+                        fontVariantNumeric: 'tabular-nums',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {capabilities.credits.balance}分
+                      {capabilities.credits.checkedInToday ? '' : ' · 可签'}
+                    </span>
+                  ) : undefined
                 }
                 icon={GiftIcon}
                 href="/account/credits"

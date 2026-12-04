@@ -10,10 +10,6 @@
   container-name: history-pane;
 }
 
-.inkwash-history-split .inkwash-sub-toolbar {
-  min-height: 40px;
-}
-
 .inkwash-history-timeline-wrap {
   flex: 0 1 38%;
   min-height: 132px;

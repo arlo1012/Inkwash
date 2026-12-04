@@ -1,7 +1,7 @@
 /* App-wide styles: tokens, base elements and helpers shared across features.
  * Styles used by a single component live next to it (Component.css). */
 /* Base layout & unified typography floor (Stone theme adaptation)
- * - Unified 52px topbar across all panes
+ * - Unified 36px topbar across all panes
  * - Readable Chinese typography floor: 15.5px prose, 14px UI body, 13px meta/mono (zero 11px micro-text)
  * - Calm whitespace empty states, minimal badge noise, container queries & mobile safe-area navigation
  * — zero overrides of Astryx atom classes. */
@@ -9,7 +9,7 @@
 :root {
   --inkwash-target-size: 28px;
   --inkwash-mobile-nav-h: 58px;
-  --inkwash-topbar-h: 52px;
+  --inkwash-topbar-h: 36px;
   --inkwash-scrollbar-thumb: rgba(100, 116, 139, 0.24);
   --inkwash-scrollbar-track: transparent;
 }
@@ -152,10 +152,12 @@ li {
   font-variant-numeric: tabular-nums;
 }
 
-/* Unified 52px Topbar across Directory Tree, Main Workspace, and Right Chat */
+/* Unified 36px Topbar across Directory Tree, Main Workspace, and Right Chat */
 .inkwash-pane-topbar {
   /* Astryx Toolbar lays out the content; this only fixes the shared bar height and chrome. */
+  height: var(--inkwash-topbar-h);
   min-height: var(--inkwash-topbar-h);
+  padding-block: 2px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -179,10 +181,92 @@ li {
 .inkwash-toolbar-sep {
   display: inline-block;
   inline-size: 0;
-  block-size: 18px;
+  block-size: 14px;
   border-inline-start: 1px solid var(--color-border-emphasized);
   margin-inline: 2px;
   flex-shrink: 0;
+}
+
+.inkwash-topbar-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.inkwash-compact-popover .inkwash-section-kicker {
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.inkwash-compact-popover .inkwash-meta-text {
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.inkwash-popover-slider-row {
+  display: grid;
+  grid-template-columns: var(--slider-label-w, 40px) minmax(0, 1fr) 38px;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.inkwash-popover-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.inkwash-popover-label {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.inkwash-popover-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.inkwash-confirm-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 224px;
+}
+
+.inkwash-confirm-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--color-text-primary);
+}
+
+.inkwash-confirm-desc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+}
+
+.inkwash-confirm-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
 }
 
 @media (forced-colors: active) {
@@ -192,7 +276,8 @@ li {
 }
 
 .inkwash-sub-toolbar {
-  min-height: 48px;
+  min-height: var(--inkwash-topbar-h);
+  padding-block: 2px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -200,6 +285,143 @@ li {
   flex-shrink: 0;
   border-bottom: 1px solid var(--color-border);
   background-color: var(--color-background-surface);
+}
+
+@container topbar (max-width: 1180px) {
+  .inkwash-topbar-meta {
+    display: none;
+  }
+}
+
+.inkwash-topbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.inkwash-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease,
+    border-color 110ms ease,
+    opacity 110ms ease;
+}
+
+.inkwash-act svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.inkwash-act-fixed-label {
+  display: inline-grid;
+  place-items: center;
+}
+
+.inkwash-act-fixed-label > span {
+  grid-area: 1 / 1;
+}
+
+.inkwash-act-sizer {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.inkwash-act:hover:not(:disabled),
+.inkwash-act[aria-expanded='true'] {
+  background: var(--color-background-muted);
+  color: var(--color-text-primary);
+}
+
+.inkwash-act[data-active='true'] {
+  background: color-mix(in srgb, var(--color-text-primary) 9%, transparent);
+  color: var(--color-text-primary);
+}
+
+.inkwash-act:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
+}
+
+.inkwash-act:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.inkwash-act[data-tone='primary'] {
+  padding: 0 8px;
+  background: var(--color-text-primary);
+  color: var(--color-background-surface);
+  border-color: transparent;
+}
+
+.inkwash-act[data-tone='primary']:hover:not(:disabled) {
+  background: var(--color-text-primary);
+  color: var(--color-background-surface);
+  opacity: 0.86;
+}
+
+.inkwash-act[data-tone='subtle'] {
+  padding: 0 7px;
+  background: var(--color-background-surface);
+  color: var(--color-text-primary);
+  border-color: color-mix(
+    in srgb,
+    var(--color-border-emphasized, var(--color-border)) 82%,
+    transparent
+  );
+}
+
+.inkwash-act[data-tone='subtle']:hover:not(:disabled) {
+  background: var(--color-background-muted);
+  border-color: var(--color-border-emphasized, var(--color-border));
+}
+
+.inkwash-act[data-icon-only='true'] {
+  width: 24px;
+  padding: 0;
+}
+
+.inkwash-act-spin {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  animation: inkwash-act-spin 0.7s linear infinite;
+}
+
+@keyframes inkwash-act-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inkwash-act-spin {
+    animation: none;
+  }
 }
 
 /* Balanced reading / editor column & airy open empty hero */
@@ -217,7 +439,7 @@ li {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 24px 28px;
+  padding: 16px 20px;
 }
 
 .inkwash-desktop-only {

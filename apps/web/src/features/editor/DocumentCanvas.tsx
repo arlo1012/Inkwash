@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent as ReactClipboardEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
@@ -26,6 +27,13 @@ import { describeAiItem, formatShortRange, type ReviewItem } from './annotations
 import { MarginBalloons, type MarginEntry, type MarginMode } from './MarginBalloons';
 import { NoteEditorBox } from './NoteEditorBox';
 import { itemSeverity, ReviewBalloon } from './ReviewBalloon';
+import {
+  createParagraphElement,
+  pastePlainTextIntoEditable,
+  placeCaretAtEnd,
+  populateEditableRoot,
+  serializeEditableRoot,
+} from './paragraphEditable';
 import type { ArticleReviewController } from './useArticleReviewState';
 import './DocumentCanvas.css';
 import './editor.css';
@@ -39,6 +47,8 @@ export interface DocumentCanvasProps {
   marginItems: ReviewItem[];
   marginMode: MarginMode;
   marginWidth: number;
+  initialScrollRatio?: number;
+  onScrollRatioChange?: (ratio: number) => void;
   onWidthChange?: (width: number) => void;
 }
 
@@ -59,39 +69,124 @@ function paraNumOf(node: Node | null): number | null {
   return Number.isInteger(n) ? n : null;
 }
 
+function getSelectionEdgeRect(range: Range, edge: 'start' | 'end'): DOMRect {
+  const node = edge === 'start' ? range.startContainer : range.endContainer;
+  const offset = edge === 'start' ? range.startOffset : range.endOffset;
+  if (node.nodeType === Node.TEXT_NODE) {
+    const len = node.nodeValue?.length ?? 0;
+    if (len > 0) {
+      const charRange = document.createRange();
+      if (edge === 'start') {
+        const s = Math.min(offset, len - 1);
+        charRange.setStart(node, s);
+        charRange.setEnd(node, s + 1);
+      } else {
+        const e = Math.max(1, Math.min(offset, len));
+        charRange.setStart(node, e - 1);
+        charRange.setEnd(node, e);
+      }
+      const rect = charRange.getBoundingClientRect();
+      if (rect.height > 0) return rect;
+    }
+  }
+  const lineRects = Array.from(range.getClientRects()).filter(
+    (r) => r.width > 0 && r.height > 0 && r.height < 64,
+  );
+  if (lineRects.length > 0) {
+    return edge === 'start' ? lineRects[0]! : lineRects[lineRects.length - 1]!;
+  }
+  return range.getBoundingClientRect();
+}
+
 function InlineRangeEditor({
   value,
+  startPara,
+  showNumbers,
   onChange,
   onPasteDetected,
   onSave,
   onCancel,
 }: {
   value: string;
+  startPara: number;
+  showNumbers: boolean;
   onChange: (v: string) => void;
   onPasteDetected: () => void;
   onSave: () => void;
   onCancel: () => void;
 }) {
-  const ref = useRef<HTMLTextAreaElement | null>(null);
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const lastEmittedRef = useRef<string | null>(null);
+  const isComposingRef = useRef(false);
+  const initializedRef = useRef(false);
+
   useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = '0px';
-    el.style.height = `${el.scrollHeight}px`;
+    const editor = editorRef.current;
+    if (!editor) return;
+    if (lastEmittedRef.current !== value) {
+      populateEditableRoot(editor, value);
+      lastEmittedRef.current = value;
+    }
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      try {
+        document.execCommand('defaultParagraphSeparator', false, 'p');
+      } catch {
+        // Ignore in browsers where defaultParagraphSeparator is unsupported.
+      }
+      editor.focus({ preventScroll: true });
+    }
   }, [value]);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.focus({ preventScroll: true });
-  }, []);
+
+  const syncFromDom = () => {
+    const editor = editorRef.current;
+    if (!editor || isComposingRef.current) return;
+    if (editor.childElementCount === 0 && (editor.textContent ?? '').trim() === '') {
+      editor.replaceChildren(createParagraphElement(''));
+      placeCaretAtEnd(editor.firstElementChild as HTMLElement);
+    }
+    const next = serializeEditableRoot(editor);
+    lastEmittedRef.current = next;
+    if (next !== value) {
+      onChange(next);
+    }
+  };
+
+  const handlePaste = (e: ReactClipboardEvent<HTMLDivElement>) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    e.preventDefault();
+    onPasteDetected();
+    const plain = e.clipboardData?.getData('text/plain') ?? '';
+    pastePlainTextIntoEditable(editor, plain);
+    syncFromDom();
+  };
+
   return (
-    <textarea
-      ref={ref}
-      className="inkwash-rp-textarea"
+    <div
+      ref={editorRef}
+      className="inkwash-ce-doc inkwash-inline-ce"
+      contentEditable
+      suppressContentEditableWarning
+      role="textbox"
+      aria-multiline="true"
       aria-label="编辑段落"
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      onPaste={onPasteDetected}
+      data-numbers={showNumbers ? 'true' : 'false'}
+      data-empty={value.trim().length === 0 ? 'true' : 'false'}
+      data-placeholder="输入段落内容（回车分段）…"
+      style={{ counterReset: `inkwash-para ${startPara - 1}` }}
+      onInput={(e) => {
+        if (!e.nativeEvent.isComposing) syncFromDom();
+      }}
+      onCompositionStart={() => {
+        isComposingRef.current = true;
+      }}
+      onCompositionEnd={() => {
+        isComposingRef.current = false;
+        syncFromDom();
+      }}
+      onPaste={handlePaste}
+      onDrop={(e) => e.preventDefault()}
       onKeyDown={(e) => {
         if ((e.metaKey || e.ctrlKey) && (e.key === 'Enter' || e.key.toLowerCase() === 's')) {
           e.preventDefault();
@@ -122,10 +217,13 @@ export function DocumentCanvas({
   marginItems,
   marginMode,
   marginWidth,
+  initialScrollRatio = 0,
+  onScrollRatioChange,
   onWidthChange,
 }: DocumentCanvasProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
+  const initialRatioRef = useRef(initialScrollRatio);
   const dragRef = useRef<{
     start: number;
     mode: 'add' | 'remove';
@@ -146,6 +244,14 @@ export function DocumentCanvas({
     ro.observe(el);
     return () => ro.disconnect();
   }, [onWidthChange]);
+
+  // Restore scroll position synchronously when returning from full-doc edit.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const ratio = initialRatioRef.current;
+    if (!el || ratio <= 0 || el.scrollHeight <= el.clientHeight) return;
+    el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) * ratio);
+  }, []);
 
   // Per paragraph lookup tables.
   const itemByPara = useMemo(() => {
@@ -224,7 +330,7 @@ export function DocumentCanvas({
   };
 
   // ---------- text selection mini toolbar ----------
-  const handleMouseUp = () => {
+  const handleMouseUp = (e: ReactMouseEvent) => {
     if (dragRef.current) return;
     const sel = window.getSelection();
     const scroller = scrollRef.current;
@@ -238,22 +344,55 @@ export function DocumentCanvas({
       setTip(null);
       return;
     }
-    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    const range = sel.getRangeAt(0);
     const sRect = scroller.getBoundingClientRect();
     const quote = sel.toString().trim();
     if (!quote) {
       setTip(null);
       return;
     }
+
+    let isBackward = a > b;
+    if (a === b && sel.anchorNode && sel.focusNode) {
+      const dirRange = document.createRange();
+      dirRange.setStart(sel.anchorNode, sel.anchorOffset);
+      dirRange.setEnd(sel.focusNode, sel.focusOffset);
+      isBackward = dirRange.collapsed;
+    }
+
+    const startRect = getSelectionEdgeRect(range, 'start');
+    const endRect = getSelectionEdgeRect(range, 'end');
+    const selTop = startRect.top - sRect.top;
+    const selBottom = endRect.bottom - sRect.top;
+    const tipHeight = 32;
+    const gap = 6;
+    const aboveY = selTop - gap - tipHeight;
+    const belowY = selBottom + gap;
+    const canPlaceAbove = aboveY >= 6;
+    const canPlaceBelow = belowY + tipHeight <= scroller.clientHeight - 6;
+
+    let topInView: number;
+    if (isBackward) {
+      topInView = canPlaceAbove
+        ? aboveY
+        : canPlaceBelow
+          ? belowY
+          : Math.max(6, Math.min(scroller.clientHeight - tipHeight - 6, aboveY));
+    } else {
+      topInView = canPlaceBelow
+        ? belowY
+        : canPlaceAbove
+          ? aboveY
+          : Math.max(6, Math.min(scroller.clientHeight - tipHeight - 6, belowY));
+    }
+
+    const relX = e.clientX - sRect.left;
     setTip({
       from: Math.min(a, b),
       to: Math.max(a, b),
       quote,
-      top: Math.max(4, rect.top - sRect.top + scroller.scrollTop - 46),
-      left: Math.min(
-        Math.max(120, rect.left - sRect.left + rect.width / 2),
-        Math.max(120, scroller.clientWidth - 120),
-      ),
+      top: topInView + scroller.scrollTop,
+      left: Math.min(Math.max(148, relX), Math.max(148, scroller.clientWidth - 148)),
     });
   };
 
@@ -308,7 +447,9 @@ export function DocumentCanvas({
   // ---------- keyboard ----------
   const onKeyDown = (e: ReactKeyboardEvent) => {
     const target = e.target as HTMLElement;
-    if (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT') return;
+    if (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.isContentEditable) {
+      return;
+    }
     if (e.key === 'Escape') {
       if (tip) setTip(null);
       else if (compose) review.cancelCompose();
@@ -496,6 +637,8 @@ export function DocumentCanvas({
     );
   };
 
+  const showMargin = built.items.length > 0 || marginItems.length > 0 || Boolean(compose);
+
   return (
     <div
       ref={scrollRef}
@@ -505,10 +648,16 @@ export function DocumentCanvas({
       tabIndex={-1}
       onKeyDown={onKeyDown}
       onMouseUp={handleMouseUp}
+      onScroll={(e) => {
+        if (!onScrollRatioChange) return;
+        const el = e.currentTarget;
+        const maxScroll = el.scrollHeight - el.clientHeight;
+        onScrollRatioChange(maxScroll > 0 ? el.scrollTop / maxScroll : 0);
+      }}
     >
       <div
         className="inkwash-reader-stage"
-        data-margin={marginMode}
+        data-margin={showMargin ? marginMode : 'none'}
         style={{ ['--margin-w' as string]: `${marginWidth}px` }}
         onClick={(e) => {
           const t = e.target as HTMLElement;
@@ -523,14 +672,15 @@ export function DocumentCanvas({
         >
           {paragraphs.map(renderRow)}
         </div>
-        {settings.theme === 'paper' ? (
-          margin
-        ) : (
-          // Reader themes have their own palette; keep buttons inside balloons legible.
-          <Theme theme={stoneTheme} mode={settings.theme === 'night' ? 'dark' : 'light'}>
-            {margin}
-          </Theme>
-        )}
+        {showMargin &&
+          (settings.theme === 'paper' ? (
+            margin
+          ) : (
+            // Reader themes have their own palette; keep buttons inside balloons legible.
+            <Theme theme={stoneTheme} mode={settings.theme === 'night' ? 'dark' : 'light'}>
+              {margin}
+            </Theme>
+          ))}
       </div>
 
       {tip && (
@@ -674,6 +824,8 @@ const ParagraphRow = memo(function ParagraphRow({
         {isEditing ? (
           <InlineRangeEditor
             value={editDraft}
+            startPara={n}
+            showNumbers={showNumbers}
             onChange={actions.setEditDraft}
             onPasteDetected={actions.markEditPasted}
             onSave={actions.saveEdit}

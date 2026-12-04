@@ -1110,4 +1110,206 @@ describe('Agent baseline refresh and approval defaults', () => {
     expect(turn.toolCalls[1]?.status).toBe('rejected');
     expect(executor.replace_snippets).toHaveBeenCalledTimes(1);
   });
+
+  it('folds older get_article_state (incl. pre_engine & flat paragraph count) and older scan_article payloads to stop token snowballs', async () => {
+    const seenRequests: Array<{
+      messages: Array<{ role: string; content?: string }>;
+    }> = [];
+    const recordBody = (init?: RequestInit) => {
+      const raw = typeof init?.body === 'string' ? init.body : '{}';
+      seenRequests.push(JSON.parse(raw) as { messages: Array<{ role: string; content?: string }> });
+    };
+
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce((_url: string, init?: RequestInit) => {
+        recordBody(init);
+        return Promise.resolve(toolResponse([{ name: 'scan_article', args: { attempt: 0 } }]));
+      })
+      .mockImplementationOnce((_url: string, init?: RequestInit) => {
+        recordBody(init);
+        return Promise.resolve(
+          toolResponse([
+            { name: 'get_article_state', args: { fromParagraph: 1, toParagraph: 2 } },
+            {
+              name: 'get_article_state',
+              args: { source: 'pre_engine', queries: ['旧物'] },
+            },
+            { name: 'get_article_state', args: { fromParagraph: 1, toParagraph: 1 } },
+            { name: 'get_article_state', args: { fromParagraph: 2, toParagraph: 2 } },
+            { name: 'scan_article', args: { attempt: 1 } },
+          ]),
+        );
+      })
+      .mockImplementationOnce((_url: string, init?: RequestInit) => {
+        recordBody(init);
+        return Promise.resolve(
+          makeChatSse([
+            'data: {"choices":[{"delta":{"content":"检查完成。"}}]}\n\n',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+            'data: [DONE]\n\n',
+          ]),
+        );
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const project = createWorkspaceProject({
+      title: '平段数折叠测试',
+      initialContent: '第一段正文。\n\n第二段正文。',
+      policy: defaultInkwashPolicy('balanced', 'engine-auto'),
+    });
+    const executor = successfulExecutor();
+    let readCall = 0;
+    executor.get_article_state = vi.fn().mockImplementation(() => {
+      readCall += 1;
+      return Promise.resolve({
+        ok: true,
+        summary: `读取批次#${readCall}`,
+        contentForModel: `READ_PAYLOAD_${readCall}: ` + '正文片段内容填充。'.repeat(40),
+      });
+    });
+    let scanCall = 0;
+    executor.scan_article = vi.fn().mockImplementation(() => {
+      scanCall += 1;
+      return Promise.resolve({
+        ok: true,
+        summary: `体检#${scanCall}`,
+        contentForModel: `SCAN_PAYLOAD_${scanCall}: ` + '体检窗口详细明细。'.repeat(40),
+      });
+    });
+
+    await runAgentTurn({
+      profile: testProfile(),
+      getProject: () => project,
+      history: [],
+      userMessage: '多次体检并读取',
+      executionMode: 'auto',
+      executor,
+      onTurnUpdate: () => undefined,
+    });
+
+    expect(seenRequests).toHaveLength(3);
+    const step3ToolMsgs = seenRequests[2]!.messages.filter((m) => m.role === 'tool');
+    // 6 tool results total: scan#1, read#1, read#2(pre_engine), read#3, read#4, scan#2
+    expect(step3ToolMsgs).toHaveLength(6);
+    // scan#1 folded, scan#2 kept
+    expect(step3ToolMsgs[0]!.content).toContain('[已折叠：历史体检回执');
+    expect(step3ToolMsgs[0]!.content).not.toContain('SCAN_PAYLOAD_1');
+    expect(step3ToolMsgs[5]!.content).toContain('SCAN_PAYLOAD_2');
+    // read#1 folded (older than latest 3 reads even though paragraphCount stayed 2), read#2..4 kept
+    expect(step3ToolMsgs[1]!.content).toContain('[已折叠：历史读取');
+    expect(step3ToolMsgs[1]!.content).not.toContain('READ_PAYLOAD_1');
+    expect(step3ToolMsgs[2]!.content).toContain('READ_PAYLOAD_2');
+    expect(step3ToolMsgs[3]!.content).toContain('READ_PAYLOAD_3');
+    expect(step3ToolMsgs[4]!.content).toContain('READ_PAYLOAD_4');
+  });
+
+  it('triggers engine-auto self-fix anti-spin guard on 3rd self-fix while still allowing verify-fix and llm-first', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          toolResponse([
+            {
+              name: 'patch_paragraphs',
+              args: { patches: [{ from: 1, newText: '自改1。' }], summary: 's1', kind: 'self-fix' },
+            },
+            {
+              name: 'patch_paragraphs',
+              args: { patches: [{ from: 1, newText: '自改2。' }], summary: 's2', kind: 'self-fix' },
+            },
+            {
+              name: 'patch_paragraphs',
+              args: { patches: [{ from: 1, newText: '自改3。' }], summary: 's3', kind: 'self-fix' },
+            },
+            {
+              name: 'patch_paragraphs',
+              args: {
+                patches: [{ from: 1, newText: '保真修补。' }],
+                summary: 'v1',
+                kind: 'verify-fix',
+              },
+            },
+          ]),
+        )
+        .mockResolvedValueOnce(
+          makeChatSse([
+            'data: {"choices":[{"delta":{"content":"已停止自改空转。"}}]}\n\n',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+            'data: [DONE]\n\n',
+          ]),
+        ),
+    );
+
+    const project = createWorkspaceProject({
+      title: '防空转测试',
+      initialContent: '原始第一段正文。',
+      policy: defaultInkwashPolicy('balanced', 'engine-auto'),
+    });
+    const executor = successfulExecutor();
+    const turn = await runAgentTurn({
+      profile: testProfile(),
+      getProject: () => project,
+      history: [],
+      userMessage: '优化正文',
+      executionMode: 'auto',
+      executor,
+      onTurnUpdate: () => undefined,
+    });
+
+    expect(turn.toolCalls[0]?.status).toBe('succeeded');
+    expect(turn.toolCalls[1]?.status).toBe('succeeded');
+    expect(turn.toolCalls[2]?.status).toBe('rejected');
+    expect(turn.toolCalls[2]?.error).toContain('防空转止损');
+    expect(turn.toolCalls[3]?.status).toBe('succeeded');
+    expect(executor.patch_paragraphs).toHaveBeenCalledTimes(3);
+
+    // llm-first mode is NOT blocked at 3 self-fix calls
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          toolResponse([
+            {
+              name: 'patch_paragraphs',
+              args: { patches: [{ from: 1, newText: '自改1。' }], summary: 's1', kind: 'self-fix' },
+            },
+            {
+              name: 'patch_paragraphs',
+              args: { patches: [{ from: 1, newText: '自改2。' }], summary: 's2', kind: 'self-fix' },
+            },
+            {
+              name: 'patch_paragraphs',
+              args: { patches: [{ from: 1, newText: '自改3。' }], summary: 's3', kind: 'self-fix' },
+            },
+          ]),
+        )
+        .mockResolvedValueOnce(
+          makeChatSse([
+            'data: {"choices":[{"delta":{"content":"llm-first 3 轮完成。"}}]}\n\n',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+            'data: [DONE]\n\n',
+          ]),
+        ),
+    );
+    const llmFirstProj = createWorkspaceProject({
+      title: 'llm-first 不拦截',
+      initialContent: '原始第一段正文。',
+      policy: defaultInkwashPolicy('balanced', 'llm-first'),
+    });
+    const llmFirstExec = successfulExecutor();
+    const llmFirstTurn = await runAgentTurn({
+      profile: testProfile(),
+      getProject: () => llmFirstProj,
+      history: [],
+      userMessage: '自改3次',
+      executionMode: 'auto',
+      executor: llmFirstExec,
+      onTurnUpdate: () => undefined,
+    });
+    expect(llmFirstTurn.toolCalls.every((t) => t.status === 'succeeded')).toBe(true);
+    expect(llmFirstExec.patch_paragraphs).toHaveBeenCalledTimes(3);
+  });
 });

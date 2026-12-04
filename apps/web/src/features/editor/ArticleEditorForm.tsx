@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, type ClipboardEvent } from 'react';
 import { CheckIcon } from '@heroicons/react/24/outline';
 import { Badge } from '@astryxdesign/core/Badge';
 import { HStack } from '@astryxdesign/core/Layout';
@@ -6,6 +6,13 @@ import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { parseParagraphs } from '@inkwash/core';
+import {
+  createParagraphElement,
+  pastePlainTextIntoEditable,
+  placeCaretAtEnd,
+  populateEditableRoot,
+  serializeEditableRoot,
+} from './paragraphEditable';
 import './editor.css';
 import './ArticleEditorForm.css';
 
@@ -13,7 +20,9 @@ export interface ArticleEditorFormProps {
   draftText: string;
   commitMessage: string;
   isDirty: boolean;
+  showNumbers?: boolean;
   initialScrollRatio?: number;
+  onScrollRatioChange?: (ratio: number) => void;
   onChangeDraft: (val: string) => void;
   onChangeCommitMessage: (val: string) => void;
   onPasteDetected?: () => void;
@@ -22,45 +31,124 @@ export interface ArticleEditorFormProps {
 }
 
 /**
- * Full-viewport-height Stone writing-paper editor.
- * Framed cleanly on the soft body surface with generous page margins and 16px/1.9 prose rhythm.
+ * Full-viewport-height paragraph editor.
+ * Shares the exact scroll stage, grid width, paragraph indentation, gap, and line numbers
+ * of DocumentCanvas so switching between edit and review does not jump.
  */
 export function ArticleEditorForm({
   draftText,
   commitMessage,
   isDirty,
+  showNumbers = true,
   initialScrollRatio = 0,
+  onScrollRatioChange,
   onChangeDraft,
   onChangeCommitMessage,
   onPasteDetected,
   onCancel,
   onSave,
 }: ArticleEditorFormProps) {
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const lastEmittedRef = useRef<string | null>(null);
+  const isComposingRef = useRef(false);
+  const hasRestoredScrollRef = useRef(false);
+  const initialRatioRef = useRef(initialScrollRatio);
   const paraCount = parseParagraphs(draftText.replace(/\r\n/g, '\n')).length;
   const charCount = draftText.trim().length;
+  const isEmpty = charCount === 0;
 
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.focus();
-    if (initialScrollRatio > 0 && el.scrollHeight > el.clientHeight) {
-      el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) * initialScrollRatio);
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    const editor = editorRef.current;
+    if (!stage || !editor) return;
+
+    if (lastEmittedRef.current !== draftText) {
+      populateEditableRoot(editor, draftText);
+      lastEmittedRef.current = draftText;
     }
-  }, [initialScrollRatio]);
+
+    if (!hasRestoredScrollRef.current) {
+      hasRestoredScrollRef.current = true;
+      try {
+        document.execCommand('defaultParagraphSeparator', false, 'p');
+      } catch {
+        // Ignore in browsers where defaultParagraphSeparator is unsupported.
+      }
+      const ratio = initialRatioRef.current;
+      if (ratio > 0 && stage.scrollHeight > stage.clientHeight) {
+        stage.scrollTop = Math.round((stage.scrollHeight - stage.clientHeight) * ratio);
+      }
+      editor.focus({ preventScroll: true });
+    }
+  }, [draftText]);
+
+  const syncFromDom = () => {
+    const editor = editorRef.current;
+    if (!editor || isComposingRef.current) return;
+    if (editor.childElementCount === 0 && (editor.textContent ?? '').trim() === '') {
+      editor.replaceChildren(createParagraphElement(''));
+      placeCaretAtEnd(editor.firstElementChild as HTMLElement);
+    }
+    const next = serializeEditableRoot(editor);
+    lastEmittedRef.current = next;
+    if (next !== draftText) {
+      onChangeDraft(next);
+    }
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    e.preventDefault();
+    onPasteDetected?.();
+    const plain = e.clipboardData?.getData('text/plain') ?? '';
+    pastePlainTextIntoEditable(editor, plain);
+    syncFromDom();
+  };
 
   return (
     <div className="inkwash-full-editor-shell">
-      <div className="inkwash-full-editor-stage">
+      <div
+        ref={stageRef}
+        className="inkwash-full-editor-stage"
+        onScroll={(e) => {
+          if (!onScrollRatioChange) return;
+          const el = e.currentTarget;
+          const maxScroll = el.scrollHeight - el.clientHeight;
+          onScrollRatioChange(maxScroll > 0 ? el.scrollTop / maxScroll : 0);
+        }}
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) {
+            e.preventDefault();
+            editorRef.current?.focus({ preventScroll: true });
+          }
+        }}
+      >
         <div className="inkwash-full-editor-paper">
-          <textarea
-            ref={textareaRef}
-            className="inkwash-full-editor-textarea"
+          <div
+            ref={editorRef}
+            className="inkwash-ce-doc"
+            contentEditable
+            suppressContentEditableWarning
+            role="textbox"
+            aria-multiline="true"
             aria-label="全文正文编辑"
-            placeholder="粘贴或输入待优化的中文文章（以空行分段）…"
-            value={draftText}
-            onChange={(e) => onChangeDraft(e.target.value)}
-            onPaste={() => onPasteDetected?.()}
+            data-numbers={showNumbers ? 'true' : 'false'}
+            data-empty={isEmpty ? 'true' : 'false'}
+            data-placeholder="粘贴或输入待优化的中文文章（回车分段）…"
+            onInput={(e) => {
+              if (!e.nativeEvent.isComposing) syncFromDom();
+            }}
+            onCompositionStart={() => {
+              isComposingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              isComposingRef.current = false;
+              syncFromDom();
+            }}
+            onPaste={handlePaste}
+            onDrop={(e) => e.preventDefault()}
             onKeyDown={(e) => {
               if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
                 e.preventDefault();
@@ -97,9 +185,11 @@ export function ArticleEditorForm({
               onChange={onChangeCommitMessage}
             />
           </div>
-          <Button label="返回" variant="ghost" onClick={onCancel} />
+          <Button label="返回" size="sm" variant="ghost" onClick={onCancel} />
           <Button
-            label="保存新版本"
+            label="保存"
+            tooltip="保存为新版本（Ctrl+S）"
+            size="sm"
             variant="primary"
             icon={<Icon icon={CheckIcon} size="sm" />}
             isDisabled={!isDirty || charCount < 10}

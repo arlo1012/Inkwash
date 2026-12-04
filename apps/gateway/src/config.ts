@@ -10,8 +10,10 @@ import {
 import {
   AdminModelUpsertSchema,
   ModelIdSchema,
+  TraceUploadModeSchema,
   type AdminModelUpsert,
   type AuthUser,
+  type TraceUploadMode,
 } from '@inkwash/core';
 
 export const LOCAL_DEV_ADMIN_USER: AuthUser = {
@@ -91,6 +93,8 @@ const RawEnvSchema = z.object({
   ALLOW_ANONYMOUS: BoolEnv.default(false),
   ALLOW_REGISTRATION: BoolEnv.default(true),
   SHOW_LANDING_PAGE: BoolEnv.default(true),
+  TRACE_UPLOAD_MODE: TraceUploadModeSchema.default('admin_only'),
+  TRACE_EXPORT_DIR: z.string().optional(),
   DEV_AUTO_ADMIN: BoolEnv.default(false),
   SESSION_SECRET: z.string().optional(),
   SESSION_SECRET_FILE: z.string().optional(),
@@ -136,6 +140,11 @@ const RawEnvSchema = z.object({
   INKWASH_SEED_MODELS_JSON: z.string().optional(),
   INKWASH_API_KEY: z.string().optional(),
   INKWASH_API_KEY_FILE: z.string().optional(),
+  MODAL_PROXY_KEY: z.string().optional(),
+  MODAL_PROXY_KEY_FILE: z.string().optional(),
+  MODAL_PROXY_SECRET: z.string().optional(),
+  MODAL_PROXY_SECRET_FILE: z.string().optional(),
+  MODAL_PROXY_AUTH_HOSTS: z.string().optional(),
   INKWASH_MODEL_KEYS_DIR: z.string().default('/run/secrets/inkwash-models'),
   INKWASH_ALLOWED_UPSTREAM_HOSTS: z.string().optional(),
   INKWASH_SCAN_TIMEOUT_MS: IntEnv(300000, 5000, 900000),
@@ -174,6 +183,8 @@ export interface GatewayConfig {
   authRequired: boolean;
   allowRegistration: boolean;
   showLandingPage: boolean;
+  traceUploadMode: TraceUploadMode;
+  traceExportDir: string | null;
   devAutoAdmin: boolean;
   sessionSecret: string;
   hasExplicitSessionSecret: boolean;
@@ -222,6 +233,9 @@ export interface GatewayConfig {
     defaultModelName: string;
     seedModels: SeedModelConfig[];
     apiKey: string | null;
+    modalProxyKey?: string | null;
+    modalProxySecret?: string | null;
+    modalProxyAuthHosts?: Set<string>;
     modelKeysDir: string;
     allowedUpstreamHosts: Set<string>;
     scanTimeoutMs: number;
@@ -600,6 +614,34 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
     (parsed.INKWASH_API_KEY_FILE ? readRegularKeyFile(parsed.INKWASH_API_KEY_FILE) : null) ||
     null;
 
+  const modalProxyKey =
+    parsed.MODAL_PROXY_KEY?.trim() ||
+    (parsed.MODAL_PROXY_KEY_FILE
+      ? readRegularKeyFile(parsed.MODAL_PROXY_KEY_FILE, 'MODAL_PROXY_KEY_FILE')
+      : null) ||
+    null;
+  const modalProxySecret =
+    parsed.MODAL_PROXY_SECRET?.trim() ||
+    (parsed.MODAL_PROXY_SECRET_FILE
+      ? readRegularKeyFile(parsed.MODAL_PROXY_SECRET_FILE, 'MODAL_PROXY_SECRET_FILE')
+      : null) ||
+    null;
+  if (Boolean(modalProxyKey) !== Boolean(modalProxySecret)) {
+    throw new Error(
+      'MODAL_PROXY_KEY and MODAL_PROXY_SECRET must both be configured together (or both omitted).',
+    );
+  }
+  const modalProxyAuthHosts = new Set<string>();
+  if (parsed.MODAL_PROXY_AUTH_HOSTS?.trim()) {
+    for (const rawHost of parsed.MODAL_PROXY_AUTH_HOSTS.split(',')) {
+      const normalizedHost = rawHost
+        .trim()
+        .toLowerCase()
+        .replace(/^\[|\]$/g, '');
+      if (normalizedHost) modalProxyAuthHosts.add(normalizedHost);
+    }
+  }
+
   const modelKeysDir = path.resolve(
     parsed.INKWASH_MODEL_KEYS_DIR.trim() || '/run/secrets/inkwash-models',
   );
@@ -632,6 +674,10 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
       (parsed.NODE_ENV === 'production' && Boolean(databaseUrl) && !parsed.ALLOW_ANONYMOUS),
     allowRegistration: parsed.ALLOW_REGISTRATION,
     showLandingPage: parsed.SHOW_LANDING_PAGE,
+    traceUploadMode: parsed.TRACE_UPLOAD_MODE,
+    traceExportDir: parsed.TRACE_EXPORT_DIR?.trim()
+      ? path.resolve(parsed.TRACE_EXPORT_DIR.trim())
+      : null,
     devAutoAdmin: parsed.DEV_AUTO_ADMIN,
     sessionSecret,
     hasExplicitSessionSecret,
@@ -686,6 +732,9 @@ export function loadGatewayConfig(env: NodeJS.ProcessEnv = process.env): Gateway
       defaultModelName: parsed.INKWASH_DEFAULT_MODEL_NAME,
       seedModels,
       apiKey,
+      modalProxyKey,
+      modalProxySecret,
+      modalProxyAuthHosts,
       modelKeysDir,
       allowedUpstreamHosts,
       scanTimeoutMs: parsed.INKWASH_SCAN_TIMEOUT_MS,

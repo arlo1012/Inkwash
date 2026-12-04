@@ -266,8 +266,8 @@ export function DiagnosticsDashboard({
         <section className="inkwash-diag-card" aria-label="多轮精修收敛曲线">
           <div className="inkwash-diag-card-head">
             <div>
-              <Heading level={4}>多轮精修收敛曲线</Heading>
-              <Text type="body" color="secondary">
+              <Heading level={5}>多轮精修收敛曲线</Heading>
+              <Text type="supporting" color="secondary">
                 追踪每个体检版本的整段与 265 字短窗变化，悬停或点击节点可查看该版详情。
               </Text>
             </div>
@@ -289,8 +289,8 @@ export function DiagnosticsDashboard({
 
           {scannedPoints.length === 0 ? (
             <div className="inkwash-diag-empty">
-              <Text type="body" color="secondary">
-                当前文稿尚未进行文章检测。在「正文」视图点击「开始检测」后，这里会自动绘制每一轮精修的收敛曲线。
+              <Text type="supporting" color="secondary">
+                当前文稿尚未进行文章检测。在「正文」视图点击「检测」后，这里会自动绘制每一轮精修的收敛曲线。
               </Text>
             </div>
           ) : (
@@ -502,8 +502,8 @@ export function DiagnosticsDashboard({
           <section className="inkwash-diag-card" aria-label="当前版本 11 类病灶分布">
             <div className="inkwash-diag-card-head">
               <div>
-                <Heading level={4}>当前版本 11 类病灶分布</Heading>
-                <Text type="body" color="secondary">
+                <Heading level={5}>当前版本 11 类病灶分布</Heading>
+                <Text type="supporting" color="secondary">
                   段落级精细病灶统计，区分宏观注水与局部表达异味。
                 </Text>
               </div>
@@ -569,8 +569,8 @@ export function DiagnosticsDashboard({
           <section className="inkwash-diag-card" aria-label="本地保真雷达专名词表">
             <div className="inkwash-diag-card-head">
               <div>
-                <Heading level={4}>本地保真雷达 · 作品专名词表</Heading>
-                <Text type="body" color="secondary">
+                <Heading level={5}>本地保真雷达 · 作品专名词表</Heading>
+                <Text type="supporting" color="secondary">
                   仅在浏览器本地执行专名缺失与错位核对，绝不上传至云端模型。
                 </Text>
               </div>

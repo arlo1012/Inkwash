@@ -1,7 +1,6 @@
 import { memo } from 'react';
 import { useStableCallbacks } from '../../lib/useStableCallbacks';
-import { Button } from '@astryxdesign/core/Button';
-import { VStack } from '@astryxdesign/core/Layout';
+import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Slider } from '@astryxdesign/core/Slider';
 import { Switch } from '@astryxdesign/core/Switch';
@@ -37,7 +36,7 @@ const ReaderSettingsPanelInner = memo(function ReaderSettingsPanelInner({
   onFormatNow,
 }: ReaderSettingsPanelProps) {
   return (
-    <VStack gap={3} style={{ width: 300 }}>
+    <VStack gap={1.5} className="inkwash-compact-popover" style={{ width: 248 }}>
       <div className="inkwash-reader-setting-row">
         <span className="inkwash-section-kicker">背景</span>
         <div className="inkwash-reader-theme-swatches" role="radiogroup" aria-label="阅读背景">
@@ -74,76 +73,100 @@ const ReaderSettingsPanelInner = memo(function ReaderSettingsPanelInner({
         </SegmentedControl>
       </div>
 
-      <Slider
-        label="字号"
-        min={13}
-        max={28}
-        step={1}
-        value={settings.fontSize}
-        valueDisplay="text"
-        formatValue={(v) => `${v}px`}
-        onChange={(v: number) => onChange({ fontSize: v })}
-      />
-      <Slider
-        label="行距"
-        min={1.4}
-        max={2.6}
-        step={0.1}
-        value={settings.lineHeight}
-        valueDisplay="text"
-        formatValue={(v) => v.toFixed(1)}
-        onChange={(v: number) => onChange({ lineHeight: v })}
-      />
-      <Slider
-        label="段距"
-        min={0}
-        max={2}
-        step={0.1}
-        value={settings.paragraphGap}
-        valueDisplay="text"
-        formatValue={(v) => `${v.toFixed(1)} 行`}
-        onChange={(v: number) => onChange({ paragraphGap: v })}
-      />
-      <Slider
-        label="版心宽度"
-        min={480}
-        max={1100}
-        step={20}
-        value={settings.contentWidth}
-        valueDisplay="text"
-        formatValue={(v) => `${v}px`}
-        onChange={(v: number) => onChange({ contentWidth: v })}
-      />
+      <VStack gap={0.5}>
+        <div className="inkwash-popover-slider-row">
+          <span className="inkwash-popover-label">字号</span>
+          <Slider
+            label="字号"
+            isLabelHidden
+            valueDisplay="none"
+            min={13}
+            max={28}
+            step={1}
+            value={settings.fontSize}
+            onChange={(v: number) => onChange({ fontSize: v })}
+          />
+          <span className="inkwash-popover-val">{settings.fontSize}px</span>
+        </div>
+        <div className="inkwash-popover-slider-row">
+          <span className="inkwash-popover-label">行距</span>
+          <Slider
+            label="行距"
+            isLabelHidden
+            valueDisplay="none"
+            min={1.4}
+            max={2.6}
+            step={0.1}
+            value={settings.lineHeight}
+            onChange={(v: number) => onChange({ lineHeight: v })}
+          />
+          <span className="inkwash-popover-val">{settings.lineHeight.toFixed(1)}</span>
+        </div>
+        <div className="inkwash-popover-slider-row">
+          <span className="inkwash-popover-label">段距</span>
+          <Slider
+            label="段距"
+            isLabelHidden
+            valueDisplay="none"
+            min={0}
+            max={2}
+            step={0.1}
+            value={settings.paragraphGap}
+            onChange={(v: number) => onChange({ paragraphGap: v })}
+          />
+          <span className="inkwash-popover-val">{settings.paragraphGap.toFixed(1)}行</span>
+        </div>
+        <div className="inkwash-popover-slider-row">
+          <span className="inkwash-popover-label">版心</span>
+          <Slider
+            label="版心宽度"
+            isLabelHidden
+            valueDisplay="none"
+            min={50}
+            max={100}
+            step={5}
+            value={settings.contentWidth}
+            onChange={(v: number) => onChange({ contentWidth: v })}
+          />
+          <span className="inkwash-popover-val">{settings.contentWidth}%</span>
+        </div>
+      </VStack>
 
-      <VStack gap={1.5}>
-        <Switch
-          label="首行缩进两字"
-          size="sm"
-          labelSpacing="spread"
-          labelPosition="start"
-          value={settings.indent}
-          onChange={(v) => onChange({ indent: v })}
-        />
-        <Switch
-          label="显示段号"
-          size="sm"
-          labelSpacing="spread"
-          labelPosition="start"
-          value={settings.showNumbers}
-          onChange={(v) => onChange({ showNumbers: v })}
-        />
-        <Switch
-          label="自动格式化文本"
-          size="sm"
-          labelSpacing="spread"
-          labelPosition="start"
-          value={settings.autoFormatText}
-          onChange={(v) => onChange({ autoFormatText: v })}
-        />
+      <VStack gap={0.5}>
+        <div className="inkwash-popover-switch-row">
+          <span className="inkwash-popover-label">首行缩进</span>
+          <Switch
+            label="首行缩进两字"
+            isLabelHidden
+            size="sm"
+            value={settings.indent}
+            onChange={(v) => onChange({ indent: v })}
+          />
+        </div>
+        <div className="inkwash-popover-switch-row">
+          <span className="inkwash-popover-label">显示段号</span>
+          <Switch
+            label="显示段号"
+            isLabelHidden
+            size="sm"
+            value={settings.showNumbers}
+            onChange={(v) => onChange({ showNumbers: v })}
+          />
+        </div>
+        <div className="inkwash-popover-switch-row">
+          <span className="inkwash-popover-label">自动格式化</span>
+          <Switch
+            label="自动格式化文本"
+            isLabelHidden
+            size="sm"
+            value={settings.autoFormatText}
+            onChange={(v) => onChange({ autoFormatText: v })}
+          />
+        </div>
       </VStack>
 
       <div className="inkwash-reader-setting-row">
-        <span className="inkwash-section-kicker">热区高亮</span>
+        <span className="inkwash-section-kicker">热区</span>
         <SegmentedControl
           label="热区高亮"
           size="sm"
@@ -152,13 +175,13 @@ const ReaderSettingsPanelInner = memo(function ReaderSettingsPanelInner({
           onChange={(v) => onChange({ heat: v as ReaderHeatMode })}
         >
           <SegmentedControlItem value="all" label="全部" />
-          <SegmentedControlItem value="active" label="仅当前" />
+          <SegmentedControlItem value="active" label="当前" />
           <SegmentedControlItem value="off" label="关闭" />
         </SegmentedControl>
       </div>
 
       <div className="inkwash-reader-setting-row">
-        <span className="inkwash-section-kicker">页边批注</span>
+        <span className="inkwash-section-kicker">批注</span>
         <SegmentedControl
           label="页边批注"
           size="sm"
@@ -167,22 +190,30 @@ const ReaderSettingsPanelInner = memo(function ReaderSettingsPanelInner({
           onChange={(v) => onChange({ margin: v as ReaderMarginMode })}
         >
           <SegmentedControlItem value="auto" label="自动" />
-          <SegmentedControlItem value="full" label="完整气泡" />
-          <SegmentedControlItem value="compact" label="简洁标记" />
+          <SegmentedControlItem value="full" label="气泡" />
+          <SegmentedControlItem value="compact" label="标记" />
         </SegmentedControl>
       </div>
 
-      {onFormatNow && (
-        <Button
-          label={canFormatNow ? '格式化文本' : '当前文本已格式化'}
-          variant="secondary"
-          size="sm"
-          isDisabled={!canFormatNow || isFormatDisabled}
-          onClick={onFormatNow}
-        />
-      )}
-
-      <Button label="恢复默认" variant="ghost" size="sm" onClick={onReset} />
+      <HStack hAlign="between" vAlign="center" style={{ paddingTop: 2 }}>
+        {onFormatNow ? (
+          <button
+            type="button"
+            className="inkwash-act"
+            data-tone="subtle"
+            title={canFormatNow ? '格式化当前正文排版' : '当前文本已格式化'}
+            disabled={!canFormatNow || isFormatDisabled}
+            onClick={onFormatNow}
+          >
+            {canFormatNow ? '格式化' : '已格式化'}
+          </button>
+        ) : (
+          <span />
+        )}
+        <button type="button" className="inkwash-act" onClick={onReset}>
+          恢复默认
+        </button>
+      </HStack>
     </VStack>
   );
 });

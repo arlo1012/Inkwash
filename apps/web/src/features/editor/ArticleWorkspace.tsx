@@ -64,10 +64,13 @@ export interface ArticleWorkspaceProps {
   onFormatText: (formattedContent: string) => void;
   onScanNow: () => void;
   onRewriteViaEngine?: (range?: { from: number; to?: number }) => void;
+  canUploadTraces?: boolean;
+  isTraceUploadedForHead?: boolean;
+  onOpenUploadTrace?: () => void;
 }
 
 /** Stage paddings (left gutter + right) and column gap, see DocumentCanvas.css. */
-const STAGE_CHROME = 64 + 18 + 18;
+const STAGE_CHROME = 64 + 12 + 14;
 const MIN_TEXT_W = 440;
 
 export function ArticleWorkspace({
@@ -95,6 +98,9 @@ export function ArticleWorkspace({
   onFormatText,
   onScanNow,
   onRewriteViaEngine,
+  canUploadTraces = false,
+  isTraceUploadedForHead = false,
+  onOpenUploadTrace,
 }: ArticleWorkspaceProps) {
   const showToast = useToast();
   const { isCopied: isBodyCopied, copyToClipboard: copyBodyToClipboard } = useCopyToClipboard({
@@ -126,6 +132,7 @@ export function ArticleWorkspace({
   const [canvasWidth, setCanvasWidth] = useState(1200);
   const [busySlow, setBusySlow] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const scrollRatioRef = useRef(0);
 
   useEffect(() => {
     if (!isBusy) return;
@@ -161,7 +168,7 @@ export function ArticleWorkspace({
   const [filter, setFilter] = useState<ReviewFilter>('all');
 
   // Review lives in the page margin: full balloons when there is room, else compact markers.
-  const marginWidth = canvasWidth >= 1180 ? 264 : 236;
+  const marginWidth = canvasWidth >= 1180 ? 192 : 176;
   const isNarrow = canvasWidth < 640;
   const fitsFull = canvasWidth >= MIN_TEXT_W + STAGE_CHROME + marginWidth;
   const marginMode: MarginMode = isNarrow
@@ -388,6 +395,37 @@ export function ArticleWorkspace({
     built.orphanedNotes.length > 0 ||
     hasFidelityDiff;
   const rangeSummary = selectedNums.length > 0 ? formatParagraphRanges(selectedRanges) : '';
+  const isSurgicalQuick =
+    policy.inkwashMode === 'engine-auto' &&
+    liveRouting?.route === 'surgical_only' &&
+    aiProblemRanges.length > 0 &&
+    aiProblemRanges.length <= 12;
+  const topQuickAction =
+    liveRouting &&
+    !liveRouting.targetMet &&
+    (policy.inkwashMode === 'engine-auto' ? isSurgicalQuick : aiProblemNums.length > 0)
+      ? policy.inkwashMode === 'engine-auto'
+        ? {
+            kind: 'surgical' as const,
+            label: '定修',
+            title: `对局部 ${aiProblemNums.length} 个异味段直接调用引擎定点精修（绿段不动）`,
+            confirmTitle: '确认定点精修？',
+            confirmDescription: `将调用去味引擎处理局部 ${aiProblemNums.length} 个异味段（绿段不动）。`,
+            confirmLabel: '确认定修',
+            onClick: () => review.patchViaEngine(aiProblemRanges),
+          }
+        : {
+            kind: 'assistant' as const,
+            label: '助手',
+            title: `把全部 ${aiProblemNums.length} 个异味段交给助手处理`,
+            onClick: () =>
+              review.askAgent(
+                aiProblemNums,
+                `请针对标出的 ${aiProblemNums.length} 个异味段落去除异味、保持原有情节与人物声口，改完后复检。`,
+                true,
+              ),
+          }
+      : undefined;
 
   return (
     <div className="inkwash-article-ws">
@@ -421,6 +459,8 @@ export function ArticleWorkspace({
         policy={policy}
         settings={settings}
         canFormatNow={canFormatNow}
+        canUploadTraces={canUploadTraces}
+        isTraceUploadedForHead={isTraceUploadedForHead}
         diskSyncControl={diskSyncControl}
         onOpenTreeDrawer={onOpenTreeDrawer}
         onScanNow={onScanNow}
@@ -429,12 +469,14 @@ export function ArticleWorkspace({
           else enterFullDocEdit();
         }}
         onCopyFullText={handleCopyFullText}
+        onOpenUploadTrace={onOpenUploadTrace}
         onChangePolicy={onChangePolicy}
         onOpenPolicySettings={onOpenPolicySettings}
         onUpdateReaderSettings={update}
         onResetReaderSettings={reset}
         onFormatNow={handleFormatNow}
         onRewriteViaEngine={onRewriteViaEngine ? () => onRewriteViaEngine() : undefined}
+        quickAction={topQuickAction}
         onRequestImportFile={requestImportFile}
         onExportMd={handleExportMd}
         onToggleInspector={onToggleInspector}
@@ -442,29 +484,36 @@ export function ArticleWorkspace({
 
       {diskSyncBar}
 
-      {paragraphs.length > 0 && !isFullDocEdit && hasReviewStrip && (
-        <ReviewFilterBar
-          revision={revision}
-          scan={scan}
-          liveRouting={liveRouting}
-          policy={policy}
-          isBusy={isBusy}
-          busyLabel={busyLabel}
-          busySlow={busySlow}
-          built={built}
-          effectiveFilter={effectiveFilter}
-          filterChips={filterChips}
-          marginItems={marginItems}
-          activeIdx={activeIdx}
-          aiProblemNums={aiProblemNums}
-          aiProblemRanges={aiProblemRanges}
-          review={review}
-          onSelectFilter={(next) => {
-            setFilter(next);
-            review.clearActive();
-          }}
-          onRewriteViaEngine={onRewriteViaEngine ? () => onRewriteViaEngine() : undefined}
-        />
+      {paragraphs.length > 0 && hasReviewStrip && (
+        isFullDocEdit ? (
+          <div className="inkwash-review-strip">
+            <div className="inkwash-review-strip-left">
+              <span className="inkwash-review-label">全文编辑</span>
+              <span className="inkwash-meta-text inkwash-strip-ellipsis">
+                直接修改正文（回车分段） · Ctrl+S 保存为新版本
+              </span>
+            </div>
+          </div>
+        ) : (
+          <ReviewFilterBar
+            revision={revision}
+            scan={scan}
+            liveRouting={liveRouting}
+            isBusy={isBusy}
+            busyLabel={busyLabel}
+            busySlow={busySlow}
+            built={built}
+            effectiveFilter={effectiveFilter}
+            filterChips={filterChips}
+            marginItems={marginItems}
+            activeIdx={activeIdx}
+            review={review}
+            onSelectFilter={(next) => {
+              setFilter(next);
+              review.clearActive();
+            }}
+          />
+        )
       )}
 
       {isFullDocEdit ? (
@@ -477,6 +526,11 @@ export function ArticleWorkspace({
             draftText={draftText}
             commitMessage={commitMsg}
             isDirty={isDirty}
+            showNumbers={settings.showNumbers}
+            initialScrollRatio={scrollRatioRef.current}
+            onScrollRatioChange={(ratio) => {
+              scrollRatioRef.current = ratio;
+            }}
             onChangeDraft={(nextText) =>
               updateFullDocDraft((prev) => ({
                 isEditing: true,
@@ -537,6 +591,10 @@ export function ArticleWorkspace({
             marginItems={marginItems}
             marginMode={marginMode}
             marginWidth={marginWidth}
+            initialScrollRatio={scrollRatioRef.current}
+            onScrollRatioChange={(ratio) => {
+              scrollRatioRef.current = ratio;
+            }}
             onWidthChange={handleWidth}
           />
 

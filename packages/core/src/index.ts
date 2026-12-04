@@ -5,6 +5,7 @@ export * from './schemas/vcs.js';
 export * from './schemas/agent.js';
 export * from './schemas/auth.js';
 export * from './schemas/annotations.js';
+export * from './schemas/traces.js';
 
 export * from './inkwash/presets.js';
 export * from './inkwash/paragraphs.js';
@@ -13,6 +14,7 @@ export * from './inkwash/quality.js';
 export * from './inkwash/notes.js';
 export * from './inkwash/note-anchors.js';
 export * from './inkwash/tokens.js';
+export * from './inkwash/trace-builder.js';
 
 export * from './providers/types.js';
 export * from './providers/registry.js';

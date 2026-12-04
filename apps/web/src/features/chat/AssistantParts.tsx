@@ -96,19 +96,20 @@ export const AssistantMessageFooter: FC = () => {
 export const InkwashWelcome: FC = () => {
   const { policy, onOpenPolicySettings } = useLookup();
   return (
-    <div className="tw:mb-6 tw:flex tw:flex-col tw:gap-2 tw:px-2">
-      <p className="tw:text-foreground tw:text-lg tw:font-semibold">我可以帮你检测并优化当前文稿</p>
-      <p className="tw:text-muted-foreground tw:text-sm tw:leading-relaxed">
-        在正文中选中文字或段落后点「问助手」，我会只针对这些段落工作；也可以直接用下方快捷指令处理全文。
+    <div className="tw:mb-4 tw:flex tw:flex-col tw:gap-1.5 tw:px-2">
+      <p className="tw:text-foreground tw:text-base tw:font-semibold">文稿助手</p>
+      <p className="tw:text-muted-foreground tw:text-xs tw:leading-relaxed">
+        选中段落可定向修改，或直接发送指令。
       </p>
       <Button
         variant="link"
         size="sm"
-        className="tw:text-muted-foreground tw:h-auto tw:self-start tw:px-0"
+        title="点击调整策略"
+        className="tw:text-muted-foreground tw:h-auto tw:self-start tw:px-0 tw:text-xs"
         onClick={onOpenPolicySettings}
       >
-        当前策略：{INKWASH_MODES[policy.inkwashMode].shortLabel} ·{' '}
-        {INKWASH_TARGET_LEVELS[policy.targetLevel].shortLabel}（点击调整）
+        {INKWASH_MODES[policy.inkwashMode].shortLabel} ·{' '}
+        {INKWASH_TARGET_LEVELS[policy.targetLevel].shortLabel}
       </Button>
     </div>
   );

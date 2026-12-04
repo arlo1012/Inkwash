@@ -268,28 +268,56 @@ function scopeRejection(
   return null;
 }
 
-interface ArticleReadFoldMeta {
+interface ToolFoldMeta {
+  tool: 'get_article_state' | 'scan_article';
+  source?: 'current' | 'pre_engine';
   paragraphCount: number;
   summary: string;
 }
 
+const MAX_UNFOLDED_ARTICLE_READS = 3;
+const MAX_UNFOLDED_SCANS = 1;
+const MAX_ENGINE_AUTO_SELF_FIX_CALLS = 2;
+
 function buildOutboundLoopMessages(
   loopMessages: readonly LlmMessage[],
-  readMetaByIndex: ReadonlyMap<number, ArticleReadFoldMeta>,
+  foldMetaByIndex: ReadonlyMap<number, ToolFoldMeta>,
   currentParagraphCount: number,
   dynamicStateBlock: string,
 ): LlmMessage[] {
+  const readIndices: number[] = [];
+  const scanIndices: number[] = [];
+  for (const [idx, meta] of foldMetaByIndex.entries()) {
+    if (meta.tool === 'get_article_state') readIndices.push(idx);
+    else if (meta.tool === 'scan_article') scanIndices.push(idx);
+  }
+  readIndices.sort((a, b) => a - b);
+  scanIndices.sort((a, b) => a - b);
+  const keptReadIndices = new Set(readIndices.slice(-MAX_UNFOLDED_ARTICLE_READS));
+  const keptScanIndices = new Set(scanIndices.slice(-MAX_UNFOLDED_SCANS));
+
   const outbound = loopMessages.map((msg, idx) => {
-    const meta = readMetaByIndex.get(idx);
-    if (
-      meta &&
-      meta.paragraphCount !== currentParagraphCount &&
-      msg.role === 'tool' &&
-      msg.content.length > 240
-    ) {
+    const meta = foldMetaByIndex.get(idx);
+    if (!meta || msg.role !== 'tool' || msg.content.length <= 240) {
+      return msg;
+    }
+    if (meta.tool === 'get_article_state') {
+      if (meta.source !== 'pre_engine' && meta.paragraphCount !== currentParagraphCount) {
+        return {
+          ...msg,
+          content: `[已折叠：旧版本（共 ${meta.paragraphCount} 段）的 ${meta.summary}；当前正文已变为 ${currentParagraphCount} 段，旧段号已作废。如需按需核对改前原稿，请调用 get_article_state(source="pre_engine", queries=[...])。]`,
+        };
+      }
+      if (!keptReadIndices.has(idx)) {
+        return {
+          ...msg,
+          content: `[已折叠：历史读取（${meta.summary}）；为避免上下文膨胀已省略正文，如需复查请按需调用 get_article_state。]`,
+        };
+      }
+    } else if (meta.tool === 'scan_article' && !keptScanIndices.has(idx)) {
       return {
         ...msg,
-        content: `[已折叠：旧版本（共 ${meta.paragraphCount} 段）的 ${meta.summary}；当前正文已变为 ${currentParagraphCount} 段，旧段号已作废。如需按需核对改前原稿，请调用 get_article_state(source="pre_engine", queries=[...])。]`,
+        content: `[已折叠：历史体检回执（${meta.summary}）；请以最新一次体检结果和 workspace_state 为准。]`,
       };
     }
     return msg;
@@ -391,8 +419,9 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
     ...historyToLlmMessages(history),
     { role: 'user', content: userMessage },
   ];
-  const readMetaByIndex = new Map<number, ArticleReadFoldMeta>();
+  const foldMetaByIndex = new Map<number, ToolFoldMeta>();
   let fullChapterRewriteCount = 0;
+  let engineAutoSelfFixCount = 0;
   const executedRewriteKeys = new Set<string>();
 
   let totalInputTokens = 0;
@@ -428,7 +457,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
     });
     const outboundMessages = buildOutboundLoopMessages(
       loopMessages,
-      readMetaByIndex,
+      foldMetaByIndex,
       head.paragraphCount,
       dynamicStateBlock,
     );
@@ -618,6 +647,27 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
         continue;
       }
 
+      // P0 anti-spin guard: in engine-auto mode, prevent repeated hand-rewriting (self-fix) loops
+      // on stubborn windows; force widening to section engine rewrite or reporting to the user.
+      if (toolName === 'patch_paragraphs' && currentMode === 'engine-auto') {
+        const patchArgs = validatedArgs as ReturnType<typeof PatchParagraphsArgsSchema.parse>;
+        if (
+          patchArgs.kind === 'self-fix' &&
+          engineAutoSelfFixCount >= MAX_ENGINE_AUTO_SELF_FIX_CALLS
+        ) {
+          const msg =
+            `当前为 engine-auto（引擎主刀）模式，本轮已执行 ${engineAutoSelfFixCount} 次助手自改（patch_paragraphs self-fix），已触发防空转止损。` +
+            '请勿继续反复手写顽固红窗：如需深洗请改用 run_inkwash_rewrite(range=...) 重构 450–1200 字连续区段；若主指标已达标或仅余保真核查，请直接收口向用户汇报。';
+          record.status = 'rejected';
+          record.completedAt = Date.now();
+          record.error = msg;
+          record.summary = 'engine-auto 自改防空转熔断';
+          emit();
+          loopMessages.push({ role: 'tool', toolCallId: rawCall.id, toolName, content: msg });
+          continue;
+        }
+      }
+
       // Anti-lottery guard for run_inkwash_rewrite: max 1 full-chapter rewrite per turn and
       // never re-run rewrite on the exact same unchanged range + text within one turn.
       let pendingRewriteKey: string | null = null;
@@ -781,6 +831,12 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
             fullChapterRewriteCount += 1;
           }
         }
+        if (toolName === 'patch_paragraphs' && currentMode === 'engine-auto') {
+          const patchArgs = validatedArgs as ReturnType<typeof PatchParagraphsArgsSchema.parse>;
+          if (patchArgs.kind === 'self-fix' && (outcome.ok || outcome.createdRevisionId)) {
+            engineAutoSelfFixCount += 1;
+          }
+        }
         emit();
 
         const pushedIdx = loopMessages.length;
@@ -792,12 +848,18 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
         });
         if (toolName === 'get_article_state' && outcome.ok) {
           const readArgs = validatedArgs as ReturnType<typeof GetArticleStateArgsSchema.parse>;
-          if (readArgs.source !== 'pre_engine') {
-            readMetaByIndex.set(pushedIdx, {
-              paragraphCount: liveHeadBeforeTool.paragraphCount,
-              summary: outcome.summary,
-            });
-          }
+          foldMetaByIndex.set(pushedIdx, {
+            tool: 'get_article_state',
+            source: readArgs.source,
+            paragraphCount: liveHeadBeforeTool.paragraphCount,
+            summary: outcome.summary,
+          });
+        } else if (toolName === 'scan_article' && outcome.ok) {
+          foldMetaByIndex.set(pushedIdx, {
+            tool: 'scan_article',
+            paragraphCount: liveHeadBeforeTool.paragraphCount,
+            summary: outcome.summary,
+          });
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);

@@ -134,6 +134,12 @@ def _env_dict_to_config(env: dict[str, str]) -> dict[str, Any]:
     api_key_file = env.get("INKWASH_API_KEY_FILE")
     if api_key_file:
         cfg["api_key_file"] = api_key_file.strip()
+    modal_key = env.get("MODAL_PROXY_KEY")
+    if modal_key:
+        cfg["modal_proxy_key"] = modal_key.strip()
+    modal_secret = env.get("MODAL_PROXY_SECRET")
+    if modal_secret:
+        cfg["modal_proxy_secret"] = modal_secret.strip()
     allow_http = _parse_bool_env(env.get("INKWASH_ALLOW_INSECURE_HTTP"))
     if allow_http is not None:
         cfg["allow_insecure_http"] = allow_http
@@ -304,6 +310,8 @@ def resolve_config(
             cfg.pop("api_key", None)
             cfg.pop("api_key_file", None)
             cfg.pop("api_key_env", None)
+            cfg.pop("modal_proxy_key", None)
+            cfg.pop("modal_proxy_secret", None)
         elif isinstance(global_data.get("api_key"), str) and global_data["api_key"].strip():
             api_key = global_data["api_key"].strip()
             api_key_source = "global_config"
@@ -1800,7 +1808,7 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         ):
             for hdr_map in (redirected.headers, redirected.unredirected_hdrs):
                 for key in list(hdr_map.keys()):
-                    if key.lower() in ("authorization", "cookie"):
+                    if key.lower() in ("authorization", "cookie", "modal-key", "modal-secret"):
                         hdr_map.pop(key, None)
         return redirected
 
@@ -1824,6 +1832,11 @@ class InkwashTransport:
         self.base_url = validate_transport_url(
             raw_base_url, allow_insecure_http=self.allow_insecure_http
         )
+        parsed_base = urllib.parse.urlparse(self.base_url)
+        host_lower = (parsed_base.hostname or "").strip().lower().rstrip(".")
+        self._is_modal_host = host_lower.endswith(".modal.run") or host_lower.endswith(".modal.direct")
+        self.modal_proxy_key = str(cfg.get("modal_proxy_key") or "").strip()
+        self.modal_proxy_secret = str(cfg.get("modal_proxy_secret") or "").strip()
         self.timeouts = cfg.get("timeouts_sec", {})
         self.lock_path = (
             Path(str(cfg.get("lock_file", DEFAULT_LOCK_FILE))).expanduser()
@@ -1863,6 +1876,14 @@ class InkwashTransport:
             raise RuntimeError(
                 "direct 模式下未检测到 API Key；请在 config.json 配置 api_key_file 或设置 INKWASH_API_KEY。"
             )
+        if (
+            self.transport == "direct"
+            and self._is_modal_host
+            and self.modal_proxy_key
+            and self.modal_proxy_secret
+        ):
+            headers["Modal-Key"] = self.modal_proxy_key
+            headers["Modal-Secret"] = self.modal_proxy_secret
         model_id = str(self.cfg.get("model_id") or "").strip()
         if model_id:
             headers["X-Inkwash-Model"] = model_id
@@ -1884,7 +1905,9 @@ class InkwashTransport:
                     err_body = err.read().decode("utf-8", errors="replace")[:800]
                 except Exception:
                     pass
-                safe_body = redact_secret(err_body, self.secret_key)
+                safe_body = redact_secret(
+                    redact_secret(err_body, self.secret_key), self.modal_proxy_secret
+                )
                 parsed_err: dict[str, Any] = {}
                 try:
                     maybe = json.loads(err_body) if err_body.strip() else {}
@@ -2192,9 +2215,15 @@ def _format_scan_summary(aligned: dict[str, Any], routing: dict[str, Any]) -> li
 
 
 def cmd_config(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, Any]) -> int:
-    safe_cfg = {k: v for k, v in cfg.items() if k != "api_key"}
+    safe_cfg = {
+        k: v for k, v in cfg.items() if k not in ("api_key", "modal_proxy_key", "modal_proxy_secret")
+    }
     if "api_key" in cfg and cfg["api_key"]:
         safe_cfg["api_key"] = "[REDACTED]"
+    if cfg.get("modal_proxy_key"):
+        safe_cfg["modal_proxy_key"] = "[REDACTED]"
+    if cfg.get("modal_proxy_secret"):
+        safe_cfg["modal_proxy_secret"] = "[REDACTED]"
     payload = {
         "effective_config": safe_cfg,
         "auth": {

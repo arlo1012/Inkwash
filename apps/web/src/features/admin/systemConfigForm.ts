@@ -1,4 +1,9 @@
-import type { AdminSystemConfig, AdminSystemConfigUpdate, AdminSystemLimits } from '@inkwash/core';
+import type {
+  AdminSystemConfig,
+  AdminSystemConfigUpdate,
+  AdminSystemLimits,
+  TraceUploadMode,
+} from '@inkwash/core';
 import { parseNonNegInt } from './adminModelForm';
 
 export interface OAuthFormDraft {
@@ -17,6 +22,7 @@ export interface SystemFormState {
   authRequired: boolean;
   allowRegistration: boolean;
   showLandingPage: boolean;
+  traceUploadMode: TraceUploadMode;
   sessionTtlSec: string;
   allowedUsersText: string;
   adminUsersText: string;
@@ -59,6 +65,7 @@ export function systemConfigToForm(cfg: AdminSystemConfig): SystemFormState {
     authRequired: cfg.authRequired,
     allowRegistration: cfg.allowRegistration,
     showLandingPage: cfg.showLandingPage,
+    traceUploadMode: cfg.traceUploadMode,
     sessionTtlSec: String(cfg.sessionTtlSec),
     allowedUsersText: cfg.allowedUsers.join(', '),
     adminUsersText: cfg.adminUsers.join(', '),
@@ -166,6 +173,7 @@ export function buildSystemConfigUpdatePayload(
     authRequired: form.authRequired,
     allowRegistration: form.allowRegistration,
     showLandingPage: form.showLandingPage,
+    traceUploadMode: form.traceUploadMode,
     sessionTtlSec,
     allowedUsers: splitListFn(form.allowedUsersText),
     adminUsers: splitListFn(form.adminUsersText),

@@ -44,7 +44,7 @@ export function MarginBalloons({
   const [popTop, setPopTop] = useState<number | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
   const [tick, setTick] = useState(0);
-  const gap = mode === 'full' ? 5 : 3;
+  const gap = mode === 'full' ? 3 : 2;
 
   // Re-layout when the page or any balloon resizes.
   useLayoutEffect(() => {
@@ -59,6 +59,9 @@ export function MarginBalloons({
     const page = pageRef.current;
     if (!page) return;
     const pageTop = page.getBoundingClientRect().top;
+    const firstPara = mode === 'full' ? page.querySelector<HTMLElement>('.inkwash-rp') : null;
+    const bandOffset = firstPara ? (parseFloat(getComputedStyle(firstPara).marginBottom) || 0) / 2 : 0;
+    const minTop = -bandOffset;
     const measured = entries
       .map((e) => {
         const para = document.getElementById(`doc-para-${e.anchorPara}`);
@@ -66,7 +69,7 @@ export function MarginBalloons({
         if (!para || !el) return null;
         return {
           id: e.id,
-          desired: para.getBoundingClientRect().top - pageTop,
+          desired: para.getBoundingClientRect().top - pageTop - bandOffset,
           h: el.offsetHeight,
         };
       })
@@ -79,7 +82,7 @@ export function MarginBalloons({
     if (activeIdx >= 0) {
       const a = measured[activeIdx]!;
       // Natural top-down stacking for items before the active one…
-      let cur = 0;
+      let cur = minTop;
       for (let i = 0; i < activeIdx; i += 1) {
         const m = measured[i]!;
         next[m.id] = Math.max(m.desired, cur);
@@ -94,8 +97,8 @@ export function MarginBalloons({
         next[m.id] = top;
         floor = top;
       }
-      // If pushed above zero, shift everything down from the top.
-      let cursor = 0;
+      // If pushed above top edge, shift everything down from minTop.
+      let cursor = minTop;
       for (let i = 0; i <= activeIdx; i += 1) {
         const m = measured[i]!;
         const top = Math.max(next[m.id]!, cursor);
@@ -109,7 +112,7 @@ export function MarginBalloons({
         cursor = top + m.h + gap;
       }
     } else {
-      let cursor = 0;
+      let cursor = minTop;
       for (const m of measured) {
         const top = Math.max(m.desired, cursor);
         next[m.id] = top;

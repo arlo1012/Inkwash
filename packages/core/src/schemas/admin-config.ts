@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AuthProviderIdSchema } from './auth.js';
 import { CreditsSummarySchema } from './credits.js';
 import { HttpUrlWithoutCredsSchema } from './models.js';
+import { TraceUploadModeSchema } from './traces.js';
 
 export const UserRoleSchema = z.enum(['user', 'admin']);
 export type UserRole = z.infer<typeof UserRoleSchema>;
@@ -111,6 +112,7 @@ export const AdminSystemConfigSchema = z.object({
   authRequired: z.boolean(),
   allowRegistration: z.boolean().default(true),
   showLandingPage: z.boolean().default(true),
+  traceUploadMode: TraceUploadModeSchema.default('admin_only'),
   sessionTtlSec: z.number().int().min(300).max(2592000),
   allowedUsers: z.array(z.string()),
   adminUsers: z.array(z.string()),
@@ -134,6 +136,7 @@ export const AdminSystemConfigUpdateSchema = z.object({
   authRequired: z.boolean().optional(),
   allowRegistration: z.boolean().optional(),
   showLandingPage: z.boolean().optional(),
+  traceUploadMode: TraceUploadModeSchema.optional(),
   sessionTtlSec: z.number().int().min(300).max(2592000).optional(),
   allowedUsers: z.array(z.string().trim()).optional(),
   adminUsers: z.array(z.string().trim()).optional(),

@@ -3,9 +3,8 @@ import {
   ChevronUpIcon,
   CursorArrowRaysIcon,
   LockClosedIcon,
-  SparklesIcon,
   TrashIcon,
-  WrenchScrewdriverIcon,
+  XMarkIcon,
 } from '@heroicons/react/24/outline';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Icon } from '@astryxdesign/core/Icon';
@@ -14,13 +13,7 @@ import { Popover } from '@astryxdesign/core/Popover';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Text } from '@astryxdesign/core/Text';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import type {
-  InkwashPolicyConfig,
-  ParagraphRange,
-  RevisionNode,
-  RoutingRecommendation,
-  ScanReport,
-} from '@inkwash/core';
+import type { RevisionNode, RoutingRecommendation, ScanReport } from '@inkwash/core';
 import type { BuiltReview, ReviewItem } from './annotations';
 import type { ArticleReviewController } from './useArticleReviewState';
 
@@ -36,7 +29,6 @@ export interface ReviewFilterBarProps {
   revision: RevisionNode;
   scan: ScanReport | null;
   liveRouting: RoutingRecommendation | null;
-  policy: InkwashPolicyConfig;
   isBusy: boolean;
   busyLabel: string | null;
   busySlow: boolean;
@@ -45,18 +37,14 @@ export interface ReviewFilterBarProps {
   filterChips: ReviewFilterChip[];
   marginItems: ReviewItem[];
   activeIdx: number;
-  aiProblemNums: number[];
-  aiProblemRanges: ParagraphRange[];
   review: ArticleReviewController;
   onSelectFilter: (next: ReviewFilter) => void;
-  onRewriteViaEngine?: () => void;
 }
 
 export function ReviewFilterBar({
   revision,
   scan,
   liveRouting,
-  policy,
   isBusy,
   busyLabel,
   busySlow,
@@ -65,34 +53,13 @@ export function ReviewFilterBar({
   filterChips,
   marginItems,
   activeIdx,
-  aiProblemNums,
-  aiProblemRanges,
   review,
   onSelectFilter,
-  onRewriteViaEngine,
 }: ReviewFilterBarProps) {
   const itemCount = marginItems.length;
-  const isSurgicalQuick =
-    policy.inkwashMode === 'engine-auto' &&
-    liveRouting?.route === 'surgical_only' &&
-    aiProblemRanges.length > 0 &&
-    aiProblemRanges.length <= 12;
-  const showQuickAction =
-    !isBusy &&
-    Boolean(liveRouting) &&
-    !liveRouting?.targetMet &&
-    (aiProblemNums.length > 0 || policy.inkwashMode === 'engine-auto');
-  const showFullRewriteEscape =
-    !isBusy &&
-    Boolean(onRewriteViaEngine) &&
-    policy.inkwashMode !== 'llm-only' &&
-    Boolean(scan) &&
-    (!showQuickAction || policy.inkwashMode !== 'engine-auto' || isSurgicalQuick);
-  const hasStripActions =
-    built.orphanedNotes.length > 0 ||
-    built.problemNums.length > 0 ||
-    showQuickAction ||
-    showFullRewriteEscape;
+  const isProblemsSelected =
+    built.problemNums.length > 0 && built.problemNums.every((n) => review.isSelected(n));
+  const hasStripActions = built.orphanedNotes.length > 0 || built.problemNums.length > 0;
 
   return (
     <div className="inkwash-review-strip">
@@ -156,8 +123,13 @@ export function ReviewFilterBar({
             label="失去原文的批注"
             placement="below"
             alignment="end"
+            padding={2}
             content={
-              <VStack gap={2} style={{ width: 320, maxHeight: 360, overflowY: 'auto' }}>
+              <VStack
+                gap={1.5}
+                className="inkwash-compact-popover"
+                style={{ width: 268, maxHeight: 320, overflowY: 'auto' }}
+              >
                 <Text type="body" weight="semibold">
                   原段落已删除的批注
                 </Text>
@@ -205,66 +177,21 @@ export function ReviewFilterBar({
           <button
             type="button"
             className="inkwash-act"
-            title={`选中全部 ${built.problemNums.length} 个有问题或批注的段落，再批量精修 / 问助手`}
-            onClick={review.selectAllProblems}
-          >
-            <CursorArrowRaysIcon aria-hidden />
-            <span>选中问题段</span>
-          </button>
-        )}
-        {showQuickAction && (
-          <button
-            type="button"
-            className="inkwash-act"
-            data-tone="subtle"
+            data-active={isProblemsSelected ? 'true' : undefined}
             title={
-              policy.inkwashMode === 'engine-auto'
-                ? isSurgicalQuick
-                  ? `对局部 ${aiProblemNums.length} 个异味段直接调用引擎定点精修（绿段不动）`
-                  : '直接调用去味引擎执行整章重构与滑窗精修，不经由右侧助手'
-                : `把全部 ${aiProblemNums.length} 个异味段交给助手处理`
+              isProblemsSelected
+                ? '取消选中问题段（Esc）'
+                : `选中全部 ${built.problemNums.length} 个有问题或批注的段落，再批量定修 / 问助手`
             }
-            onClick={() => {
-              if (policy.inkwashMode === 'engine-auto') {
-                if (isSurgicalQuick) {
-                  review.patchViaEngine(aiProblemRanges);
-                } else if (onRewriteViaEngine) {
-                  onRewriteViaEngine();
-                } else if (aiProblemRanges.length > 0) {
-                  review.patchViaEngine(aiProblemRanges.slice(0, 12));
-                }
-              } else {
-                review.askAgent(
-                  aiProblemNums,
-                  `请针对标出的 ${aiProblemNums.length} 个异味段落去除异味、保持原有情节与人物声口，改完后复检。`,
-                  true,
-                );
-              }
-            }}
+            onClick={isProblemsSelected ? review.clearSelection : review.selectAllProblems}
           >
-            {policy.inkwashMode === 'engine-auto' ? (
-              <WrenchScrewdriverIcon aria-hidden />
-            ) : (
-              <SparklesIcon aria-hidden />
-            )}
-            <span>
-              {policy.inkwashMode === 'engine-auto'
-                ? isSurgicalQuick
-                  ? '定点精修'
-                  : '整章引擎精修'
-                : '交给助手'}
+            {isProblemsSelected ? <XMarkIcon aria-hidden /> : <CursorArrowRaysIcon aria-hidden />}
+            <span className="inkwash-act-fixed-label">
+              <span className="inkwash-act-sizer" aria-hidden="true">
+                选问题
+              </span>
+              <span>{isProblemsSelected ? '取消' : '选问题'}</span>
             </span>
-          </button>
-        )}
-        {showFullRewriteEscape && onRewriteViaEngine && (
-          <button
-            type="button"
-            className="inkwash-act"
-            title="直接调用去味引擎执行整章重构与滑窗精修（生成独立版本，可随时对比或回退）"
-            onClick={onRewriteViaEngine}
-          >
-            <WrenchScrewdriverIcon aria-hidden />
-            <span>整章精修</span>
           </button>
         )}
         <span className="inkwash-strip-sep" aria-hidden="true" />

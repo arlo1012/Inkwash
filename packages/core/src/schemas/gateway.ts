@@ -203,6 +203,7 @@ export const GatewayCapabilitiesSchema = z.object({
   engineConfigured: z.boolean(),
   user: AuthUserSchema.nullable(),
   isAdmin: z.boolean().default(false),
+  canUploadTraces: z.boolean().default(false),
   credits: CreditsSummarySchema.nullable().default(null),
   models: z.array(PublicModelInfoSchema).default([]),
   turnstile: PublicTurnstileConfigSchema.default({

@@ -11,6 +11,8 @@ import {
   type CreditLedgerKind,
   type CreditsPolicySettings,
   type CreditsSummary,
+  type EditTraceDetail,
+  type EditTraceSummaryItem,
   type SensitiveWordCreate,
   type SensitiveWordImport,
   type SensitiveWordItem,
@@ -73,6 +75,13 @@ import {
   updateMemorySensitiveWordPolicy,
 } from './memory/sensitive-words.js';
 import {
+  createMemoryEditTrace,
+  deleteMemoryEditTrace,
+  exportMemoryEditTraces,
+  getMemoryEditTraceById,
+  listMemoryEditTraces,
+} from './memory/traces.js';
+import {
   ensureMemoryUser,
   getMemoryUserById,
   hasMemoryActiveAdminForProviders,
@@ -88,6 +97,8 @@ import type {
   CallLogInput,
   CallSettlementSpec,
   DbModelRecord,
+  EditTraceCreateInput,
+  EditTraceFilter,
   GatewayRepository,
   PagedResult,
   ReclaimedReservationsResult,
@@ -114,6 +125,7 @@ export class MemoryGatewayRepository implements GatewayRepository {
       reservations: new Map(),
       checkins: new Map(),
       logs: [],
+      traces: [],
       sensitiveWords: new Map(),
       policy: defaultCreditsPolicyFromConfig(config),
       sensitiveWordPolicy: SensitiveWordPolicySchema.parse({}),
@@ -343,5 +355,25 @@ export class MemoryGatewayRepository implements GatewayRepository {
 
   updateSensitiveWordPolicy(patch: Partial<SensitiveWordPolicy>): Promise<SensitiveWordPolicy> {
     return updateMemorySensitiveWordPolicy(this.store, patch);
+  }
+
+  createEditTrace(input: EditTraceCreateInput): Promise<EditTraceSummaryItem> {
+    return createMemoryEditTrace(this.store, input);
+  }
+
+  listEditTraces(filter?: EditTraceFilter): Promise<PagedResult<EditTraceSummaryItem>> {
+    return listMemoryEditTraces(this.store, filter);
+  }
+
+  getEditTraceById(id: string): Promise<EditTraceDetail | null> {
+    return getMemoryEditTraceById(this.store, id);
+  }
+
+  deleteEditTrace(id: string): Promise<boolean> {
+    return deleteMemoryEditTrace(this.store, id);
+  }
+
+  exportEditTraces(filter?: Omit<EditTraceFilter, 'limit' | 'offset'>): Promise<EditTraceDetail[]> {
+    return exportMemoryEditTraces(this.store, filter);
   }
 }

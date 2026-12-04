@@ -12,7 +12,7 @@ export interface ReaderSettings {
   lineHeight: number; // unitless
   paragraphGap: number; // em
   indent: boolean; // 2em first-line indent
-  contentWidth: number; // px (max text column width)
+  contentWidth: number; // percentage (50–100)
   theme: ReaderTheme;
   showNumbers: boolean;
   autoFormatText: boolean; // auto-add formatted version on paste or opening project text
@@ -26,7 +26,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   lineHeight: 1.9,
   paragraphGap: 0.7,
   indent: true,
-  contentWidth: 680,
+  contentWidth: 100,
   theme: 'paper',
   showNumbers: true,
   autoFormatText: true,
@@ -74,7 +74,12 @@ export function normalizeReaderSettings(raw: unknown): ReaderSettings {
     lineHeight: clamp(r.lineHeight, 1.4, 2.6, d.lineHeight),
     paragraphGap: clamp(r.paragraphGap, 0, 2, d.paragraphGap),
     indent: typeof r.indent === 'boolean' ? r.indent : d.indent,
-    contentWidth: clamp(r.contentWidth, 480, 1100, d.contentWidth),
+    contentWidth: clamp(
+      typeof r.contentWidth === 'number' && r.contentWidth > 100 ? d.contentWidth : r.contentWidth,
+      50,
+      100,
+      d.contentWidth,
+    ),
     theme: pick(r.theme, ['paper', 'white', 'green', 'sepia', 'night'] as const, d.theme),
     showNumbers: typeof r.showNumbers === 'boolean' ? r.showNumbers : d.showNumbers,
     autoFormatText: typeof r.autoFormatText === 'boolean' ? r.autoFormatText : d.autoFormatText,
@@ -128,6 +133,7 @@ export function readerCssVars(s: ReaderSettings): CSSProperties {
     '--reader-lh': String(s.lineHeight),
     '--reader-gap': `${s.paragraphGap}em`,
     '--reader-indent': s.indent ? '2em' : '0',
-    '--reader-width': `${s.contentWidth}px`,
+    '--reader-width': `${s.contentWidth}%`,
+    '--reader-width-ratio': String(s.contentWidth / 100),
   } as CSSProperties;
 }

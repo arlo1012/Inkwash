@@ -72,6 +72,7 @@ export const modelSelectorTriggerVariants = cva(
       },
       size: {
         default: "tw:h-9 tw:px-3 tw:py-2",
+        xs: "tw:h-6 tw:gap-1 tw:px-2 tw:py-0 tw:text-xs tw:[&_svg:not([class*=size-])]:size-3",
         sm: "tw:h-8 tw:px-2.5 tw:py-1.5 tw:text-xs",
         lg: "tw:h-10 tw:px-4 tw:py-2.5",
       },

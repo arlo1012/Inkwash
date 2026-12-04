@@ -3,24 +3,26 @@
 .inkwash-reader-setting-row {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 .inkwash-reader-theme-swatches {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
-  gap: 6px;
+  gap: 4px;
 }
 .inkwash-reader-swatch {
-  height: 40px;
-  border-radius: 8px;
-  border: 1.5px solid var(--color-border);
+  height: 24px;
+  box-sizing: border-box;
+  background-clip: padding-box;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--color-text-secondary) 36%, transparent);
   cursor: pointer;
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
-  padding-bottom: 3px;
+  padding-bottom: 0;
 }
 .inkwash-reader-swatch[data-theme='paper'] {
   background: var(--color-background-surface);
@@ -44,5 +46,5 @@
 }
 .inkwash-reader-swatch[data-active='true'] {
   border-color: #2563eb;
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.28);
 }

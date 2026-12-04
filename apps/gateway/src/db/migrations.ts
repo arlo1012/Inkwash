@@ -179,6 +179,32 @@ export async function runMigrationsAndSeed(pool: Pool, config: GatewayConfig): P
       CREATE INDEX IF NOT EXISTS idx_sensitive_words_updated ON sensitive_words(updated_at DESC);
     `);
 
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS edit_traces (
+        id TEXT PRIMARY KEY,
+        user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        project_title TEXT NOT NULL,
+        model_id TEXT,
+        verdict TEXT NOT NULL DEFAULT 'other',
+        zhuque_result TEXT NOT NULL DEFAULT '',
+        tags JSONB NOT NULL DEFAULT '[]'::jsonb,
+        note TEXT NOT NULL DEFAULT '',
+        revision_count INTEGER NOT NULL DEFAULT 0,
+        turn_count INTEGER NOT NULL DEFAULT 0,
+        duration_sec INTEGER NOT NULL DEFAULT 0,
+        initial_seg_ai DOUBLE PRECISION,
+        final_seg_ai DOUBLE PRECISION,
+        initial_win_max DOUBLE PRECISION,
+        final_win_max DOUBLE PRECISION,
+        payload_bytes INTEGER NOT NULL DEFAULT 0,
+        payload JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_edit_traces_created ON edit_traces(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_edit_traces_verdict_created ON edit_traces(verdict, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_edit_traces_user_created ON edit_traces(user_id, created_at DESC);
+    `);
+
     await client.query(
       `INSERT INTO system_settings (key, value)
        VALUES ('sensitive_words_policy', $1::jsonb)

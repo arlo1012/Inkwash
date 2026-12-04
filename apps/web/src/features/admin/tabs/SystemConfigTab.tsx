@@ -5,13 +5,18 @@ import { Card } from '@astryxdesign/core/Card';
 import { Divider } from '@astryxdesign/core/Divider';
 import { Grid } from '@astryxdesign/core/Grid';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { Selector } from '@astryxdesign/core/Selector';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Token } from '@astryxdesign/core/Token';
-import type { AdminSystemConfig } from '@inkwash/core';
+import {
+  TRACE_UPLOAD_MODE_LABELS,
+  type AdminSystemConfig,
+  type TraceUploadMode,
+} from '@inkwash/core';
 import { useAppSession } from '../../../app/AppSessionContext';
 import { fetchAdminSystemConfig, updateAdminSystemConfig } from '../../../infra/api/admin';
 import { splitList } from '../../../shared/format';
@@ -163,6 +168,22 @@ export function SystemConfigTab() {
                     value={systemForm.showLandingPage}
                     onChange={(checked) =>
                       setSystemForm((f) => (f ? { ...f, showLandingPage: checked } : f))
+                    }
+                  />
+
+                  <Selector
+                    label="改造记录手动上传开关"
+                    description="控制工作台顶部「上传记录」按钮的显示与后端写入权限，用于人工筛选并回收多轮改造轨迹样本。"
+                    value={systemForm.traceUploadMode}
+                    options={[
+                      { value: 'off', label: TRACE_UPLOAD_MODE_LABELS.off },
+                      { value: 'admin_only', label: TRACE_UPLOAD_MODE_LABELS.admin_only },
+                      { value: 'all_users', label: TRACE_UPLOAD_MODE_LABELS.all_users },
+                    ]}
+                    onChange={(value) =>
+                      setSystemForm((f) =>
+                        f ? { ...f, traceUploadMode: value as TraceUploadMode } : f,
+                      )
                     }
                   />
 

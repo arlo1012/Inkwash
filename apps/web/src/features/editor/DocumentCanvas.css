@@ -11,17 +11,26 @@
 }
 .inkwash-reader-stage {
   display: grid;
-  grid-template-columns: minmax(0, var(--reader-width)) var(--margin-w, 248px);
+  grid-template-columns:
+    minmax(0, max(0px, calc((100% - var(--margin-w, 192px) - 12px) * var(--reader-width-ratio, 1))))
+    var(--margin-w, 192px);
   justify-content: center;
-  column-gap: 18px;
-  padding: 28px 18px 140px 64px;
+  column-gap: 12px;
+  padding: 28px 14px 140px 64px;
   box-sizing: border-box;
   min-height: 100%;
 }
 .inkwash-reader-stage[data-margin='compact'] {
-  grid-template-columns: minmax(0, var(--reader-width)) 24px;
+  grid-template-columns:
+    minmax(0, max(0px, calc((100% - 36px) * var(--reader-width-ratio, 1))))
+    24px;
   column-gap: 12px;
   padding-right: 12px;
+}
+.inkwash-reader-stage[data-margin='none'] {
+  grid-template-columns: minmax(0, var(--reader-width));
+  column-gap: 0;
+  padding-right: 32px;
 }
 .inkwash-reader-page {
   position: relative;
@@ -85,9 +94,14 @@
   background-color: var(--reader-note);
   border-inline-start-color: var(--reader-note-line);
 }
+.inkwash-rp[data-editing='true']::before {
+  background-color: color-mix(in srgb, var(--reader-fg) 4.5%, transparent);
+  border-inline-start-color: var(--reader-sel-strong);
+}
 @media (forced-colors: active) {
   .inkwash-rp[data-active='true']::before,
-  .inkwash-rp[data-selected='true']::before {
+  .inkwash-rp[data-selected='true']::before,
+  .inkwash-rp[data-editing='true']::before {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
@@ -190,13 +204,21 @@
   width: 100%;
   padding: 0;
   border: none;
-  outline: 2px solid var(--reader-sel-strong);
-  outline-offset: 5px;
-  border-radius: 2px;
+  outline: none;
   resize: none;
   overflow: hidden;
   background: transparent;
   box-sizing: border-box;
+}
+.inkwash-inline-ce {
+  min-height: 0;
+  outline: none;
+}
+.inkwash-inline-ce > :last-child {
+  margin-bottom: 0;
+}
+.inkwash-rp[data-editing='true'] > .inkwash-rp-gutter {
+  visibility: hidden;
 }
 .inkwash-rp-mark {
   color: inherit;
@@ -220,11 +242,12 @@
   transform: translateX(-50%);
   display: inline-flex;
   gap: 2px;
-  padding: 4px;
-  border-radius: 10px;
-  background: #111827;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #18181b;
   color: #f9fafb;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
   font-family: var(--font-family-body, system-ui);
   white-space: nowrap;
 }
@@ -236,13 +259,24 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 13px;
-  padding: 5px 9px;
-  border-radius: 7px;
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 6px;
   cursor: pointer;
 }
 .inkwash-sel-tip button:hover {
   background: rgba(255, 255, 255, 0.14);
+}
+.inkwash-reader-scroll[data-theme='night'] .inkwash-sel-tip,
+[data-astryx-scheme='dark'] .inkwash-reader-scroll[data-theme='paper'] .inkwash-sel-tip {
+  background: #f4f4f5;
+  color: #18181b;
+  border-color: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+}
+.inkwash-reader-scroll[data-theme='night'] .inkwash-sel-tip button:hover,
+[data-astryx-scheme='dark'] .inkwash-reader-scroll[data-theme='paper'] .inkwash-sel-tip button:hover {
+  background: rgba(0, 0, 0, 0.08);
 }
 .inkwash-margin-marker {
   --marker-accent: #9ca3af;
@@ -288,6 +322,9 @@
 @container workspace (max-width: 767px) {
   .inkwash-reader-stage {
     padding: 20px 14px 140px 46px;
+  }
+  .inkwash-reader-stage[data-margin='none'] {
+    padding-right: 14px;
   }
   .inkwash-rp-gutter {
     left: -44px;

@@ -233,6 +233,7 @@ export function CommitGraphPanel({
       {/* Top Toolbar */}
       <Toolbar
         label="修改历史工具栏"
+        size="sm"
         className="inkwash-sub-toolbar"
         startContent={
           <HStack gap={2} vAlign="center" style={{ flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
@@ -403,6 +404,7 @@ export function CommitGraphPanel({
       <div className="inkwash-history-preview">
         <Toolbar
           label="变更预览工具栏"
+          size="sm"
           className="inkwash-sub-toolbar"
           startContent={
             <HStack gap={1.5} vAlign="center" style={{ flexWrap: 'wrap' }}>

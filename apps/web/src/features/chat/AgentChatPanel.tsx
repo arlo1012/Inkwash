@@ -208,12 +208,12 @@ const AgentChatPanelInner = memo(function AgentChatPanelInner(props: AgentChatPa
                 autoFocus={false}
                 placeholder={
                   !hasActiveDocument
-                    ? '请先从左侧选择或打开一个文稿…'
+                    ? '先打开一个文稿…'
                     : hasContext
-                      ? `对 ${contextLabel} 提出要求…`
+                      ? `针对 ${contextLabel} 输入要求…`
                       : isBusy && !isRunning
                         ? '引擎任务进行中…'
-                        : '输入优化要求，或点上方快捷指令（Enter 发送，Shift+Enter 换行）'
+                        : '输入优化要求…'
                 }
               />
             )}
@@ -341,8 +341,8 @@ const ComposerExtra: FC<{ get: () => SlotState }> = ({ get }) => {
       />
       <Button
         variant="ghost"
-        size="sm"
-        className="tw:text-muted-foreground tw:px-2"
+        size="xs"
+        className="tw:text-muted-foreground tw:px-1.5"
         title={
           auto
             ? '助手改稿无需确认；点击切换为逐步审批（立即生效）'

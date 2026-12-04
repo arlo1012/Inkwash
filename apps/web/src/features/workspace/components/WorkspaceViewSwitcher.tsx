@@ -6,7 +6,6 @@ import {
 } from '@heroicons/react/24/outline';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
-import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import type { WorkspaceSection } from '../../../app/shell-side-nav/WorkspaceSideNav';
 import './WorkspaceViewSwitcher.css';
 
@@ -27,10 +26,6 @@ const VIEW_OPTIONS: Array<{
   { id: 'diagnostics', shortLabel: '趋势', fullLabel: '收敛趋势', icon: ChartBarIcon },
 ];
 
-function isWorkspaceSection(value: string): value is WorkspaceSection {
-  return value === 'article' || value === 'diff' || value === 'history' || value === 'diagnostics';
-}
-
 /**
  * Main workspace topbar view switcher (正文 / 对比 / 历史 / 趋势).
  * Renders a compact 4-segment control on normal/wide topbars and adapts via `@container topbar`
@@ -45,18 +40,25 @@ export function WorkspaceViewSwitcher({
   return (
     <div className="inkwash-view-switcher">
       <div className="inkwash-view-switcher-seg">
-        <SegmentedControl
-          label="当前文稿视图"
-          size="sm"
-          value={activeSection}
-          onChange={(next) => {
-            if (isWorkspaceSection(next)) onSelectSection(next);
-          }}
-        >
-          {VIEW_OPTIONS.map((v) => (
-            <SegmentedControlItem key={v.id} value={v.id} label={v.shortLabel} />
-          ))}
-        </SegmentedControl>
+        <div className="inkwash-seg-track" role="tablist" aria-label="当前文稿视图">
+          {VIEW_OPTIONS.map((v) => {
+            const active = v.id === activeSection;
+            return (
+              <button
+                key={v.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className="inkwash-seg-item"
+                data-active={active ? 'true' : undefined}
+                title={v.fullLabel}
+                onClick={() => onSelectSection(v.id)}
+              >
+                {v.shortLabel}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="inkwash-view-switcher-menu">

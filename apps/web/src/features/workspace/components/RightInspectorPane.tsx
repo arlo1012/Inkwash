@@ -10,7 +10,6 @@ import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { HStack } from '@astryxdesign/core/Layout';
-import { Text } from '@astryxdesign/core/Text';
 import './RightInspectorPane.css';
 
 export interface RightInspectorPaneProps {
@@ -43,13 +42,14 @@ export function RightInspectorPane({
     <div className="inkwash-inspector-shell">
       <Toolbar
         label="助手标题栏"
+        size="sm"
         className="inkwash-pane-topbar"
         startContent={
           <HStack gap={1.5} vAlign="center" style={{ minWidth: 0, flex: 1 }}>
             <Icon icon={SparklesIcon} size="sm" />
-            <Text type="body" weight="semibold" style={{ flexShrink: 0 }}>
+            <span className="inkwash-topbar-title" style={{ flexShrink: 0 }}>
               助手
-            </Text>
+            </span>
             {isAgentRunning && <StatusDot variant="accent" label="执行中" isPulsing />}
             {!isHistoryOpen && (
               <span className="inkwash-inspector-thread-title" title={threadTitle}>

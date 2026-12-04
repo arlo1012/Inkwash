@@ -14,6 +14,7 @@ import { registerAccountRoutes } from './routes/account.js';
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerInkwashRoutes } from './routes/inkwash.js';
+import { registerTraceRoutes } from './routes/traces.js';
 import { registerV1Routes } from './routes/v1.js';
 import { RuntimeConfigManager } from './runtime-config.js';
 import {
@@ -197,6 +198,12 @@ export async function buildGatewayApp(options: BuildGatewayOptions): Promise<Fas
     const turnstileEnabled =
       liveConfig.turnstile.enabled &&
       Boolean(liveConfig.turnstile.siteKey && liveConfig.turnstile.secretKey);
+    const canUploadTraces =
+      liveConfig.traceUploadMode === 'admin_only'
+        ? isAdmin
+        : liveConfig.traceUploadMode === 'all_users'
+          ? Boolean(req.authUser) || !liveConfig.authRequired
+          : false;
     const caps: GatewayCapabilities = {
       authRequired: liveConfig.authRequired,
       allowRegistration: liveConfig.allowRegistration,
@@ -206,6 +213,7 @@ export async function buildGatewayApp(options: BuildGatewayOptions): Promise<Fas
       engineConfigured,
       user: req.authUser,
       isAdmin,
+      canUploadTraces,
       credits,
       models: models.map(toPublicModelInfo),
       turnstile: {
@@ -238,6 +246,7 @@ export async function buildGatewayApp(options: BuildGatewayOptions): Promise<Fas
     statusGuard,
   );
   registerInkwashRoutes(app, runtimeConfig, limiter, router, jobs, repository, sensitiveWordCache);
+  registerTraceRoutes(app, runtimeConfig, limiter, repository);
   registerV1Routes(app, runtimeConfig, limiter, router, repository, sensitiveWordCache);
 
   return app;

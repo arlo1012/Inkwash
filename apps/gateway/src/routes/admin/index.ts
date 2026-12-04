@@ -16,6 +16,7 @@ import { registerAdminLogRoutes } from './logs.js';
 import { registerAdminModelRoutes } from './models.js';
 import { registerAdminSensitiveWordRoutes } from './sensitive-words.js';
 import { registerAdminSettingsRoutes } from './settings.js';
+import { registerAdminTraceRoutes } from './traces.js';
 import { registerAdminUserRoutes } from './users.js';
 
 export interface AdminRouteContext {
@@ -104,4 +105,5 @@ export function registerAdminRoutes(
   registerAdminLogRoutes(ctx);
   registerAdminSettingsRoutes(ctx);
   registerAdminSensitiveWordRoutes(ctx);
+  registerAdminTraceRoutes(ctx);
 }

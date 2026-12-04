@@ -114,8 +114,8 @@ export function InkwashModelSelector({
         }
       }}
     >
-      <ModelSelector.Trigger variant="ghost" size="sm" className="tw:max-w-[15rem]" />
-      <ModelSelector.Content side="top" className="tw:w-80">
+      <ModelSelector.Trigger variant="ghost" size="xs" className="tw:max-w-[14rem]" />
+      <ModelSelector.Content side="top" className="tw:w-72">
         <ModelSelector.Search />
         <ModelSelector.List>
           <ModelSelector.Empty />
@@ -135,12 +135,12 @@ export function InkwashModelSelector({
         />
         <Button
           variant="ghost"
-          size="sm"
+          size="xs"
           className="tw:text-muted-foreground tw:w-full tw:justify-start tw:rounded-none tw:border-t tw:text-xs"
           onClick={onManageProviders}
         >
-          <Settings2Icon className="tw:size-3.5" />
-          管理模型供应商（{profiles.length} 个）…
+          <Settings2Icon className="tw:size-3" />
+          管理供应商（{profiles.length}）
         </Button>
       </ModelSelector.Content>
     </ModelSelector.Root>

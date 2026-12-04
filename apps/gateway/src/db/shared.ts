@@ -4,6 +4,7 @@ import type {
   CallLogItem,
   CreditLedgerItem,
   CreditsPolicySettings,
+  EditTraceDetail,
   ModelAuthMode,
   SensitiveWordCategory,
   SensitiveWordItem,
@@ -320,6 +321,7 @@ export interface MemoryStore {
   readonly reservations: Map<string, StoredCreditReservation>;
   readonly checkins: Map<string, { date: string; streak: number; credits: number }[]>;
   readonly logs: CallLogItem[];
+  readonly traces: EditTraceDetail[];
   readonly sensitiveWords: Map<number, StoredSensitiveWordRecord>;
   policy: CreditsPolicySettings;
   sensitiveWordPolicy: SensitiveWordPolicy;
