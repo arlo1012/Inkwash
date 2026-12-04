@@ -12,7 +12,7 @@ import {
 } from '../../settings/ProviderProfileForm';
 import { fetchAdminUsers, type GatewayApiError } from '../../../infra/api/gateway';
 import { mapRangesToHead } from './useAgentLoop';
-import { commitOnBase } from './useInkwashActions';
+import { commitOnBase, commitToSideBranch } from './useInkwashActions';
 
 describe('BUG-03 provider form validators', () => {
   it('validates name, baseUrl, and model drafts without throwing', () => {
@@ -83,6 +83,41 @@ describe('BUG-04 concurrency & baseRevisionId mapping', () => {
     expect(getHeadRevision(forked.project).content).toContain('用户新改第一段');
     // Engine result is preserved on the side branch
     expect(forked.project.revisions[forked.revisionId]?.content).toContain('引擎改写第二段');
+  });
+
+  it('preserves ineffective rewrite candidates on a capped side branch without advancing HEAD (commitToSideBranch)', () => {
+    let proj = createWorkspaceProject({
+      title: '候选分支测试',
+      initialContent: '原始第一段。\n\n原始第二段。',
+    });
+    const headBefore = proj.headRevisionId;
+
+    const branchNames: string[] = [];
+    for (let i = 1; i <= 5; i += 1) {
+      const saved = commitToSideBranch(
+        proj,
+        headBefore,
+        {
+          content: `候选改写第 ${i} 版。\n\n原始第二段。`,
+          actor: 'engine-rewrite',
+          message: `候选 #${i}`,
+        },
+        {
+          prefix: '引擎候选',
+          maxBranches: 3,
+        },
+      );
+      proj = saved.project;
+      branchNames.push(saved.branchName);
+      // HEAD never moves
+      expect(proj.headRevisionId).toBe(headBefore);
+      expect(getHeadRevision(proj).content).toContain('原始第一段');
+      expect(proj.revisions[saved.revisionId]?.content).toContain(`候选改写第 ${i} 版`);
+    }
+
+    const candidateBranches = proj.branches.filter((branch) => branch.name.startsWith('引擎候选'));
+    expect(candidateBranches.length).toBeLessThanOrEqual(3);
+    expect(branchNames[0]).toBe('引擎候选');
   });
 });
 

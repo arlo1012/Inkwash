@@ -1,4 +1,11 @@
 import type { FidelityDiff } from '../schemas/inkwash.js';
+import { parseParagraphs, type ParagraphBlock } from './paragraphs.js';
+
+export interface QuotePairingIssue {
+  paragraph: number;
+  reason: string;
+  snippet: string;
+}
 
 function countOccurrences(haystack: string, needle: string): number {
   if (!needle) return 0;
@@ -9,6 +16,31 @@ function countOccurrences(haystack: string, needle: string): number {
     pos += needle.length;
   }
   return count;
+}
+
+function excerptAround(text: string, idx: number, before = 10, after = 14): string {
+  const start = Math.max(0, idx - before);
+  const end = Math.min(text.length, idx + after);
+  const core = text.slice(start, end).replace(/\s+/gu, ' ').trim();
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < text.length ? '…' : '';
+  return `${prefix}${core}${suffix}`;
+}
+
+function findFirstTokenLocation(
+  blocks: readonly ParagraphBlock[],
+  token: string,
+): { paragraph: number; snippet: string } | null {
+  for (const block of blocks) {
+    const idx = block.text.indexOf(token);
+    if (idx !== -1) {
+      return {
+        paragraph: block.number,
+        snippet: excerptAround(block.text, idx, 8, token.length + 10),
+      };
+    }
+  }
+  return null;
 }
 
 const NUMBER_TOKEN_RE =
@@ -70,25 +102,37 @@ function stripForNarration(value: string): string {
 
 function detectThirdPersonPronounLeak(
   orig: string,
-  out: string,
-): { count: number; snippets: string[] } | null {
+  outBlocks: readonly ParagraphBlock[],
+): {
+  count: number;
+  snippets: string[];
+  locations: Array<{ paragraph: number; snippet: string }>;
+} | null {
   const origNarration = stripForNarration(orig);
-  const outNarration = stripForNarration(out);
   const origFirst = (origNarration.match(/我/gu) ?? []).length;
   if (origFirst > 0) return null;
-  const allMatches = outNarration.match(/我/gu) ?? [];
-  if (allMatches.length === 0) return null;
-  const leaks: string[] = [];
-  for (const match of outNarration.matchAll(/我/gu)) {
-    const idx = match.index ?? 0;
-    const snippet = outNarration
-      .slice(Math.max(0, idx - 12), Math.min(outNarration.length, idx + 16))
-      .replace(/\s+/gu, ' ')
-      .trim();
-    if (snippet) leaks.push(snippet);
-    if (leaks.length >= 4) break;
+
+  let totalCount = 0;
+  const snippets: string[] = [];
+  const locations: Array<{ paragraph: number; snippet: string }> = [];
+  for (const block of outBlocks) {
+    const outNarration = stripForNarration(block.text);
+    for (const match of outNarration.matchAll(/我/gu)) {
+      totalCount += 1;
+      if (locations.length < 4) {
+        const idx = match.index ?? 0;
+        const snippet = outNarration
+          .slice(Math.max(0, idx - 12), Math.min(outNarration.length, idx + 16))
+          .replace(/\s+/gu, ' ')
+          .trim();
+        if (snippet) {
+          snippets.push(snippet);
+          locations.push({ paragraph: block.number, snippet });
+        }
+      }
+    }
   }
-  return leaks.length ? { count: allMatches.length, snippets: leaks } : null;
+  return totalCount > 0 ? { count: totalCount, snippets, locations } : null;
 }
 
 function detectFirstPersonDrop(
@@ -109,41 +153,152 @@ function detectFirstPersonDrop(
   return null;
 }
 
-function checkQuotePairing(text: string): { valid: boolean; reason: string } {
-  let depth = 0;
-  for (const ch of text) {
-    if (ch === '“') {
-      if (depth !== 0) {
-        return { valid: false, reason: '中文左双引号嵌套未闭合' };
+function scanPairedQuoteKind(
+  blocks: readonly ParagraphBlock[],
+  openChar: string,
+  closeChar: string,
+  label: string,
+): QuotePairingIssue[] {
+  const issues: QuotePairingIssue[] = [];
+  for (let idx = 0; idx < blocks.length; idx += 1) {
+    const block = blocks[idx]!;
+    const text = block.text;
+    let depth = 0;
+    let openPos = -1;
+    let reportedInPara = false;
+
+    for (let pos = 0; pos < text.length; pos += 1) {
+      const ch = text[pos]!;
+      if (ch === openChar) {
+        if (depth !== 0) {
+          issues.push({
+            paragraph: block.number,
+            reason: `${label}左引号嵌套未闭合`,
+            snippet: excerptAround(text, pos),
+          });
+          reportedInPara = true;
+          openPos = pos;
+          depth = 1;
+        } else {
+          depth = 1;
+          openPos = pos;
+        }
+      } else if (ch === closeChar) {
+        if (depth !== 1) {
+          issues.push({
+            paragraph: block.number,
+            reason: `${label}右引号多余或出现在左引号前`,
+            snippet: excerptAround(text, pos),
+          });
+          reportedInPara = true;
+          depth = 0;
+          openPos = -1;
+        } else {
+          depth = 0;
+          openPos = -1;
+        }
       }
-      depth = 1;
-    } else if (ch === '”') {
-      if (depth !== 1) {
-        return { valid: false, reason: '中文右双引号出现在左双引号之前或重复闭合' };
+    }
+
+    if (depth !== 0 && !reportedInPara) {
+      // Standard Chinese multi-paragraph continuation quote:
+      // paragraph starts with openChar, remains open at paragraph end, and next paragraph starts with openChar.
+      const nextBlock = blocks[idx + 1];
+      const validContinuation =
+        text.startsWith(openChar) && Boolean(nextBlock && nextBlock.text.startsWith(openChar));
+      if (!validContinuation) {
+        issues.push({
+          paragraph: block.number,
+          reason: `${label}未闭合`,
+          snippet: excerptAround(text, openPos >= 0 ? openPos : Math.max(0, text.length - 12)),
+        });
       }
-      depth = 0;
     }
   }
-  if (depth !== 0) {
-    const openCount = (text.match(/“/gu) ?? []).length;
-    const closeCount = (text.match(/”/gu) ?? []).length;
-    return { valid: false, reason: `中文双引号未闭合(“=${openCount} vs ”=${closeCount})` };
-  }
-  const straightCount = (text.match(/"/gu) ?? []).length;
-  if (straightCount % 2 !== 0) {
-    return { valid: false, reason: `英文直双引号数量为奇数(${straightCount})` };
-  }
-  return { valid: true, reason: 'ok' };
+  return issues;
 }
 
-function detectQuoteStructureBreak(orig: string, out: string): { reason: string } | null {
-  const origCheck = checkQuotePairing(orig);
-  if (!origCheck.valid) return null;
-  const outCheck = checkQuotePairing(out);
-  if (!outCheck.valid) {
-    return { reason: outCheck.reason };
+/**
+ * Paragraph-aware quote pairing checker supporting standard Chinese multi-paragraph continuation quotes
+ * (`“...` followed by a paragraph starting with `“` until final closing `”`).
+ */
+export function findQuotePairingIssues(text: string, maxIssues = 8): QuotePairingIssue[] {
+  const blocks = parseParagraphs(text);
+  if (!blocks.length) return [];
+  const allIssues: QuotePairingIssue[] = [
+    ...scanPairedQuoteKind(blocks, '“', '”', '中文双引号'),
+    ...scanPairedQuoteKind(blocks, '「', '」', '直角引号'),
+  ];
+
+  for (const block of blocks) {
+    const straightCount = (block.text.match(/"/gu) ?? []).length;
+    if (straightCount % 2 !== 0) {
+      const pos = block.text.indexOf('"');
+      allIssues.push({
+        paragraph: block.number,
+        reason: `英文直双引号数量为奇数(${straightCount})`,
+        snippet: excerptAround(block.text, pos >= 0 ? pos : 0),
+      });
+    }
   }
-  return null;
+
+  // Deduplicate by (paragraph, reason) and sort by paragraph number.
+  const seen = new Set<string>();
+  const deduped: QuotePairingIssue[] = [];
+  for (const issue of allIssues.sort((a, b) => a.paragraph - b.paragraph)) {
+    const key = `${issue.paragraph}:${issue.reason}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(issue);
+    if (deduped.length >= maxIssues) break;
+  }
+  return deduped;
+}
+
+function detectQuoteStructureBreak(
+  orig: string,
+  out: string,
+): { reason: string; issues: QuotePairingIssue[] } | null {
+  const outIssues = findQuotePairingIssues(out, 16);
+  if (!outIssues.length) return null;
+
+  const origIssues = findQuotePairingIssues(orig, 32);
+  let newIssues = outIssues;
+  if (origIssues.length > 0) {
+    // Only suppress issues whose exact snippet (or identical reason budget) already existed in orig,
+    // so a single broken quote in orig NEVER mutes newly introduced quote breaks in out.
+    const origSnippets = new Set(origIssues.map((item) => item.snippet));
+    const origReasonBudget = new Map<string, number>();
+    for (const item of origIssues) {
+      origReasonBudget.set(item.reason, (origReasonBudget.get(item.reason) ?? 0) + 1);
+    }
+    const filtered: QuotePairingIssue[] = [];
+    for (const item of outIssues) {
+      if (origSnippets.has(item.snippet)) {
+        const left = origReasonBudget.get(item.reason) ?? 0;
+        if (left > 0) origReasonBudget.set(item.reason, left - 1);
+        continue;
+      }
+      const left = origReasonBudget.get(item.reason) ?? 0;
+      if (left > 0) {
+        origReasonBudget.set(item.reason, left - 1);
+        continue;
+      }
+      filtered.push(item);
+    }
+    newIssues = filtered;
+  }
+
+  if (!newIssues.length) return null;
+  const top = newIssues.slice(0, 8);
+  const formatted = top
+    .map((item) => `[P${item.paragraph}] ${item.reason}「${item.snippet}」`)
+    .join('；');
+  const suffix = newIssues.length > top.length ? `（共 ${newIssues.length} 处）` : '';
+  return {
+    reason: `${formatted}${suffix}`,
+    issues: top,
+  };
 }
 
 const PAUSE_TIC_RE =
@@ -151,13 +306,26 @@ const PAUSE_TIC_RE =
 
 function detectPauseTicSpike(
   orig: string,
-  out: string,
-): { before: number; after: number; terms: string[] } | null {
+  outBlocks: readonly ParagraphBlock[],
+): { before: number; after: number; terms: string[]; paragraphs: number[] } | null {
   const origMatches = orig.match(PAUSE_TIC_RE) ?? [];
-  const outMatches = out.match(PAUSE_TIC_RE) ?? [];
+  const outMatches: string[] = [];
+  const hitParagraphs: number[] = [];
+  for (const block of outBlocks) {
+    const m = block.text.match(PAUSE_TIC_RE);
+    if (m && m.length > 0) {
+      outMatches.push(...m);
+      if (hitParagraphs.length < 8) hitParagraphs.push(block.number);
+    }
+  }
   if (outMatches.length >= 3 && outMatches.length >= origMatches.length + 2) {
     const terms = [...new Set(outMatches)].slice(0, 6);
-    return { before: origMatches.length, after: outMatches.length, terms };
+    return {
+      before: origMatches.length,
+      after: outMatches.length,
+      terms,
+      paragraphs: hitParagraphs,
+    };
   }
   return null;
 }
@@ -173,36 +341,59 @@ function locativePole(loc: string): string {
   return loc;
 }
 
-function collectContainerPoles(text: string): Map<string, Set<string>> {
-  const map = new Map<string, Set<string>>();
-  for (const match of text.matchAll(CONCRETE_CONTAINER_RE)) {
-    const noun = match.groups?.noun;
-    const loc = match.groups?.loc;
-    if (!noun || !loc) continue;
-    let set = map.get(noun);
-    if (!set) {
-      set = new Set<string>();
-      map.set(noun, set);
+function collectContainerPoles(
+  blocks: readonly ParagraphBlock[],
+): Map<string, { poles: Set<string>; firstParagraph: number; firstSnippet: string }> {
+  const map = new Map<
+    string,
+    { poles: Set<string>; firstParagraph: number; firstSnippet: string }
+  >();
+  for (const block of blocks) {
+    for (const match of block.text.matchAll(CONCRETE_CONTAINER_RE)) {
+      const noun = match.groups?.noun;
+      const loc = match.groups?.loc;
+      if (!noun || !loc) continue;
+      let entry = map.get(noun);
+      if (!entry) {
+        entry = {
+          poles: new Set<string>(),
+          firstParagraph: block.number,
+          firstSnippet: excerptAround(block.text, match.index ?? 0, 8, match[0].length + 10),
+        };
+        map.set(noun, entry);
+      }
+      entry.poles.add(locativePole(loc));
     }
-    set.add(locativePole(loc));
   }
   return map;
 }
 
 function detectLocativeShift(
-  orig: string,
-  out: string,
-): Array<{ noun: string; before: string; after: string }> {
-  const origPoles = collectContainerPoles(orig);
-  const outPoles = collectContainerPoles(out);
-  const shifts: Array<{ noun: string; before: string; after: string }> = [];
-  for (const [noun, beforeSet] of origPoles.entries()) {
-    const afterSet = outPoles.get(noun);
-    if (!afterSet || beforeSet.size !== 1 || afterSet.size !== 1) continue;
-    const before = [...beforeSet][0]!;
-    const after = [...afterSet][0]!;
+  origBlocks: readonly ParagraphBlock[],
+  outBlocks: readonly ParagraphBlock[],
+): Array<{ noun: string; before: string; after: string; paragraph: number; snippet: string }> {
+  const origPoles = collectContainerPoles(origBlocks);
+  const outPoles = collectContainerPoles(outBlocks);
+  const shifts: Array<{
+    noun: string;
+    before: string;
+    after: string;
+    paragraph: number;
+    snippet: string;
+  }> = [];
+  for (const [noun, beforeEntry] of origPoles.entries()) {
+    const afterEntry = outPoles.get(noun);
+    if (!afterEntry || beforeEntry.poles.size !== 1 || afterEntry.poles.size !== 1) continue;
+    const before = [...beforeEntry.poles][0]!;
+    const after = [...afterEntry.poles][0]!;
     if (before !== after) {
-      shifts.push({ noun, before, after });
+      shifts.push({
+        noun,
+        before,
+        after,
+        paragraph: afterEntry.firstParagraph,
+        snippet: afterEntry.firstSnippet,
+      });
     }
   }
   return shifts.slice(0, 6);
@@ -212,6 +403,8 @@ const COARSE_TERMS = ['扯淡', '卧槽', '我操', '他妈的', '妈的', '傻�
 
 /**
  * Post-rewrite deterministic fidelity radar (runs purely client-side).
+ * Locates issues directly with 1-based [Pn] coordinates and concise snippets so the assistant
+ * can repair defects in 1 shot without re-reading the entire chapter.
  */
 export function computeFidelityDiff(
   originalText: string,
@@ -220,6 +413,8 @@ export function computeFidelityDiff(
 ): FidelityDiff {
   const orig = (originalText ?? '').replace(/\r\n/g, '\n');
   const out = (rewrittenText ?? '').replace(/\r\n/g, '\n');
+  const origBlocks = parseParagraphs(orig);
+  const outBlocks = parseParagraphs(out);
 
   const missingEntities: FidelityDiff['missingEntities'] = [];
   const droppedEntities: FidelityDiff['droppedEntities'] = [];
@@ -232,7 +427,13 @@ export function computeFidelityDiff(
     if (before === 0) continue;
     const after = countOccurrences(out, name);
     if (after === 0) {
-      missingEntities.push({ name, before, after });
+      const loc = findFirstTokenLocation(origBlocks, name);
+      missingEntities.push({
+        name,
+        before,
+        after,
+        ...(loc ? { origParagraph: loc.paragraph, origSnippet: loc.snippet } : {}),
+      });
     } else if (before >= 3 && after <= Math.floor(before / 2)) {
       droppedEntities.push({ name, before, after });
     }
@@ -243,7 +444,12 @@ export function computeFidelityDiff(
   const missingNumbers: FidelityDiff['missingNumbers'] = [];
   for (const [token, before] of origNums.entries()) {
     if (!outNums.has(token)) {
-      missingNumbers.push({ token, before });
+      const loc = findFirstTokenLocation(origBlocks, token);
+      missingNumbers.push({
+        token,
+        before,
+        ...(loc ? { origParagraph: loc.paragraph, origSnippet: loc.snippet } : {}),
+      });
     }
   }
   missingNumbers.sort((a, b) => b.before - a.before || b.token.length - a.token.length);
@@ -254,14 +460,31 @@ export function computeFidelityDiff(
   const addedTimes = [...outTimes].filter((t) => !origTimes.has(t));
   const timeShift =
     droppedTimes.length > 0 && addedTimes.length > 0
-      ? { dropped: droppedTimes.slice(0, 6), added: addedTimes.slice(0, 6) }
+      ? {
+          dropped: droppedTimes.slice(0, 6),
+          added: addedTimes.slice(0, 6),
+          droppedDetails: droppedTimes
+            .slice(0, 6)
+            .map((token) => {
+              const loc = findFirstTokenLocation(origBlocks, token);
+              return loc ? { token, origParagraph: loc.paragraph } : null;
+            })
+            .filter((x): x is { token: string; origParagraph: number } => x !== null),
+          addedDetails: addedTimes
+            .slice(0, 6)
+            .map((token) => {
+              const loc = findFirstTokenLocation(outBlocks, token);
+              return loc ? { token, paragraph: loc.paragraph } : null;
+            })
+            .filter((x): x is { token: string; paragraph: number } => x !== null),
+        }
       : null;
 
-  const pronounLeak = detectThirdPersonPronounLeak(orig, out);
+  const pronounLeak = detectThirdPersonPronounLeak(orig, outBlocks);
   const firstPersonDrop = detectFirstPersonDrop(orig, out);
   const quoteStructureBreak = detectQuoteStructureBreak(orig, out);
-  const pauseTicSpike = detectPauseTicSpike(orig, out);
-  const locativeShift = detectLocativeShift(orig, out);
+  const pauseTicSpike = detectPauseTicSpike(orig, outBlocks);
+  const locativeShift = detectLocativeShift(origBlocks, outBlocks);
 
   const origQuotes = countDialogueQuotes(orig);
   const outQuotes = countDialogueQuotes(out);
@@ -272,6 +495,13 @@ export function computeFidelityDiff(
       : null;
 
   const injectedCoarse = COARSE_TERMS.filter((term) => !orig.includes(term) && out.includes(term));
+  const injectedCoarseLocations: Array<{ term: string; paragraph: number; snippet: string }> = [];
+  for (const term of injectedCoarse) {
+    const loc = findFirstTokenLocation(outBlocks, term);
+    if (loc) {
+      injectedCoarseLocations.push({ term, paragraph: loc.paragraph, snippet: loc.snippet });
+    }
+  }
 
   const origLines = orig
     .split('\n')
@@ -285,6 +515,13 @@ export function computeFidelityDiff(
   const maxOutLine = outLines.reduce((m, l) => Math.max(m, l.length), 0);
   const maxOrigCommas = origLines.reduce((m, l) => Math.max(m, (l.match(/，/gu) ?? []).length), 0);
   const maxOutCommas = outLines.reduce((m, l) => Math.max(m, (l.match(/，/gu) ?? []).length), 0);
+  const collapsedParas = outBlocks
+    .filter(
+      (b) =>
+        b.text.length >= 240 || (maxOrigCommas <= 9 && (b.text.match(/，/gu) ?? []).length >= 14),
+    )
+    .slice(0, 6)
+    .map((b) => b.number);
   const paragraphCollapse =
     (origLines.length >= 8 &&
       outLines.length <= Math.max(2, Math.floor(origLines.length / 3)) &&
@@ -298,6 +535,7 @@ export function computeFidelityDiff(
           maxOrigLine,
           maxOutLine,
           maxOutCommas,
+          ...(collapsedParas.length ? { paragraphs: collapsedParas } : {}),
         }
       : null;
 
@@ -311,38 +549,63 @@ export function computeFidelityDiff(
     );
   }
   if (pronounLeak) {
+    const locPreview = pronounLeak.locations.length
+      ? pronounLeak.locations
+          .slice(0, 4)
+          .map((l) => `[P${l.paragraph}]「${l.snippet}」`)
+          .join('、')
+      : `「${pronounLeak.snippets[0] ?? ''}」`;
     summaryLines.push(
-      `疑似引号吞并/人称串位：第三人称旁白出现未加引号的「我」(${pronounLeak.count}处，如「${pronounLeak.snippets[0] ?? ''}」)`,
+      `疑似引号吞并/人称串位：第三人称旁白出现未加引号的「我」(${pronounLeak.count}处：${locPreview})`,
     );
   }
   if (injectedCoarse.length) {
-    summaryLines.push(`疑似文风窜味：原稿未出现却新增粗口/糙词[${injectedCoarse.join('、')}]`);
+    const locText = injectedCoarseLocations.length
+      ? injectedCoarseLocations.map((l) => `[P${l.paragraph}]${l.term}「${l.snippet}」`).join('、')
+      : injectedCoarse.join('、');
+    summaryLines.push(`疑似文风窜味：原稿未出现却新增粗口/糙词[${locText}]`);
   }
   if (locativeShift.length) {
     summaryLines.push(
-      `空间方位极性翻转：${locativeShift.map((s) => `${s.noun}(${s.before}→${s.after})`).join('、')}`,
+      `空间方位极性翻转：${locativeShift
+        .map((s) => `[P${s.paragraph}]${s.noun}(${s.before}→${s.after}「${s.snippet}」)`)
+        .join('、')}`,
     );
   }
   if (pauseTicSpike) {
+    const pList = pauseTicSpike.paragraphs.length
+      ? `，见 ${pauseTicSpike.paragraphs.map((n) => `P${n}`).join('/')}`
+      : '';
     summaryLines.push(
-      `停顿套话激增（${pauseTicSpike.before}→${pauseTicSpike.after}处）：${pauseTicSpike.terms.join('、')}`,
+      `停顿套话激增（${pauseTicSpike.before}→${pauseTicSpike.after}处${pList}）：${pauseTicSpike.terms.join('、')}`,
     );
   }
   if (paragraphCollapse) {
+    const pList = collapsedParas.length
+      ? `，见 ${collapsedParas.map((n) => `P${n}`).join('/')}`
+      : '';
     summaryLines.push(
-      `疑似段落粘连糊墙：最长段由 ${paragraphCollapse.maxOrigLine} 字膨胀至 ${paragraphCollapse.maxOutLine} 字（段数 ${paragraphCollapse.origLines}→${paragraphCollapse.outLines}）`,
+      `疑似段落粘连糊墙：最长段由 ${paragraphCollapse.maxOrigLine} 字膨胀至 ${paragraphCollapse.maxOutLine} 字（段数 ${paragraphCollapse.origLines}→${paragraphCollapse.outLines}${pList}）`,
     );
   }
   if (timeShift) {
+    const dropLabel = timeShift.droppedDetails.length
+      ? timeShift.droppedDetails.map((d) => `${d.token}(原P${d.origParagraph})`).join('、')
+      : timeShift.dropped.join('、');
+    const addLabel = timeShift.addedDetails.length
+      ? timeShift.addedDetails.map((a) => `${a.token}(P${a.paragraph})`).join('、')
+      : timeShift.added.join('、');
     summaryLines.push(
-      `时段锚点变动：消失[${timeShift.dropped.join('、')}] / 新增[${timeShift.added.join('、')}]（请核对时间线是否错乱）`,
+      `时段锚点变动：消失[${dropLabel}] / 新增[${addLabel}]（请核对时间线是否错乱）`,
     );
   }
   if (missingEntities.length) {
     summaryLines.push(
       `专名/人物消失：${missingEntities
         .slice(0, 8)
-        .map((e) => `${e.name}(原${e.before}次→0)`)
+        .map(
+          (e) => `${e.name}(原${e.before}次→0${e.origParagraph ? `, 原P${e.origParagraph}` : ''})`,
+        )
         .join('、')}`,
     );
   }
@@ -358,7 +621,7 @@ export function computeFidelityDiff(
     summaryLines.push(
       `数字/时间词变动：${missingNumbers
         .slice(0, 8)
-        .map((n) => n.token)
+        .map((n) => (n.origParagraph ? `${n.token}(原P${n.origParagraph})` : n.token))
         .join('、')}`,
     );
   }
@@ -375,6 +638,7 @@ export function computeFidelityDiff(
     timeShift,
     pronounLeak,
     injectedCoarse,
+    ...(injectedCoarseLocations.length ? { injectedCoarseLocations } : {}),
     paragraphCollapse,
     dialogueShift,
     firstPersonDrop,

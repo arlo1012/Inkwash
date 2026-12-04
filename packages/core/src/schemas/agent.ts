@@ -19,6 +19,10 @@ export type AgentToolName = z.infer<typeof AgentToolNameSchema>;
 export const GetArticleStateArgsSchema = z.object({
   fromParagraph: z.number().int().min(1).optional(),
   toParagraph: z.number().int().min(1).optional(),
+  paragraphs: z.array(z.number().int().min(1)).min(1).max(30).optional(),
+  queries: z.array(z.string().min(1).max(80)).min(1).max(8).optional(),
+  contextParagraphs: z.number().int().min(0).max(2).optional(),
+  source: z.enum(['current', 'pre_engine']).default('current'),
 });
 export type GetArticleStateArgs = z.infer<typeof GetArticleStateArgsSchema>;
 
@@ -88,6 +92,7 @@ export const ReplaceArticleArgsSchema = z.object({
 export type ReplaceArticleArgs = z.infer<typeof ReplaceArticleArgsSchema>;
 
 export const RunInkwashRewriteArgsSchema = z.object({
+  range: ParagraphRangeSchema.optional(),
   force: z.boolean().default(false),
   reason: z.string().max(200).optional(),
 });

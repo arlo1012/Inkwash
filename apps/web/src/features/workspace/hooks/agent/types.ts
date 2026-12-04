@@ -55,6 +55,7 @@ export interface UseAgentLoopParams {
   }) => Promise<ScanReport>;
   executeEngineRewrite: (opts?: {
     docId?: string;
+    range?: { from: number; to?: number };
     force?: boolean;
     linkedTurnId?: string;
     signal?: AbortSignal;

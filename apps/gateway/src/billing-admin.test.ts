@@ -1231,4 +1231,114 @@ describe('Billing, Check-in, Multi-Model Routing, Call Logs, and Admin Console A
       await app.close();
     }
   });
+
+  it('refunds reserved credits on graceful gateway close() and reclaims expired reservations idempotently', async () => {
+    const config = loadGatewayConfig(
+      testEnv({ BILLING_ENABLED: 'true', SIGNUP_BONUS_CREDITS: '50' }),
+    );
+    const repo = new MemoryGatewayRepository(config);
+    await repo.init();
+
+    // Never-resolving rewrite upstream so job stays in-flight when app.close() runs
+    const inkwashFetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/health')) {
+        return Promise.resolve(new Response(JSON.stringify({ status: 'ok' }), { status: 200 }));
+      }
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      });
+    }) as unknown as typeof fetch;
+
+    const app = await buildGatewayApp({ config, repository: repo, inkwashFetch, logger: false });
+    const user = {
+      id: 'google:refund_user',
+      provider: 'google',
+      name: 'Refund User',
+      email: 'refund@example.com',
+    };
+    const cookie = makeSessionCookie(user, config.sessionSecret);
+    await repo.ensureUser(user, false);
+    const initialBalance = (await repo.getUserById(user.id))!.creditBalance;
+    expect(initialBalance).toBeGreaterThanOrEqual(50);
+
+    // Warm health lock first so /api/inkwash/jobs/rewrite passes health guard
+    const healthRes = await app.inject({
+      method: 'GET',
+      url: '/api/inkwash/health',
+      headers: { cookie },
+    });
+    expect(healthRes.statusCode).toBe(200);
+    const setCookies = healthRes.cookies;
+    const actorCookie = setCookies.map((c) => `${c.name}=${c.value}`).join('; ');
+    const fullCookie = actorCookie ? `${cookie}; ${actorCookie}` : cookie;
+
+    const startRes = await app.inject({
+      method: 'POST',
+      url: '/api/inkwash/jobs/rewrite',
+      headers: { cookie: fullCookie, origin: 'https://inkwash.example.com' },
+      payload: { text: '这是一段足够长度的正文用于验证网关停机时预占积分自动退回。'.repeat(10) },
+    });
+    expect(startRes.statusCode).toBe(202);
+    const duringBalance = (await repo.getUserById(user.id))!.creditBalance;
+    expect(duringBalance).toBeLessThan(initialBalance);
+
+    // Graceful shutdown must cancel the in-flight job and refund pre-reserved credits before closing repo
+    await app.close();
+    const afterCloseUser = (await repo.getUserById(user.id))!;
+    expect(afterCloseUser.creditBalance).toBe(initialBalance);
+    expect(afterCloseUser.totalCreditsSpent).toBe(0);
+
+    // Crash recovery: orphaned expired reservation is reclaimed once, and late settlement is idempotent
+    const reserved = await repo.reserveCredits(user.id, 12, 'res_crash_1', '模拟宕机预占', 100);
+    expect(reserved.balanceAfter).toBe(initialBalance - 12);
+    const reclaimed = await repo.reclaimExpiredReservations(new Date(Date.now() + 5_000));
+    expect(reclaimed).toEqual({ reclaimedCount: 1, refundedCredits: 12 });
+    expect((await repo.getUserById(user.id))!.creditBalance).toBe(initialBalance);
+
+    const refundLedger = await repo.listLedger(user.id, 10, 0, 'refund');
+    expect(refundLedger.total).toBe(1);
+    expect(refundLedger.items[0]).toMatchObject({
+      delta: 12,
+      kind: 'refund',
+      refType: 'reservation_expired',
+      refId: 'res_crash_1',
+    });
+
+    // Late settlement against already-reclaimed reservation MUST NOT double-refund or charge
+    const lateSettled = await repo.settleReservedCall(
+      {
+        requestId: 'req_late_1',
+        userId: user.id,
+        modelId: 'default',
+        modelName: '默认模型',
+        operation: 'rewrite',
+        status: 'cancelled',
+        httpStatus: 503,
+        errorCode: 'SERVER_SHUTDOWN',
+        inputChars: 100,
+        outputChars: 0,
+        inputTokens: 50,
+        outputTokens: 0,
+        totalTokens: 50,
+        tokenSource: 'estimated',
+        creditsCharged: 0,
+        queueWaitMs: 0,
+        elapsedMs: 1000,
+        upstreamVersion: null,
+        clientIp: null,
+      },
+      {
+        userId: user.id,
+        reservedCredits: 12,
+        desiredCredits: 0,
+        note: '重复退回尝试',
+        reservationId: 'res_crash_1',
+      },
+    );
+    expect(lateSettled.creditsCharged).toBe(0);
+    expect((await repo.getUserById(user.id))!.creditBalance).toBe(initialBalance);
+  });
 });

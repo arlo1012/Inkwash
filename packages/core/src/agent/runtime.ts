@@ -24,10 +24,14 @@ import {
 } from '../schemas/agent.js';
 import type { ProviderProfile } from '../schemas/provider.js';
 import type { WorkspaceProject } from '../schemas/vcs.js';
-import { parseParagraphs, remapParagraphNumbersAfterDiff } from '../inkwash/paragraphs.js';
+import {
+  parseParagraphs,
+  remapParagraphNumbersAfterDiff,
+  resolveSnippetEditLocations,
+} from '../inkwash/paragraphs.js';
 import { formatParagraphRanges, mergeParagraphNumbers } from '../inkwash/routing.js';
 import { getHeadRevision } from '../vcs/dag.js';
-import { buildAgentSystemPrompt } from './system-prompt.js';
+import { buildAgentDynamicStateMessage, buildAgentSystemPrompt } from './system-prompt.js';
 import { getAgentToolSpecs } from './tools.js';
 
 export interface ToolExecutionOutcome {
@@ -194,31 +198,61 @@ function scopeRejection(
   name: AgentToolName,
   args: unknown,
   scope: AgentToolContext['scope'],
+  headContent: string,
 ): string | null {
   if (!scope) return null;
-  if (name === 'replace_article' || name === 'run_inkwash_rewrite') {
-    return '本轮仅允许修改所选段落，已拒绝全文修改。请使用 replace_snippets、patch_paragraphs 或 run_inkwash_patch。';
-  }
-  const ranges: Array<{ from: number; to?: number }> =
-    name === 'patch_paragraphs'
-      ? (args as ReturnType<typeof PatchParagraphsArgsSchema.parse>).patches
-      : name === 'replace_snippets'
-        ? (args as ReturnType<typeof ReplaceSnippetsArgsSchema.parse>).edits.map((edit) => ({
-            from: edit.paragraph,
-            to: edit.paragraph,
-          }))
-        : name === 'revert_paragraphs'
-          ? (args as ReturnType<typeof RevertParagraphsArgsSchema.parse>).paragraphs.map((p) => ({
-              from: p,
-              to: p,
-            }))
-          : name === 'run_inkwash_patch'
-            ? (args as ReturnType<typeof RunInkwashPatchArgsSchema.parse>).segments
-            : [];
   const allowed = new Set(scope.allowedParagraphs);
   const allowedLabel = scope.allowedParagraphs.length
     ? formatParagraphRanges(mergeParagraphNumbers(scope.allowedParagraphs))
     : '（无可用选区段落）';
+
+  if (name === 'replace_article') {
+    return '本轮仅允许修改所选段落，已拒绝全文修改。请使用 replace_snippets、patch_paragraphs 或 run_inkwash_patch。';
+  }
+  if (name === 'run_inkwash_rewrite') {
+    const rwArgs = args as ReturnType<typeof RunInkwashRewriteArgsSchema.parse>;
+    if (!rwArgs.range) {
+      return `本轮仅允许修改所选段落（当前有效选区：${allowedLabel}），已拒绝整章改写。如需深度重洗所选连续区段，请传入 range 参数或改用 run_inkwash_patch。`;
+    }
+    const to = rwArgs.range.to ?? rwArgs.range.from;
+    if (to - rwArgs.range.from + 1 > allowed.size) {
+      return `区段整洗请求超出本轮允许修改的所选段落（当前有效选区：${allowedLabel}），已拒绝执行。`;
+    }
+    for (let paragraph = rwArgs.range.from; paragraph <= to; paragraph += 1) {
+      if (!allowed.has(paragraph)) {
+        return `第 ${paragraph} 段不在本轮允许修改的选区内（当前有效选区：${allowedLabel}），已拒绝执行。请只修改所选段落。`;
+      }
+    }
+    return null;
+  }
+  if (name === 'replace_snippets') {
+    const snipArgs = args as ReturnType<typeof ReplaceSnippetsArgsSchema.parse>;
+    const resolved = resolveSnippetEditLocations(headContent, snipArgs.edits, {
+      allowedParagraphs: scope.allowedParagraphs,
+    });
+    if (resolved.ok) {
+      return null;
+    }
+    const outOfScopeFailure = resolved.failures.find(
+      (f) => f.outOfScope || !allowed.has(f.hintParagraph),
+    );
+    if (outOfScopeFailure) {
+      return `第 ${outOfScopeFailure.hintParagraph} 段不在本轮允许修改的选区内（当前有效选区：${allowedLabel}），已拒绝执行。请只修改所选段落。`;
+    }
+    // In-scope mismatch (e.g. typo in oldText): let the tool execute so it returns rich per-edit candidate hints.
+    return null;
+  }
+  const ranges: Array<{ from: number; to?: number }> =
+    name === 'patch_paragraphs'
+      ? (args as ReturnType<typeof PatchParagraphsArgsSchema.parse>).patches
+      : name === 'revert_paragraphs'
+        ? (args as ReturnType<typeof RevertParagraphsArgsSchema.parse>).paragraphs.map((p) => ({
+            from: p,
+            to: p,
+          }))
+        : name === 'run_inkwash_patch'
+          ? (args as ReturnType<typeof RunInkwashPatchArgsSchema.parse>).segments
+          : [];
   for (const range of ranges) {
     const to = range.to ?? range.from;
     // Bound the membership walk even if the model supplies very large paragraph numbers.
@@ -232,6 +266,54 @@ function scopeRejection(
     }
   }
   return null;
+}
+
+interface ArticleReadFoldMeta {
+  paragraphCount: number;
+  summary: string;
+}
+
+function buildOutboundLoopMessages(
+  loopMessages: readonly LlmMessage[],
+  readMetaByIndex: ReadonlyMap<number, ArticleReadFoldMeta>,
+  currentParagraphCount: number,
+  dynamicStateBlock: string,
+): LlmMessage[] {
+  const outbound = loopMessages.map((msg, idx) => {
+    const meta = readMetaByIndex.get(idx);
+    if (
+      meta &&
+      meta.paragraphCount !== currentParagraphCount &&
+      msg.role === 'tool' &&
+      msg.content.length > 240
+    ) {
+      return {
+        ...msg,
+        content: `[已折叠：旧版本（共 ${meta.paragraphCount} 段）的 ${meta.summary}；当前正文已变为 ${currentParagraphCount} 段，旧段号已作废。如需按需核对改前原稿，请调用 get_article_state(source="pre_engine", queries=[...])。]`,
+      };
+    }
+    return msg;
+  });
+
+  if (outbound.length > 0 && dynamicStateBlock) {
+    const lastIdx = outbound.length - 1;
+    const lastMsg = outbound[lastIdx]!;
+    outbound[lastIdx] = {
+      ...lastMsg,
+      content: lastMsg.content ? `${lastMsg.content}\n\n${dynamicStateBlock}` : dynamicStateBlock,
+    };
+  }
+  return outbound;
+}
+
+function fingerprintText(text: string): string {
+  // Fast deterministic FNV-1a 32-bit hash + length for same-turn duplicate rewrite detection.
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${text.length}:${(hash >>> 0).toString(16)}`;
 }
 
 function historyToLlmMessages(history: ChatTurn[]): LlmMessage[] {
@@ -309,6 +391,9 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
     ...historyToLlmMessages(history),
     { role: 'user', content: userMessage },
   ];
+  const readMetaByIndex = new Map<number, ArticleReadFoldMeta>();
+  let fullChapterRewriteCount = 0;
+  const executedRewriteKeys = new Set<string>();
 
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
@@ -329,7 +414,24 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
       headRevision: head,
       latestScan: head.scanReport,
       knownEntities: project.knownEntities,
+      includeDynamicState: false,
     });
+    const scopeLabel = scope
+      ? scope.allowedParagraphs.length
+        ? formatParagraphRanges(mergeParagraphNumbers(scope.allowedParagraphs))
+        : '（无剩余选区段落）'
+      : null;
+    const dynamicStateBlock = buildAgentDynamicStateMessage({
+      headRevision: head,
+      latestScan: head.scanReport,
+      scopeLabel,
+    });
+    const outboundMessages = buildOutboundLoopMessages(
+      loopMessages,
+      readMetaByIndex,
+      head.paragraphCount,
+      dynamicStateBlock,
+    );
     const tools = getAgentToolSpecs(project.policy.inkwashMode);
 
     let stepText = '';
@@ -351,7 +453,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
 
     for await (const ev of streamLlmCompletion({
       profile,
-      messages: [{ role: 'system', content: systemPrompt }, ...loopMessages],
+      messages: [{ role: 'system', content: systemPrompt }, ...outboundMessages],
       tools,
       signal,
     })) {
@@ -504,7 +606,8 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
         continue;
       }
 
-      const scopeError = scopeRejection(toolName, validatedArgs, scope);
+      const liveHeadBeforeTool = getHeadRevision(getProject());
+      const scopeError = scopeRejection(toolName, validatedArgs, scope, liveHeadBeforeTool.content);
       if (scopeError) {
         record.status = 'rejected';
         record.completedAt = Date.now();
@@ -513,6 +616,48 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
         emit();
         loopMessages.push({ role: 'tool', toolCallId: rawCall.id, toolName, content: scopeError });
         continue;
+      }
+
+      // Anti-lottery guard for run_inkwash_rewrite: max 1 full-chapter rewrite per turn and
+      // never re-run rewrite on the exact same unchanged range + text within one turn.
+      let pendingRewriteKey: string | null = null;
+      let isUnscopedFullRewrite = false;
+      if (toolName === 'run_inkwash_rewrite') {
+        const rwArgs = validatedArgs as ReturnType<typeof RunInkwashRewriteArgsSchema.parse>;
+        isUnscopedFullRewrite = !rwArgs.range;
+        if (isUnscopedFullRewrite && fullChapterRewriteCount >= 1) {
+          const msg =
+            '本轮对话已执行过 1 次整章精修，已阻止重复整章重洗。如需进一步处理残余热点，请使用局部精修 run_inkwash_patch 或区段整洗 run_inkwash_rewrite(range=...)，或交由用户确认。';
+          record.status = 'rejected';
+          record.completedAt = Date.now();
+          record.error = msg;
+          record.summary = '单轮整章精修已达上限';
+          emit();
+          loopMessages.push({ role: 'tool', toolCallId: rawCall.id, toolName, content: msg });
+          continue;
+        }
+        const liveBlocks = parseParagraphs(liveHeadBeforeTool.content);
+        const rangeKey = rwArgs.range
+          ? `${rwArgs.range.from}:${rwArgs.range.to ?? rwArgs.range.from}`
+          : 'full';
+        const targetSlice = rwArgs.range
+          ? liveBlocks
+              .slice(rwArgs.range.from - 1, rwArgs.range.to ?? rwArgs.range.from)
+              .map((b) => b.text)
+              .join('\n\n')
+          : liveHeadBeforeTool.content;
+        pendingRewriteKey = `${rangeKey}:${fingerprintText(targetSlice)}`;
+        if (executedRewriteKeys.has(pendingRewriteKey)) {
+          const msg =
+            '本轮已对完全相同的区间与正文执行过一次引擎改写，为防止反复抽奖浪费算力已拦截。请结合当前结果/候选分支汇报，或改换策略后再试。';
+          record.status = 'rejected';
+          record.completedAt = Date.now();
+          record.error = msg;
+          record.summary = '重复相同区间改写已拦截';
+          emit();
+          loopMessages.push({ role: 'tool', toolCallId: rawCall.id, toolName, content: msg });
+          continue;
+        }
       }
 
       currentExecutionMode = options.getExecutionMode?.() ?? currentExecutionMode;
@@ -630,14 +775,30 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
         if (outcome.createdRevisionId) {
           turn.linkedRevisionIds.push(outcome.createdRevisionId);
         }
+        if (toolName === 'run_inkwash_rewrite' && pendingRewriteKey) {
+          executedRewriteKeys.add(pendingRewriteKey);
+          if (isUnscopedFullRewrite && (outcome.ok || outcome.createdRevisionId)) {
+            fullChapterRewriteCount += 1;
+          }
+        }
         emit();
 
+        const pushedIdx = loopMessages.length;
         loopMessages.push({
           role: 'tool',
           toolCallId: rawCall.id,
           toolName,
           content: outcome.contentForModel,
         });
+        if (toolName === 'get_article_state' && outcome.ok) {
+          const readArgs = validatedArgs as ReturnType<typeof GetArticleStateArgsSchema.parse>;
+          if (readArgs.source !== 'pre_engine') {
+            readMetaByIndex.set(pushedIdx, {
+              paragraphCount: liveHeadBeforeTool.paragraphCount,
+              summary: outcome.summary,
+            });
+          }
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         record.durationMs = Math.round(performance.now() - t0);

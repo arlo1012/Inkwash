@@ -113,6 +113,12 @@ export interface CallSettlementSpec {
   reservedCredits: number;
   desiredCredits: number;
   note: string;
+  reservationId?: string;
+}
+
+export interface ReclaimedReservationsResult {
+  reclaimedCount: number;
+  refundedCredits: number;
 }
 
 export interface SettledCallResult {
@@ -358,11 +364,13 @@ export interface GatewayRepository {
     credits: number,
     reservationId: string,
     note: string,
+    ttlMs?: number,
   ): Promise<{ reserved: number; balanceAfter: number }>;
   settleReservedCall(
     entry: CallLogInput,
     settlement?: CallSettlementSpec,
   ): Promise<SettledCallResult>;
+  reclaimExpiredReservations(now?: Date): Promise<ReclaimedReservationsResult>;
   chargeUsage(
     userId: string,
     credits: number,

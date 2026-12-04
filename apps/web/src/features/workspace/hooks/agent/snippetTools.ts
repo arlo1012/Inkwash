@@ -8,12 +8,15 @@ import {
   getParagraphScoreMap,
   GREEN_PARAGRAPH_AI_THRESHOLD,
   mergeParagraphNumbers,
+  parseParagraphs,
+  resolveSnippetEditLocations,
   type AgentToolExecutor,
   type FidelityDiff,
   type RevisionNode,
+  type SnippetRelocation,
 } from '@inkwash/core';
 import { resolveEditActor } from './patchTools';
-import { findPreEngineContent, mapRangesToHead } from './scope';
+import { findPreEngineContent } from './scope';
 import type { AgentToolRuntime, ToolCtx } from './types';
 
 export function createReplaceSnippetsTool(
@@ -29,40 +32,14 @@ export function createReplaceSnippetsTool(
         error: '文稿不存在',
       };
     }
-    const expectedBaseId = ctx?.stepBaseRevisionId ?? cur.headRevisionId;
-    const rawEditRanges = args.edits.map((e) => ({ from: e.paragraph, to: e.paragraph }));
-    const preMapped = mapRangesToHead(cur, expectedBaseId, rawEditRanges);
-    if (!preMapped) {
-      return {
-        ok: false,
-        summary: '正文已变化，段号无法对应',
-        contentForModel:
-          '正文在你读取之后发生了变化，原段号已无法对应。请重新调用 get_article_state 读取最新段号后再替换。',
-        error: '段号已失效',
-      };
-    }
     const prevAllowed = rt.syncScopeToDoc(cur)?.allowedParagraphs ?? null;
-    if (!rt.inScope(cur, preMapped)) {
-      return {
-        ok: false,
-        summary: '超出用户限定的段落范围，已拦截',
-        contentForModel: `用户本轮只允许修改 ${rt.formatCurrentScopeLabel(cur)}，你的替换超出了范围，已被拦截。`,
-        error: '超出范围',
-      };
-    }
-    const preSnippetScoreMap = getParagraphScoreMap(getHeadRevision(cur).scanReport);
-    const touchedGreenNums = [
-      ...new Set(
-        preMapped
-          .map((r) => r.from)
-          .filter((n) => {
-            const s = preSnippetScoreMap.get(n);
-            return Boolean(s && s.aiProb < GREEN_PARAGRAPH_AI_THRESHOLD);
-          }),
-      ),
-    ].sort((a, b) => a - b);
+    const preEngineForScale = findPreEngineContent(cur, getHeadRevision(cur));
+    const prevTotalParagraphs = preEngineForScale
+      ? parseParagraphs(preEngineForScale).length
+      : ctx?.stepBaseRevisionId && cur.revisions[ctx.stepBaseRevisionId]
+        ? cur.revisions[ctx.stepBaseRevisionId]!.paragraphCount
+        : null;
 
-    let staleConflict = false;
     let outOfScope = false;
     const snippetErr: { message: string | null } = { message: null };
     let baseHeadId = '';
@@ -70,6 +47,8 @@ export function createReplaceSnippetsTool(
     let editedRangesOut: Array<{ from: number; to: number }> = [];
     let appliedCountOut = 0;
     let maxRatioOut = 0;
+    let relocationsOut: SnippetRelocation[] = [];
+    let touchedGreenNumsOut: number[] = [];
     let fidelityDiffOut: FidelityDiff | null = null;
     let revertWarningsOut: string[] = [];
     let revertedParagraphsOut: number[] = [];
@@ -79,30 +58,44 @@ export function createReplaceSnippetsTool(
     const actor = resolveEditActor(args.kind);
 
     const saved = await rt.applyScopedMutation((latest) => {
-      const mapped = mapRangesToHead(latest, expectedBaseId, rawEditRanges);
-      if (!mapped) {
-        staleConflict = true;
-        return null;
-      }
-      if (!rt.inScope(latest, mapped)) {
-        outOfScope = true;
-        return null;
-      }
+      // Re-sync scope inside the mutation to defend against TOCTOU edits during approval.
+      const activeScope = rt.syncScopeToDoc(latest);
+      const allowedParagraphs = activeScope ? activeScope.allowedParagraphs : null;
       const head = getHeadRevision(latest);
       baseHeadId = head.id;
       modeOut = latest.policy.inkwashMode;
-      const mappedEdits = args.edits.map((edit, idx) => ({
-        paragraph: mapped[idx]!.from,
-        oldText: edit.oldText,
-        newText: edit.newText,
-      }));
+
+      const resolution = resolveSnippetEditLocations(head.content, args.edits, {
+        allowedParagraphs,
+        prevTotalParagraphs,
+      });
+      if (!resolution.ok) {
+        if (allowedParagraphs && resolution.failures.some((f) => f.outOfScope)) {
+          outOfScope = true;
+        } else {
+          snippetErr.message = resolution.errorMessage ?? '局部子串替换未命中';
+        }
+        return null;
+      }
+
       let applied: ReturnType<typeof applySnippetEdits>;
       try {
-        applied = applySnippetEdits(head.content, mappedEdits);
+        applied = applySnippetEdits(head.content, args.edits, {
+          allowedParagraphs,
+          prevTotalParagraphs,
+        });
       } catch (err) {
         snippetErr.message = err instanceof Error ? err.message : String(err);
         return null;
       }
+
+      // Compute touched green paragraphs from ACTUAL resolved paragraphs (not stale hints!).
+      const scoreMap = getParagraphScoreMap(head.scanReport);
+      touchedGreenNumsOut = applied.touchedParagraphs.filter((n) => {
+        const s = scoreMap.get(n);
+        return Boolean(s && s.aiProb < GREEN_PARAGRAPH_AI_THRESHOLD);
+      });
+
       const fidelityDiff = computeFidelityDiff(head.content, applied.content, latest.knownEntities);
       const preEngineContent = findPreEngineContent(latest, head);
       hadPreEngineOut = Boolean(preEngineContent);
@@ -127,21 +120,13 @@ export function createReplaceSnippetsTool(
       editedRangesOut = applied.editedRanges;
       appliedCountOut = applied.appliedCount;
       maxRatioOut = applied.maxParagraphChangeRatio;
+      relocationsOut = applied.relocations;
       fidelityDiffOut = fidelityDiff;
       revertWarningsOut = revertCheck.warnings;
       revertedParagraphsOut = revertCheck.revertedParagraphs;
       return committed.project;
     });
 
-    if (staleConflict) {
-      return {
-        ok: false,
-        summary: '正文已变化，段号无法对应',
-        contentForModel:
-          '正文在你读取之后发生了变化，原段号已无法对应。请重新调用 get_article_state 读取最新段号后再替换。',
-        error: '段号已失效',
-      };
-    }
     if (outOfScope) {
       return {
         ok: false,
@@ -154,7 +139,7 @@ export function createReplaceSnippetsTool(
       return {
         ok: false,
         summary: '局部精准替换未命中',
-        contentForModel: `替换未执行：${snippetErr.message}。请先调用 get_article_state 核对目标段精确原文（或在 oldText 中补充前后 2–6 字上下文）后再试。`,
+        contentForModel: `替换未执行（整批保持原子未写入）：${snippetErr.message}。请直接根据上述候选段号修正 paragraph 或 oldText（如确需查看个别段落，可按 paragraphs 或 queries 精确读取，无需通读全文）。`,
         error: snippetErr.message,
       };
     }
@@ -178,15 +163,18 @@ export function createReplaceSnippetsTool(
     const fidSummary = fid.summaryLines.length
       ? `保真预警：${fid.summaryLines.join('；')}`
       : '本地保真检查无硬伤告警。';
+    const relocationNote = relocationsOut.length
+      ? `（已按唯一文本自动跨段对齐：${relocationsOut.map((r) => `原指 P${r.from}→P${r.to}`).join('、')}）`
+      : '';
     const feedbackLines = [
-      `已精准替换 ${appliedCountOut} 处（${rangeDesc}），其余字符与段落字节级原样保留并记录为新版本。${fidSummary}`,
+      `已精准替换 ${appliedCountOut} 处（${rangeDesc}）${relocationNote}，其余字符与段落字节级原样保留并记录为新版本。${fidSummary}`,
     ];
     if (scopeShiftNotice) {
       feedbackLines.push(scopeShiftNotice);
     }
-    if (touchedGreenNums.length > 0 && maxRatioOut >= 0.55) {
+    if (touchedGreenNumsOut.length > 0 && maxRatioOut >= 0.55) {
       feedbackLines.push(
-        `⚠️ 注意：本次在原绿段（${formatParagraphRanges(mergeParagraphNumbers(touchedGreenNums))}）中的替换比例较高（约 ${Math.round(maxRatioOut * 100)}%），有重新引入高 AI 味的风险。建议立即调用 scan_article 复扫确认；若出现退化，请调用 revert_paragraphs 复原后仅替换最小出错词句。`,
+        `⚠️ 注意：本次在原绿段（${formatParagraphRanges(mergeParagraphNumbers(touchedGreenNumsOut))}）中的替换比例较高（约 ${Math.round(maxRatioOut * 100)}%），有重新引入高 AI 味的风险。建议立即调用 scan_article 复扫确认；若出现退化，请调用 revert_paragraphs 复原后仅替换最小出错词句。`,
       );
     }
     if (revertWarningsOut.length) {

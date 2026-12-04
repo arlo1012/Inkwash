@@ -16,9 +16,15 @@ import {
   type CallLogInput,
   type CallSettlementSpec,
   type PagedResult,
+  type ReclaimedReservationsResult,
   type SettledCallResult,
 } from '../repository.js';
-import { clampPagination, computeSettlementAmounts, type MemoryStore } from '../shared.js';
+import {
+  clampPagination,
+  computeSettlementAmounts,
+  DEFAULT_RESERVATION_TTL_MS,
+  type MemoryStore,
+} from '../shared.js';
 
 export function getMemoryAccountSummary(
   store: MemoryStore,
@@ -108,8 +114,9 @@ export function reserveMemoryCredits(
   store: MemoryStore,
   userId: string,
   credits: number,
-  _reservationId: string,
-  _note: string,
+  reservationId: string,
+  note: string,
+  ttlMs = DEFAULT_RESERVATION_TTL_MS,
 ): Promise<{ reserved: number; balanceAfter: number }> {
   const user = store.users.get(userId);
   if (!user) return Promise.reject(new RepositoryError('用户不存在', 404, 'USER_NOT_FOUND'));
@@ -132,12 +139,23 @@ export function reserveMemoryCredits(
   if (safeCredits === 0) {
     return Promise.resolve({ reserved: 0, balanceAfter: user.creditBalance });
   }
+  const nowMs = Date.now();
+  const safeTtlMs = Math.max(1, Math.floor(ttlMs));
   const nextBalance = user.creditBalance - safeCredits;
   store.users.set(userId, {
     ...user,
     creditBalance: nextBalance,
     totalCreditsSpent: user.totalCreditsSpent + safeCredits,
-    updatedAt: new Date().toISOString(),
+    updatedAt: new Date(nowMs).toISOString(),
+  });
+  store.reservations.set(reservationId, {
+    reservationId,
+    userId,
+    credits: safeCredits,
+    note,
+    createdAtMs: nowMs,
+    expiresAtMs: nowMs + safeTtlMs,
+    settledAtMs: null,
   });
   return Promise.resolve({ reserved: safeCredits, balanceAfter: nextBalance });
 }
@@ -183,16 +201,35 @@ export async function settleMemoryReservedCall(
     return { logId, creditsCharged: entry.creditsCharged, balanceAfter: null };
   }
 
+  let effectiveReserved = settlement.reservedCredits;
+  let alreadySettled = false;
+  if (settlement.reservationId && settlement.reservedCredits > 0) {
+    const reservation = store.reservations.get(settlement.reservationId);
+    if (reservation) {
+      if (reservation.settledAtMs !== null) {
+        alreadySettled = true;
+      } else if (reservation.userId === settlement.userId) {
+        reservation.settledAtMs = Date.now();
+        effectiveReserved = reservation.credits;
+      }
+    }
+  }
+
   const user = store.users.get(settlement.userId);
   if (!user) {
     const logId = await recordMemoryCallLog(store, { ...entry, creditsCharged: 0 });
     return { logId, creditsCharged: 0, balanceAfter: null };
   }
 
+  if (alreadySettled) {
+    const logId = await recordMemoryCallLog(store, { ...entry, creditsCharged: 0 });
+    return { logId, creditsCharged: 0, balanceAfter: user.creditBalance };
+  }
+
   const { actualCharged, nextBalance, nextSpent } = computeSettlementAmounts(
     user.creditBalance,
     user.totalCreditsSpent,
-    settlement.reservedCredits,
+    effectiveReserved,
     settlement.desiredCredits,
   );
 
@@ -221,6 +258,51 @@ export async function settleMemoryReservedCall(
   }
 
   return { logId, creditsCharged: actualCharged, balanceAfter: nextBalance };
+}
+
+export function reclaimExpiredMemoryReservations(
+  store: MemoryStore,
+  now: Date = new Date(),
+): Promise<ReclaimedReservationsResult> {
+  const nowMs = now.getTime();
+  const nowIso = now.toISOString();
+  let reclaimedCount = 0;
+  let refundedCredits = 0;
+
+  for (const reservation of store.reservations.values()) {
+    if (reservation.settledAtMs !== null || reservation.expiresAtMs > nowMs) continue;
+    reservation.settledAtMs = nowMs;
+    const user = store.users.get(reservation.userId);
+    if (!user) continue;
+
+    reclaimedCount += 1;
+    const refund = Math.max(0, reservation.credits);
+    if (refund <= 0) continue;
+
+    const nextBalance = user.creditBalance + refund;
+    const nextSpent = Math.max(0, user.totalCreditsSpent - refund);
+    store.users.set(reservation.userId, {
+      ...user,
+      creditBalance: nextBalance,
+      totalCreditsSpent: nextSpent,
+      updatedAt: nowIso,
+    });
+    refundedCredits += refund;
+    store.ledger.unshift({
+      id: store.ledgerSeq++,
+      userId: reservation.userId,
+      delta: refund,
+      balanceAfter: nextBalance,
+      kind: 'refund',
+      refType: 'reservation_expired',
+      refId: reservation.reservationId,
+      note: reservation.note ? `${reservation.note}（超时自动退回）` : '预占积分超时自动退回',
+      actorUserId: null,
+      createdAt: nowIso,
+    });
+  }
+
+  return Promise.resolve({ reclaimedCount, refundedCredits });
 }
 
 export function chargeMemoryUsage(

@@ -299,12 +299,25 @@ export interface StoredApiKeyRecord extends UserApiKeyItem {
   keyHash: string;
 }
 
+export interface StoredCreditReservation {
+  reservationId: string;
+  userId: string;
+  credits: number;
+  note: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+  settledAtMs: number | null;
+}
+
+export const DEFAULT_RESERVATION_TTL_MS = 30 * 60_000;
+
 export interface MemoryStore {
   readonly config: GatewayConfig;
   readonly users: Map<string, UserRecord>;
   readonly apiKeys: Map<string, StoredApiKeyRecord>;
   readonly models: Map<string, DbModelRecord>;
   readonly ledger: CreditLedgerItem[];
+  readonly reservations: Map<string, StoredCreditReservation>;
   readonly checkins: Map<string, { date: string; streak: number; credits: number }[]>;
   readonly logs: CallLogItem[];
   readonly sensitiveWords: Map<number, StoredSensitiveWordRecord>;

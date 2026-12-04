@@ -6,16 +6,28 @@ import {
   computeTextSimilarity,
   detectDegeneration,
   evaluateRewriteEffectiveness,
+  formatParagraphRanges,
   getHeadRevision,
   hasSpeakerRegression,
   mergeParagraphNumbers,
+  normalizeNonOverlappingRanges,
+  parseParagraphs,
+  spliceParagraphPatches,
+  type ParagraphRange,
   type ScanReport,
 } from '@inkwash/core';
 import { runAndPollInkwashRewriteJob } from '../../../../infra/api/gateway';
-import { commitOnBase, type EngineActionContext, type InkwashActionResult } from './warming';
+import {
+  commitOnBase,
+  commitToSideBranch,
+  type EngineActionContext,
+  type InkwashActionResult,
+} from './warming';
 
 export interface RewriteActionOptions {
   docId?: string;
+  /** Optional contiguous paragraph range for Tier-2 section-level Pass1+Pass2 rewrite. */
+  range?: ParagraphRange;
   force?: boolean;
   linkedTurnId?: string;
   signal?: AbortSignal;
@@ -28,12 +40,40 @@ export async function runRewriteAction(
   ctx.assertEngineAuth();
   const proj = await ctx.resolveProject(options?.docId);
   const head = getHeadRevision(proj);
-  const body = head.content.trim();
+  const fullBody = head.content.trim();
+  const blocks = parseParagraphs(head.content);
   const policy = proj.policy;
   const docId = proj.id;
   const knownEntities = proj.knownEntities;
 
+  const normalizedRange = options?.range
+    ? normalizeNonOverlappingRanges([options.range], blocks.length)[0]!
+    : null;
+  const isSectionRewrite = normalizedRange !== null;
+  const sectionLabel = normalizedRange ? formatParagraphRanges([normalizedRange]) : undefined;
+
+  const targetText = normalizedRange
+    ? blocks
+        .slice(normalizedRange.from - 1, normalizedRange.to)
+        .map((b) => b.text)
+        .join('\n\n')
+    : fullBody;
+  if (targetText.length < 10 || targetText.length > 30000) {
+    throw new Error(
+      `${sectionLabel ?? '正文'}长度须在 10 到 30000 字之间（当前 ${targetText.length} 字）`,
+    );
+  }
+  const prevContext =
+    normalizedRange && normalizedRange.from > 1
+      ? blocks
+          .slice(Math.max(0, normalizedRange.from - 3), normalizedRange.from - 1)
+          .map((b) => b.text)
+          .join('\n\n')
+          .slice(-Math.max(policy.prevContextChars, 300))
+      : '';
+
   if (
+    !isSectionRewrite &&
     !options?.force &&
     head.scanReport?.routing.targetMet &&
     (head.scanReport.routing.problemSpots?.length ?? 0) === 0
@@ -41,9 +81,9 @@ export async function runRewriteAction(
     return {
       ok: true,
       summary:
-        '当前整篇已达标且无残余问题点（如需强行整章改写可传 force=true，或直接调用局部精修）',
+        '当前整篇已达标且无残余问题点（如需强行整章改写可传 force=true，或直接调用局部精修/区段整洗）',
       notes:
-        '整体指标已达标且无单段病灶；如用户仍要求整章重写，请传 force=true 再次调用，或使用 patch_paragraphs / run_inkwash_patch 定点精修用户指定的段落。',
+        '整体指标已达标且无单段病灶；如用户仍要求整章重写，请传 force=true 再次调用，或使用 patch_paragraphs / run_inkwash_patch / run_inkwash_rewrite(range=...) 定点处理。',
       revisionId: null,
     };
   }
@@ -55,8 +95,8 @@ export async function runRewriteAction(
         () =>
           runAndPollInkwashRewriteJob(
             {
-              text: body,
-              prev_context: '',
+              text: targetText,
+              prev_context: prevContext,
               chunk_chars: policy.chunkChars,
               temperature: policy.temperature,
               top_p: policy.topP,
@@ -80,26 +120,36 @@ export async function runRewriteAction(
       );
 
       if (jobState.status !== 'completed' || !jobState.result) {
-        throw new Error(jobState.error ?? '整章精修处理失败，请稍后重试');
+        throw new Error(
+          jobState.error ?? `${isSectionRewrite ? '区段整洗' : '整章精修'}处理失败，请稍后重试`,
+        );
       }
 
       const rw = jobState.result;
-      const rewritten = rw.rewritten_text.trim();
-      const degen = detectDegeneration(body, rewritten);
+      const rewrittenSlice = rw.rewritten_text.trim();
+      const degen = detectDegeneration(targetText, rewrittenSlice);
       if (degen.severe) {
         const msg = `检测到输出退化，已拦截落盘：${degen.issues.map((i) => i.message).join('；')}`;
         return { ok: false, summary: msg, notes: msg, revisionId: null };
       }
 
+      const finalContent = normalizedRange
+        ? spliceParagraphPatches(head.content, [
+            { from: normalizedRange.from, to: normalizedRange.to, newText: rewrittenSlice },
+          ]).content
+        : rewrittenSlice;
+      const outBlocks = parseParagraphs(finalContent);
+
       const sim =
         typeof rw.char_similarity === 'number'
           ? rw.char_similarity
-          : computeTextSimilarity(body, rewritten);
+          : computeTextSimilarity(targetText, rewrittenSlice);
       const spRegressed = hasSpeakerRegression(
         rw.jev_before?.speaker_error_prob,
         rw.jev_after?.speaker_error_prob,
       );
-      const fidelityDiff = computeFidelityDiff(body, rewritten, knownEntities);
+      // Always compute fidelity diff against full chapter so knownEntities coverage is complete.
+      const fidelityDiff = computeFidelityDiff(head.content, finalContent, knownEntities);
       const effectiveness = evaluateRewriteEffectiveness({
         jevBefore: rw.jev_before ?? null,
         jevAfter: rw.jev_after ?? null,
@@ -109,10 +159,11 @@ export async function runRewriteAction(
       });
 
       const warnings: string[] = [];
-      const drift = Math.abs(rewritten.length - body.length) / Math.max(1, body.length);
+      const drift =
+        Math.abs(rewrittenSlice.length - targetText.length) / Math.max(1, targetText.length);
       if (drift > policy.maxLengthDriftRatio) {
         warnings.push(
-          `篇幅变化 ${(drift * 100).toFixed(1)}%（${body.length}→${rewritten.length}字）`,
+          `篇幅变化 ${(drift * 100).toFixed(1)}%（${targetText.length}→${rewrittenSlice.length}字）`,
         );
       }
       if (spRegressed) {
@@ -121,7 +172,8 @@ export async function runRewriteAction(
         );
       }
 
-      const alignedAfter = rw.jev_after ? alignScanResponse(rewritten, rw.jev_after) : null;
+      const alignedAfter =
+        !isSectionRewrite && rw.jev_after ? alignScanResponse(finalContent, rw.jev_after) : null;
       const residualHotspots = alignedAfter
         ? alignedAfter.windows.filter((w) => w.aiProb >= policy.skipThresholdWindowMax)
         : [];
@@ -129,24 +181,6 @@ export async function runRewriteAction(
         residualHotspots.flatMap((w) => w.paragraphs),
       );
       const speakerHotspots = spRegressed && alignedAfter ? alignedAfter.speakerHotspots : [];
-
-      if (!effectiveness.effective && policy.rejectIneffectiveRewrite) {
-        warnings.unshift(effectiveness.reason);
-        const notes = buildRewriteFeedbackNotes({
-          action: 'ineffective',
-          jevBefore: rw.jev_before,
-          jevAfter: rw.jev_after,
-          inChars: body.length,
-          outChars: rewritten.length,
-          warnings,
-          speakerHotspots,
-          residualHotspots,
-          residualThreshold: policy.skipThresholdWindowMax,
-          suggestedPatchSegments,
-          fidelityDiff,
-        });
-        return { ok: false, summary: effectiveness.reason, notes, revisionId: null };
-      }
 
       const afterScanReport: ScanReport | null = alignedAfter
         ? {
@@ -169,12 +203,65 @@ export async function runRewriteAction(
           }
         : null;
 
+      // Preserve ineffective rewrites on a dedicated side branch (`引擎候选`) instead of discarding
+      // paid GPU work or advancing HEAD prematurely.
+      if (!effectiveness.effective && policy.rejectIneffectiveRewrite) {
+        warnings.unshift(effectiveness.reason);
+        const candOut: { id: string | null; branchName?: string } = { id: null };
+        await ctx.mutateDocument(docId, (latest) => {
+          const side = commitToSideBranch(
+            latest,
+            head.id,
+            {
+              content: finalContent,
+              actor: 'engine-rewrite',
+              message: `${isSectionRewrite ? `区段整洗候选 ${sectionLabel}` : '整章精修候选'} (${rw.jev_before?.segment_ai_prob?.toFixed(2) ?? '?'} → ${rw.jev_after?.segment_ai_prob?.toFixed(2) ?? '?'})`,
+              linkedTurnId: options?.linkedTurnId ?? null,
+              scanReport: afterScanReport,
+              fidelityDiff,
+              warnings: [...warnings, ...fidelityDiff.summaryLines],
+            },
+            { prefix: '引擎候选', maxBranches: 3 },
+          );
+          candOut.id = side.revisionId;
+          candOut.branchName = side.branchName;
+          return side.project;
+        });
+        const notes = buildRewriteFeedbackNotes({
+          action: 'ineffective',
+          jevBefore: rw.jev_before,
+          jevAfter: rw.jev_after,
+          inChars: targetText.length,
+          outChars: rewrittenSlice.length,
+          inParagraphs: blocks.length,
+          outParagraphs: outBlocks.length,
+          candidateBranch: candOut.branchName,
+          sectionLabel,
+          warnings,
+          speakerHotspots,
+          residualHotspots,
+          residualThreshold: policy.skipThresholdWindowMax,
+          suggestedPatchSegments,
+          fidelityDiff,
+        });
+        const summary = candOut.branchName
+          ? `精修降幅未达预期，已保存至候选分支「${candOut.branchName}」（当前正文未变）`
+          : effectiveness.reason;
+        return {
+          ok: false,
+          summary,
+          notes,
+          revisionId: candOut.id,
+          ...(candOut.branchName ? { candidateBranch: candOut.branchName } : {}),
+        };
+      }
+
       const out: { id: string | null; fork?: string } = { id: null };
       const ok = await ctx.mutateDocument(docId, (latest) => {
         const c = commitOnBase(latest, head.id, {
-          content: rewritten,
+          content: finalContent,
           actor: 'engine-rewrite',
-          message: `整章精修 (${rw.jev_before?.segment_ai_prob?.toFixed(2) ?? '?'} → ${rw.jev_after?.segment_ai_prob?.toFixed(2) ?? '?'})`,
+          message: `${isSectionRewrite ? `区段整洗 ${sectionLabel}` : '整章精修'} (${rw.jev_before?.segment_ai_prob?.toFixed(2) ?? '?'} → ${rw.jev_after?.segment_ai_prob?.toFixed(2) ?? '?'})`,
           linkedTurnId: options?.linkedTurnId ?? null,
           scanReport: afterScanReport,
           fidelityDiff,
@@ -189,7 +276,7 @@ export async function runRewriteAction(
       if (!ok || !committedId) {
         return {
           ok: false,
-          summary: '整章精修结果保存失败',
+          summary: `${isSectionRewrite ? '区段整洗' : '整章精修'}结果保存失败`,
           notes: '结果未能写入本地版本库。',
           revisionId: null,
         };
@@ -203,8 +290,11 @@ export async function runRewriteAction(
         action: 'rewritten',
         jevBefore: rw.jev_before,
         jevAfter: rw.jev_after,
-        inChars: body.length,
-        outChars: rewritten.length,
+        inChars: targetText.length,
+        outChars: rewrittenSlice.length,
+        inParagraphs: blocks.length,
+        outParagraphs: outBlocks.length,
+        sectionLabel,
         nChunks: rw.n_chunks,
         pass1Retried: rw.pass1_retried_chunks,
         surgicalPatched: rw.surgical_patched_blocks,
@@ -222,15 +312,19 @@ export async function runRewriteAction(
         effectiveness.grade === 'improved_with_fidelity_warnings'
           ? '含重点保真提示，请局部核查'
           : effectiveness.grade;
+      const actionTitle = isSectionRewrite ? `区段整洗 ${sectionLabel}` : '整章精修';
+      const sectionPostNote = isSectionRewrite
+        ? '\n注：区段整洗仅重构了目标区间、其余绿段逐字未动，建议补一次 scan_article 核对拼回后的全章与接缝指标。'
+        : '';
 
       return {
         ok: true,
         summary: forkedBranch
-          ? `整章精修完成 → 已存入分支「${forkedBranch}」(${summarySuffix})`
-          : `整章精修完成 (${summarySuffix})`,
+          ? `${actionTitle}完成 → 已存入分支「${forkedBranch}」(${summarySuffix})`
+          : `${actionTitle}完成 (${summarySuffix})`,
         notes: forkedBranch
-          ? `${notes}\n注意：改写期间正文已有新版本，结果已保存到分支「${forkedBranch}」，当前正文未改变。`
-          : notes,
+          ? `${notes}${sectionPostNote}\n注意：改写期间正文已有新版本，结果已保存到分支「${forkedBranch}」，当前正文未改变。`
+          : `${notes}${sectionPostNote}`,
         revisionId: committedId,
         ...(forkedBranch ? { forkedBranch } : {}),
       };

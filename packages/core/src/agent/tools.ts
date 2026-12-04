@@ -6,19 +6,46 @@ export function getAgentToolSpecs(inkwashMode: InkwashMode): LlmToolSpec[] {
     {
       name: 'get_article_state',
       description:
-        '按 1-based 段号范围读取当前工作稿正文（带 [P1]..[Pn] 编号）及当前体检摘要。建议优先按需读取问题段落及前后 2 段上下文以节省 Token。',
+        '按段号、离散段列表或关键词检索读取正文（带 [P1]..[Pn] 编号）。超过 30 段的长章在未传筛选参数时默认只返回精简目录（段号+红绿分+首14字）以节省 Token；支持 source="pre_engine" 按需检索改写前原稿核对事实，无需通读全文。',
       parameters: {
         type: 'object',
         properties: {
           fromParagraph: {
             type: 'integer',
             minimum: 1,
-            description: '起始段号（1-based，省略则从第 1 段开始）',
+            description: '连续区间起始段号（1-based）',
           },
           toParagraph: {
             type: 'integer',
             minimum: 1,
-            description: '结束段号（1-based，省略则读至末尾）',
+            description: '连续区间结束段号（1-based）',
+          },
+          paragraphs: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 30,
+            items: { type: 'integer', minimum: 1 },
+            description: '离散 1-based 段号列表（如 [12, 39, 55]），适合一次精准查看多处告警段',
+          },
+          queries: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 8,
+            items: { type: 'string', minLength: 1, maxLength: 80 },
+            description: '按关键词/短语检索命中段落（配合 contextParagraphs 自动带出上下文）',
+          },
+          contextParagraphs: {
+            type: 'integer',
+            minimum: 0,
+            maximum: 2,
+            description:
+              '搭配 queries 或 paragraphs 使用：每处命中前后额外带出的邻段数（0..2，queries 默认 1）',
+          },
+          source: {
+            type: 'string',
+            enum: ['current', 'pre_engine'],
+            description:
+              '读取来源：默认 current（当前工作稿）；传 pre_engine 可按关键词/段号核对最近一次引擎改写前的原稿事实',
           },
         },
         additionalProperties: false,
@@ -183,15 +210,26 @@ export function getAgentToolSpecs(inkwashMode: InkwashMode): LlmToolSpec[] {
       {
         name: 'run_inkwash_rewrite',
         description:
-          '调用去味引擎执行整章去 AI 味与局部精修，自动执行本地退化/无效/保真差分雷达验收，通过后创建新版本并记录保真告警与残余热点。',
+          '调用去味引擎执行「区段整洗（传 range，推荐 400–3000 字连续红区，其余绿段逐字不动）」或「整章去味（省略 range）」，自动运行 Pass 1 + 多轮滑窗 Pass 2 与本地保真差分雷达；若降幅未达预期将保存至候选分支供作者对比而不覆盖当前工作稿。',
         parameters: {
           type: 'object',
           properties: {
+            range: {
+              type: 'object',
+              required: ['from'],
+              properties: {
+                from: { type: 'integer', minimum: 1, description: '区段整洗起始段号（1-based）' },
+                to: { type: 'integer', minimum: 1, description: '区段整洗结束段号（1-based）' },
+              },
+              additionalProperties: false,
+              description:
+                '可选：指定连续段落区间执行「区段整洗」（约 400–3000 字，走完整两阶段滑窗且不触碰区间外绿段，选区内同样可用）；省略则执行整章精修（单轮最多 1 次）。',
+            },
             force: {
               type: 'boolean',
               description: '是否跳过前置阈值门控强制改写（默认 false）',
             },
-            reason: { type: 'string', description: '触发整章去味的原因说明' },
+            reason: { type: 'string', description: '触发去味的原因说明' },
           },
           additionalProperties: false,
         },

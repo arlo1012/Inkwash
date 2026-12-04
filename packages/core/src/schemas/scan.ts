@@ -227,22 +227,47 @@ export const ScanReportSchema = z.object({
 export type ScanReport = z.infer<typeof ScanReportSchema>;
 
 export const FidelityDiffSchema = z.object({
-  missingEntities: z.array(z.object({ name: z.string(), before: z.number(), after: z.number() })),
+  missingEntities: z.array(
+    z.object({
+      name: z.string(),
+      before: z.number(),
+      after: z.number(),
+      origParagraph: z.number().int().optional(),
+      origSnippet: z.string().optional(),
+    }),
+  ),
   droppedEntities: z.array(z.object({ name: z.string(), before: z.number(), after: z.number() })),
-  missingNumbers: z.array(z.object({ token: z.string(), before: z.number() })),
+  missingNumbers: z.array(
+    z.object({
+      token: z.string(),
+      before: z.number(),
+      origParagraph: z.number().int().optional(),
+      origSnippet: z.string().optional(),
+    }),
+  ),
   timeShift: z
     .object({
       dropped: z.array(z.string()),
       added: z.array(z.string()),
+      droppedDetails: z
+        .array(z.object({ token: z.string(), origParagraph: z.number().int() }))
+        .optional(),
+      addedDetails: z
+        .array(z.object({ token: z.string(), paragraph: z.number().int() }))
+        .optional(),
     })
     .nullable(),
   pronounLeak: z
     .object({
       count: z.number().int(),
       snippets: z.array(z.string()),
+      locations: z.array(z.object({ paragraph: z.number().int(), snippet: z.string() })).optional(),
     })
     .nullable(),
   injectedCoarse: z.array(z.string()),
+  injectedCoarseLocations: z
+    .array(z.object({ term: z.string(), paragraph: z.number().int(), snippet: z.string() }))
+    .optional(),
   paragraphCollapse: z
     .object({
       origLines: z.number().int(),
@@ -250,6 +275,7 @@ export const FidelityDiffSchema = z.object({
       maxOrigLine: z.number().int(),
       maxOutLine: z.number().int(),
       maxOutCommas: z.number().int(),
+      paragraphs: z.array(z.number().int()).optional(),
     })
     .nullable(),
   dialogueShift: z
@@ -268,6 +294,15 @@ export const FidelityDiffSchema = z.object({
   quoteStructureBreak: z
     .object({
       reason: z.string(),
+      issues: z
+        .array(
+          z.object({
+            paragraph: z.number().int(),
+            reason: z.string(),
+            snippet: z.string(),
+          }),
+        )
+        .optional(),
     })
     .nullable()
     .optional(),
@@ -276,6 +311,7 @@ export const FidelityDiffSchema = z.object({
       before: z.number().int(),
       after: z.number().int(),
       terms: z.array(z.string()),
+      paragraphs: z.array(z.number().int()).optional(),
     })
     .nullable()
     .optional(),
@@ -285,6 +321,8 @@ export const FidelityDiffSchema = z.object({
         noun: z.string(),
         before: z.string(),
         after: z.string(),
+        paragraph: z.number().int().optional(),
+        snippet: z.string().optional(),
       }),
     )
     .optional(),

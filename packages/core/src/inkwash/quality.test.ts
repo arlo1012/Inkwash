@@ -9,13 +9,18 @@ import {
   detectAiOriginalRevert,
   detectDegeneration,
   evaluateRewriteEffectiveness,
+  formatDiscreteParagraphs,
+  formatParagraphToc,
   GatewaySurgicalBatchRequestSchema,
   GatewaySurgicalRequestSchema,
   hasSpeakerRegression,
   migrateLegacyPolicyDefaults,
   resetPolicyToRecommended,
+  resolveSnippetEditLocations,
+  searchParagraphs,
   spliceParagraphPatches,
 } from '../index.js';
+import quotePairingFixtures from './quote-pairing.fixtures.json' with { type: 'json' };
 
 describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
   it('routes all-green target to keep when segment < 0.08 and max window < 0.18', () => {
@@ -337,7 +342,13 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
     const badFid = computeFidelityDiff(orig3rd, bad3rd, ['林晚舟', '周掌柜']);
     expect(badFid.quoteStructureBreak?.reason).toContain('未闭合');
     expect(badFid.pauseTicSpike?.after).toBe(3);
-    expect(badFid.locativeShift).toEqual([{ noun: '抽屉', before: 'IN', after: 'ON' }]);
+    expect(badFid.locativeShift).toHaveLength(1);
+    expect(badFid.locativeShift?.[0]).toMatchObject({
+      noun: '抽屉',
+      before: 'IN',
+      after: 'ON',
+      paragraph: 1,
+    });
     const badEff = evaluateRewriteEffectiveness({
       jevBefore: { chars: 500, segment_ai_prob: 0.9 },
       jevAfter: { chars: 500, segment_ai_prob: 0.05 },
@@ -489,5 +500,111 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
         source_reference: 'a'.repeat(4001),
       }),
     ).toThrow();
+  });
+
+  it('matches all shared quote-pairing fixtures with exact paragraph coordinates', () => {
+    expect(quotePairingFixtures.length).toBeGreaterThanOrEqual(8);
+    for (const fixture of quotePairingFixtures) {
+      const diff = computeFidelityDiff(fixture.orig, fixture.out);
+      expect(Boolean(diff.quoteStructureBreak), fixture.name).toBe(fixture.expectNewQuoteBreak);
+      const actualParas = [
+        ...new Set((diff.quoteStructureBreak?.issues ?? []).map((issue) => issue.paragraph)),
+      ].sort((a, b) => a - b);
+      expect(actualParas, fixture.name).toEqual(fixture.expectIssueParagraphs);
+      if (fixture.expectNewQuoteBreak) {
+        for (const p of fixture.expectIssueParagraphs) {
+          expect(diff.quoteStructureBreak?.reason, fixture.name).toContain(`[P${p}]`);
+        }
+      }
+    }
+  });
+
+  it('auto-relocates shifted text-anchored snippets safely while enforcing length, scope, and overlap guards', () => {
+    const chapter = Array.from({ length: 12 }, (_, idx) => {
+      if (idx === 3) return '第4段：老人斑的脸。“何婆揉着惨白色的裂口子。”';
+      if (idx === 9)
+        return '第10段：就能解决。“可那两个盯梢的船工正倚在巷口的石敢当旁。”其中一人抬眼。';
+      return `第${idx + 1}段：码头的雾气慢慢散开，渡船停靠在木桩旁。`;
+    }).join('\n\n');
+
+    // Out-of-range hint (P18 on 12-para doc) + shifted hint (P7 -> P4) both auto-relocate because nonPunct >= 8
+    const applied = applySnippetEdits(chapter, [
+      { paragraph: 7, oldText: '老人斑的脸。“何婆揉着', newText: '老人斑的脸。何婆揉着' },
+      { paragraph: 7, oldText: '惨白色的裂口子。”', newText: '惨白色的裂口子。' },
+      {
+        paragraph: 18,
+        oldText: '就能解决。“可那两个盯梢的船工正倚在巷口的石敢当旁。”其中一人',
+        newText: '就能解决。可那两个盯梢的船工正倚在巷口的石敢当旁。其中一人',
+      },
+    ]);
+    expect(applied.appliedCount).toBe(3);
+    expect(applied.touchedParagraphs).toEqual([4, 10]);
+    expect(applied.relocations).toEqual([
+      { index: 0, from: 7, to: 4 },
+      { index: 1, from: 7, to: 4 },
+      { index: 2, from: 18, to: 10 },
+    ]);
+    expect(applied.content).toContain('老人斑的脸。何婆揉着惨白色的裂口子。');
+    expect(applied.content).toContain(
+      '就能解决。可那两个盯梢的船工正倚在巷口的石敢当旁。其中一人抬眼。',
+    );
+
+    // Short (<4 non-punct chars) snippet MUST NOT relocate across paragraphs
+    const shortRes = resolveSnippetEditLocations(chapter, [
+      { paragraph: 1, oldText: '老人斑', newText: '皱纹' },
+    ]);
+    expect(shortRes.ok).toBe(false);
+    expect(shortRes.errorMessage).toContain('有效字符不足 4 字');
+
+    // Scoped edits NEVER relocate outside allowedParagraphs
+    const scopedRes = resolveSnippetEditLocations(
+      chapter,
+      [{ paragraph: 2, oldText: '老人斑的脸。“何婆揉着', newText: '老人斑的脸。何婆揉着' }],
+      { allowedParagraphs: [1, 2, 3] },
+    );
+    expect(scopedRes.ok).toBe(false);
+    expect(scopedRes.errorMessage).not.toContain('P4');
+
+    // Overlapping edits in the same paragraph are rejected cleanly
+    expect(() =>
+      applySnippetEdits(chapter, [
+        { paragraph: 4, oldText: '老人斑的脸。“何婆', newText: '老人斑的脸。何婆' },
+        { paragraph: 4, oldText: '“何婆揉着惨白色', newText: '何婆揉着惨白色' },
+      ]),
+    ).toThrow(/重叠/);
+
+    // Fuzzy candidate diagnostic when text slightly drifted
+    const fuzzyRes = resolveSnippetEditLocations(chapter, [
+      { paragraph: 1, oldText: '可那两个盯梢的船工正倚在巷口石敢当旁', newText: '替换' },
+    ]);
+    expect(fuzzyRes.ok).toBe(false);
+    expect(fuzzyRes.errorMessage).toContain('P10');
+  });
+
+  it('supports TOC overview, keyword search, and discrete paragraph reading', () => {
+    const chapter = [
+      '第一段：林晚舟提着药箱来到城南码头。',
+      '第二段：雨势渐大，石板路泛着水光。',
+      '第三段：周掌柜压低声音提醒她留意船工。',
+      '第四段：码头尽头的灯笼摇晃不止。',
+    ].join('\n\n');
+
+    const toc = formatParagraphToc(chapter);
+    expect(toc.totalParagraphs).toBe(4);
+    expect(toc.formatted).toContain('[P1]');
+    expect(toc.formatted).toContain('[P4]');
+
+    const found = searchParagraphs(chapter, ['船工'], 1);
+    expect(found.hitNumbers).toEqual([3]);
+    expect(found.shownNumbers).toEqual([2, 3, 4]);
+    expect(found.formatted).toContain('[P2]');
+    expect(found.formatted).toContain('[P3]');
+    expect(found.formatted).toContain('[P4]');
+
+    const discrete = formatDiscreteParagraphs(chapter, [1, 4]);
+    expect(discrete.shownNumbers).toEqual([1, 4]);
+    expect(discrete.formatted).toContain('[P1]');
+    expect(discrete.formatted).toContain('[P4]');
+    expect(discrete.formatted).not.toContain('[P2]');
   });
 });

@@ -99,6 +99,20 @@ export async function runMigrationsAndSeed(pool: Pool, config: GatewayConfig): P
     `);
 
     await client.query(`
+      CREATE TABLE IF NOT EXISTS credit_reservations (
+        reservation_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        credits INTEGER NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        expires_at TIMESTAMPTZ NOT NULL,
+        settled_at TIMESTAMPTZ
+      );
+      CREATE INDEX IF NOT EXISTS idx_credit_reservations_open_expires
+        ON credit_reservations(expires_at) WHERE settled_at IS NULL;
+    `);
+
+    await client.query(`
       CREATE TABLE IF NOT EXISTS daily_checkins (
         id BIGSERIAL PRIMARY KEY,
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

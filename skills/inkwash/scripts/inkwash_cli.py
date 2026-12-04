@@ -524,13 +524,51 @@ def splice_paragraph_patches(
     }
 
 
+_NON_PUNCT_STRIP_RE = re.compile(r"[\s\W_]+", re.UNICODE)
+
+
+def _count_non_punct_chars(text: str) -> int:
+    return len(_NON_PUNCT_STRIP_RE.sub("", text or ""))
+
+
+def _snippet_preview(text: str, max_len: int = 36) -> str:
+    return f"{text[:max_len]}…" if len(text) > max_len else text
+
+
+def _find_best_fuzzy_snippet(para_text: str, query: str) -> tuple[float, str]:
+    clean_q = re.sub(r"\s+", "", query)
+    clean_p = re.sub(r"\s+", "", para_text)
+    if not clean_q or not clean_p:
+        return 0.0, _snippet_preview(para_text, 44)
+    if len(clean_p) <= len(clean_q) + 12:
+        return compute_text_similarity(clean_p, clean_q), _snippet_preview(para_text, 48)
+    win_len = min(len(para_text), max(len(query) + 12, 24))
+    step = max(4, win_len // 4)
+    best_score = -1.0
+    best_start = 0
+    start = 0
+    while start < len(para_text):
+        sub = para_text[start : start + win_len]
+        score = compute_text_similarity(sub, query)
+        if score > best_score:
+            best_score = score
+            best_start = start
+        if start + win_len >= len(para_text):
+            break
+        start += step
+    lead = "…" if best_start > 0 else ""
+    tail = "…" if best_start + win_len < len(para_text) else ""
+    core = re.sub(r"\s+", " ", para_text[best_start : best_start + win_len]).strip()
+    return max(0.0, best_score), f"{lead}{core}{tail}"
+
+
 def apply_snippet_edits(
     original_content: str, edits: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    """Apply exact unique substring replacements inside targeted paragraphs.
+    """Apply exact unique substring replacements against a single immutable paragraph snapshot.
 
-    No rigid character cap is imposed so multi-clause factual fixes are never blocked;
-    every untouched character and untouched paragraph stays byte-for-byte identical.
+    Treats `paragraph` as a hint: when shifted after chapter rewrites (even out-of-range),
+    safely auto-relocates if `oldText` uniquely matches in the chapter and meets length/proximity gates.
     """
     normalized_content = original_content.replace("\r\n", "\n")
     blocks = parse_paragraphs(normalized_content)
@@ -539,43 +577,121 @@ def apply_snippet_edits(
     if not edits:
         raise ValueError("edits 不能为空。")
 
-    grouped: dict[int, list[tuple[str, str]]] = {}
-    for raw in edits:
+    resolved_by_para: dict[int, list[dict[str, Any]]] = {}
+    relocations: list[dict[str, int]] = []
+    failures: list[str] = []
+
+    for idx, raw in enumerate(edits):
         if not isinstance(raw, dict):
             raise ValueError("每条 edit 必须为 JSON 对象。")
-        p_num = int(raw["paragraph"])
-        if p_num < 1 or p_num > len(blocks):
-            raise ValueError(f"局部替换段落越界：第 {p_num} 段（当前全文共 {len(blocks)} 段）")
+        hint = int(raw["paragraph"])
         old_text = raw.get("oldText") if "oldText" in raw else raw.get("old_text")
         new_text = raw.get("newText") if "newText" in raw else raw.get("new_text")
         if not isinstance(old_text, str) or not old_text:
-            raise ValueError(f"第 {p_num} 段的 oldText 不能为空。")
+            failures.append(f"第 {hint} 段的 oldText 不能为空。")
+            continue
         if not isinstance(new_text, str):
-            raise ValueError(f"第 {p_num} 段的 newText 必须为字符串。")
-        grouped.setdefault(p_num, []).append((old_text, new_text))
+            failures.append(f"第 {hint} 段的 newText 必须为字符串。")
+            continue
+
+        preview = _snippet_preview(old_text)
+        if 1 <= hint <= len(blocks):
+            para_text = blocks[hint - 1]["text"]
+            first_idx = para_text.find(old_text)
+            if first_idx >= 0:
+                if para_text.find(old_text, first_idx + 1) >= 0:
+                    failures.append(
+                        f"第 {hint} 段存在多处匹配片段：「{preview}」，请在 oldText 中补充前后 2-6 字上下文以确保唯一命中。"
+                    )
+                    continue
+                resolved_by_para.setdefault(hint, []).append(
+                    {
+                        "index": idx,
+                        "start": first_idx,
+                        "end": first_idx + len(old_text),
+                        "old_text": old_text,
+                        "new_text": new_text,
+                    }
+                )
+                continue
+
+        # Cross-paragraph text-anchored fallback
+        non_punct = _count_non_punct_chars(old_text)
+        hits: list[tuple[int, int, bool]] = []
+        for b in blocks:
+            pos = b["text"].find(old_text)
+            if pos >= 0:
+                second = b["text"].find(old_text, pos + 1)
+                hits.append((b["number"], pos, second >= 0))
+
+        if len(hits) == 1 and not hits[0][2]:
+            hit_p, hit_start, _ = hits[0]
+            if non_punct < 4:
+                failures.append(
+                    f"第 {hint} 段未找到精确匹配「{preview}」；虽在 P{hit_p} 出现，但有效字符不足 4 字未自动跨段定位，请显式指定 paragraph={hit_p} 并补充上下文。"
+                )
+                continue
+            max_dist = max(3, math.ceil(len(blocks) * 0.08))
+            if non_punct >= 8 or abs(hit_p - hint) <= max_dist:
+                resolved_by_para.setdefault(hit_p, []).append(
+                    {
+                        "index": idx,
+                        "start": hit_start,
+                        "end": hit_start + len(old_text),
+                        "old_text": old_text,
+                        "new_text": new_text,
+                    }
+                )
+                relocations.append({"index": idx, "from": hint, "to": hit_p})
+                continue
+            failures.append(
+                f"第 {hint} 段未找到精确匹配「{preview}」；仅在 P{hit_p} 出现，但有效字符({non_punct})<8 且距原指 P{hint} 较远，请核对后直接传 paragraph={hit_p}。"
+            )
+            continue
+
+        if hits:
+            hit_desc = "、".join(f"P{p}{'(多处)' if multi else ''}" for p, _, multi in hits[:6])
+            failures.append(
+                f"第 {hint} 段未找到精确匹配「{preview}」，但在 {hit_desc} 命中多处，请补充前后 2-6 字上下文并指定准确段号。"
+            )
+            continue
+
+        # Fuzzy candidate hint
+        fuzzy = sorted(
+            ((_find_best_fuzzy_snippet(b["text"], old_text), b["number"]) for b in blocks),
+            key=lambda x: x[0][0],
+            reverse=True,
+        )
+        top_fuzzy = [(p, snip) for (sc, snip), p in fuzzy[:2] if sc >= 0.25]
+        if top_fuzzy:
+            cand_txt = "；".join(f"P{p}「{snip}」" for p, snip in top_fuzzy)
+            failures.append(
+                f"第 {hint} 段未找到精确匹配「{preview}」（全文共 {len(blocks)} 段）。最相近候选：{cand_txt}。"
+            )
+        else:
+            failures.append(
+                f"第 {hint} 段未找到精确匹配片段：「{preview}」（当前全文共 {len(blocks)} 段），请核对原文后重试。"
+            )
+
+    if failures:
+        raise ValueError("；".join(failures))
 
     patches: list[dict[str, Any]] = []
     touched_paragraphs: list[int] = []
     max_change_ratio = 0.0
     applied_count = 0
 
-    for p_num in sorted(grouped.keys()):
+    for p_num in sorted(resolved_by_para.keys()):
         orig_text = blocks[p_num - 1]["text"]
+        para_edits = sorted(resolved_by_para[p_num], key=lambda e: (e["start"], e["end"]))
+        for prev, curr in zip(para_edits, para_edits[1:]):
+            if curr["start"] < prev["end"]:
+                raise ValueError(
+                    f"第 {p_num} 段存在重叠替换区间：「{_snippet_preview(prev['old_text'], 20)}」与「{_snippet_preview(curr['old_text'], 20)}」，请合并为单条替换。"
+                )
         cur_text = orig_text
-        for old_text, new_text in grouped[p_num]:
-            first_idx = cur_text.find(old_text)
-            if first_idx < 0:
-                preview = old_text[:40]
-                raise ValueError(
-                    f"第 {p_num} 段未找到精确匹配片段：「{preview}」，请核对当前原文后重试。"
-                )
-            second_idx = cur_text.find(old_text, first_idx + max(1, len(old_text)))
-            if second_idx >= 0:
-                preview = old_text[:40]
-                raise ValueError(
-                    f"第 {p_num} 段存在多处匹配片段：「{preview}」，请在 oldText 中补充前后 2-6 字上下文以确保唯一命中。"
-                )
-            cur_text = cur_text[:first_idx] + new_text + cur_text[first_idx + len(old_text) :]
+        for item in reversed(para_edits):
+            cur_text = cur_text[: item["start"]] + item["new_text"] + cur_text[item["end"] :]
             applied_count += 1
         if not cur_text.strip():
             raise ValueError(f"第 {p_num} 段替换后变为空段，已拒绝执行。")
@@ -592,6 +708,7 @@ def apply_snippet_edits(
             "edited_ranges": [],
             "applied_count": applied_count,
             "max_paragraph_change_ratio": 0.0,
+            "relocations": relocations,
         }
 
     spliced = splice_paragraph_patches(original_content, patches)
@@ -601,6 +718,7 @@ def apply_snippet_edits(
         "edited_ranges": spliced["patched_ranges"],
         "applied_count": applied_count,
         "max_paragraph_change_ratio": round(max_change_ratio, 4),
+        "relocations": relocations,
     }
 
 
@@ -1094,23 +1212,135 @@ def _strip_for_narration(value: str) -> str:
     return s
 
 
-def _check_quote_pairing(text: str) -> tuple[bool, str]:
-    depth = 0
-    for ch in text:
-        if ch == "“":
-            if depth != 0:
-                return False, "中文左双引号嵌套未闭合"
-            depth = 1
-        elif ch == "”":
-            if depth != 1:
-                return False, "中文右双引号出现在左双引号之前或重复闭合"
-            depth = 0
-    if depth != 0:
-        return False, f"中文双引号未闭合(“={text.count('“')} vs ”={text.count('”')})"
-    straight = text.count('"')
-    if straight % 2 != 0:
-        return False, f"英文直双引号数量为奇数({straight})"
-    return True, "ok"
+def _excerpt_around(text: str, idx: int, before: int = 10, after: int = 14) -> str:
+    start = max(0, idx - before)
+    end = min(len(text), idx + after)
+    core = re.sub(r"\s+", " ", text[start:end]).strip()
+    prefix = "…" if start > 0 else ""
+    suffix = "…" if end < len(text) else ""
+    return f"{prefix}{core}{suffix}"
+
+
+def _scan_paired_quote_kind(
+    blocks: list[dict[str, Any]], open_ch: str, close_ch: str, label: str
+) -> list[dict[str, Any]]:
+    issues: list[dict[str, Any]] = []
+    for idx, block in enumerate(blocks):
+        text = block["text"]
+        depth = 0
+        open_pos = -1
+        reported_in_para = False
+        for pos, ch in enumerate(text):
+            if ch == open_ch:
+                if depth != 0:
+                    issues.append(
+                        {
+                            "paragraph": block["number"],
+                            "reason": f"{label}左引号嵌套未闭合",
+                            "snippet": _excerpt_around(text, pos),
+                        }
+                    )
+                    reported_in_para = True
+                    open_pos = pos
+                    depth = 1
+                else:
+                    depth = 1
+                    open_pos = pos
+            elif ch == close_ch:
+                if depth != 1:
+                    issues.append(
+                        {
+                            "paragraph": block["number"],
+                            "reason": f"{label}右引号多余或出现在左引号前",
+                            "snippet": _excerpt_around(text, pos),
+                        }
+                    )
+                    reported_in_para = True
+                    depth = 0
+                    open_pos = -1
+                else:
+                    depth = 0
+                    open_pos = -1
+        if depth != 0 and not reported_in_para:
+            next_block = blocks[idx + 1] if idx + 1 < len(blocks) else None
+            valid_continuation = text.startswith(open_ch) and bool(
+                next_block and next_block["text"].startswith(open_ch)
+            )
+            if not valid_continuation:
+                issues.append(
+                    {
+                        "paragraph": block["number"],
+                        "reason": f"{label}未闭合",
+                        "snippet": _excerpt_around(
+                            text, open_pos if open_pos >= 0 else max(0, len(text) - 12)
+                        ),
+                    }
+                )
+    return issues
+
+
+def find_quote_pairing_issues(text: str, max_issues: int = 8) -> list[dict[str, Any]]:
+    """Paragraph-aware quote pairing checker aligned with @inkwash/core & modal_deploy."""
+    blocks = parse_paragraphs(text)
+    if not blocks:
+        return []
+    all_issues: list[dict[str, Any]] = [
+        *_scan_paired_quote_kind(blocks, "“", "”", "中文双引号"),
+        *_scan_paired_quote_kind(blocks, "「", "」", "直角引号"),
+    ]
+    for block in blocks:
+        straight = block["text"].count('"')
+        if straight % 2 != 0:
+            pos = block["text"].find('"')
+            all_issues.append(
+                {
+                    "paragraph": block["number"],
+                    "reason": f"英文直双引号数量为奇数({straight})",
+                    "snippet": _excerpt_around(block["text"], pos if pos >= 0 else 0),
+                }
+            )
+    all_issues.sort(key=lambda item: item["paragraph"])
+    seen: set[tuple[int, str]] = set()
+    deduped: list[dict[str, Any]] = []
+    for item in all_issues:
+        key = (item["paragraph"], item["reason"])
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(item)
+        if len(deduped) >= max_issues:
+            break
+    return deduped
+
+
+def _detect_quote_structure_break(orig: str, out: str) -> dict[str, Any] | None:
+    out_issues = find_quote_pairing_issues(out, max_issues=16)
+    if not out_issues:
+        return None
+    orig_issues = find_quote_pairing_issues(orig, max_issues=32)
+    new_issues = out_issues
+    if orig_issues:
+        orig_snippets = {item["snippet"] for item in orig_issues}
+        reason_budget = Counter(item["reason"] for item in orig_issues)
+        filtered: list[dict[str, Any]] = []
+        for item in out_issues:
+            if item["snippet"] in orig_snippets:
+                if reason_budget[item["reason"]] > 0:
+                    reason_budget[item["reason"]] -= 1
+                continue
+            if reason_budget[item["reason"]] > 0:
+                reason_budget[item["reason"]] -= 1
+                continue
+            filtered.append(item)
+        new_issues = filtered
+    if not new_issues:
+        return None
+    top = new_issues[:8]
+    formatted = "；".join(
+        f"[P{item['paragraph']}] {item['reason']}「{item['snippet']}」" for item in top
+    )
+    suffix = f"（共 {len(new_issues)} 处）" if len(new_issues) > len(top) else ""
+    return {"reason": f"{formatted}{suffix}", "issues": top}
 
 
 def _loc_pole(loc: str) -> str:
@@ -1250,18 +1480,25 @@ def compute_fidelity_diff(
     out_narr = _strip_for_narration(out)
     orig_first = orig_narr.count("我")
     out_first = out_narr.count("我")
+    out_blocks = parse_paragraphs(out)
 
     pronoun_leak = None
     if orig_first == 0 and out_first > 0:
         snippets = []
-        for m in re.finditer(r"我", out_narr):
-            idx = m.start()
-            snip = re.sub(r"\s+", " ", out_narr[max(0, idx - 12) : idx + 16]).strip()
-            if snip:
-                snippets.append(snip)
+        locations = []
+        for b in out_blocks:
+            b_narr = _strip_for_narration(b["text"])
+            for m in re.finditer(r"我", b_narr):
+                idx = m.start()
+                snip = re.sub(r"\s+", " ", b_narr[max(0, idx - 12) : idx + 16]).strip()
+                if snip:
+                    snippets.append(snip)
+                    locations.append({"paragraph": b["number"], "snippet": snip})
+                if len(snippets) >= 4:
+                    break
             if len(snippets) >= 4:
                 break
-        pronoun_leak = {"count": out_first, "snippets": snippets}
+        pronoun_leak = {"count": out_first, "snippets": snippets, "locations": locations}
 
     narr_chars = len(re.sub(r"\s+", "", orig_narr))
     min_fp_count = 2 if narr_chars <= 500 else max(4, math.ceil(narr_chars / 250))
@@ -1269,12 +1506,7 @@ def compute_fidelity_diff(
         {"before": orig_first, "after": 0} if (orig_first >= min_fp_count and out_first == 0) else None
     )
 
-    quote_break = None
-    orig_q_ok, _ = _check_quote_pairing(orig)
-    if orig_q_ok:
-        out_q_ok, out_q_reason = _check_quote_pairing(out)
-        if not out_q_ok:
-            quote_break = {"reason": out_q_reason}
+    quote_break = _detect_quote_structure_break(orig, out)
 
     orig_q_cnt = len(re.findall(r"“[^”\n]{1,300}”|「[^」\n]{1,300}」", orig))
     out_q_cnt = len(re.findall(r"“[^”\n]{1,300}”|「[^」\n]{1,300}」", out))
@@ -1337,9 +1569,14 @@ def compute_fidelity_diff(
     if first_person_drop:
         summary_lines.append(f"第一人称视角丢失：原稿旁白含「我」{first_person_drop['before']}处→0")
     if pronoun_leak:
-        summary_lines.append(
-            f"第三人称旁白串入「我」({pronoun_leak['count']}处，如「{pronoun_leak['snippets'][0]}」)"
+        loc_sample = (
+            "；".join(
+                f"[P{loc['paragraph']}]「{loc['snippet']}」"
+                for loc in (pronoun_leak.get("locations") or [])[:3]
+            )
+            or f"「{pronoun_leak['snippets'][0]}」"
         )
+        summary_lines.append(f"第三人称旁白串入「我」({pronoun_leak['count']}处，如 {loc_sample})")
     if injected_coarse:
         summary_lines.append(f"文风窜入糙词[{','.join(injected_coarse)}]")
     if locative_shift:
@@ -2037,7 +2274,11 @@ def cmd_patch(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, Any
         seg_text = "\n\n".join(blocks[i - 1]["text"] for i in range(r["from"], r["to"] + 1))
         prev_start = max(1, r["from"] - 2)
         prev_ctx = "\n\n".join(blocks[i - 1]["text"] for i in range(prev_start, r["from"]))[-300:]
+        next_end = min(len(blocks), r["to"] + 2)
+        next_ctx = "\n\n".join(blocks[i - 1]["text"] for i in range(r["to"] + 1, next_end + 1))[:300]
         item: dict[str, Any] = {"text": seg_text, "prev_context": prev_ctx}
+        if next_ctx:
+            item["next_context"] = next_ctx
         src_ref: str | None = None
         if ref_blocks is not None and r["to"] <= len(ref_blocks):
             src_ref = "\n\n".join(ref_blocks[i - 1]["text"] for i in range(r["from"], r["to"] + 1))[:4000]
@@ -2173,6 +2414,7 @@ def cmd_replace_snippets(args: argparse.Namespace, cfg: dict[str, Any], meta: di
         "applied_count": applied["applied_count"],
         "touched_paragraphs": applied["touched_paragraphs"],
         "edited_ranges": applied["edited_ranges"],
+        "relocations": applied.get("relocations", []),
         "max_paragraph_change_ratio": applied["max_paragraph_change_ratio"],
         "fidelity_diff": fidelity,
         "ai_revert_warning": revert_check,
@@ -2184,8 +2426,14 @@ def cmd_replace_snippets(args: argparse.Namespace, cfg: dict[str, Any], meta: di
         if applied["edited_ranges"]
         else "无实质变动"
     )
+    reloc_desc = (
+        "；跨段自动对齐："
+        + "、".join(f"原指P{r['from']}→实际P{r['to']}" for r in applied.get("relocations", []))
+        if applied.get("relocations")
+        else ""
+    )
     lines = [
-        f"✅ 局部精准替换完成（共 {applied['applied_count']} 处，涉及 {range_desc}，其余字符与段落字节级未动）",
+        f"✅ 局部精准替换完成（共 {applied['applied_count']} 处，涉及 {range_desc}{reloc_desc}，其余字符与段落字节级未动）",
         *(["保真提醒：" + "；".join(fidelity["summary_lines"])] if fidelity["summary_lines"] else ["保真雷达：未发现异常。"]),
         *(["⚠️ " + "；".join(revert_check["warnings"])] if revert_check["warnings"] else []),
         *(

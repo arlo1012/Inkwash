@@ -87,6 +87,10 @@ export function buildRewriteFeedbackNotes(params: {
   jevAfter?: RawScanResponse | null;
   inChars: number;
   outChars: number;
+  inParagraphs?: number;
+  outParagraphs?: number;
+  candidateBranch?: string;
+  sectionLabel?: string;
   nChunks?: number;
   pass1Retried?: number;
   surgicalPatched?: number;
@@ -105,6 +109,10 @@ export function buildRewriteFeedbackNotes(params: {
     jevAfter,
     inChars,
     outChars,
+    inParagraphs,
+    outParagraphs,
+    candidateBranch,
+    sectionLabel,
     nChunks = 0,
     pass1Retried = 0,
     surgicalPatched = 0,
@@ -124,20 +132,31 @@ export function buildRewriteFeedbackNotes(params: {
 
   if (action === 'ineffective') {
     const lines = [
-      '精修验收未通过（已拦截，未覆盖当前工作稿）。',
+      candidateBranch
+        ? `精修验收未达预期（当前工作稿未覆盖，已自动保存至候选分支「${candidateBranch}」供作者对比或手动采用；本次推理已计费）。`
+        : '精修验收未通过（已拦截，未覆盖当前工作稿）。',
       `整段异味指数：${jevBefore?.segment_ai_prob ?? 'N/A'} → ${jevAfter?.segment_ai_prob ?? 'N/A'}；265 字短窗过检率：${pct(jevBefore?.window_265?.pass_rate_lt05)} → ${pct(jevAfter?.window_265?.pass_rate_lt05)}；字数：${inChars} → ${outChars}。`,
     ];
-    if (warnings.length) lines.push(`拦截原因与预警：${warnings.join('；')}`);
-    lines.push('建议：先由审校助手精简冗余结构，或改用局部精修后再复检。');
+    if (warnings.length) lines.push(`原因与预警：${warnings.join('；')}`);
+    lines.push(
+      '建议：请勿用相同参数盲目重跑；可先对结构注水段减脂，或改用局部精修 / 区段整洗（run_inkwash_rewrite(range=...)）定向突破，也可由作者直接对比采用候选分支。',
+    );
     return lines.join('\n');
   }
 
   const roundSuffix = surgicalRoundsUsed > 0 ? `，共 ${surgicalRoundsUsed} 轮精修` : '';
   const retrySuffix = pass1Retried > 0 ? `，首轮重试 ${pass1Retried} 块` : '';
+  const scopePrefix = sectionLabel ? `区段整洗（${sectionLabel}）完成` : '整章精修引擎完成';
+  const paraShiftSuffix =
+    typeof inParagraphs === 'number' && typeof outParagraphs === 'number'
+      ? inParagraphs !== outParagraphs
+        ? `；段数变化：${inParagraphs} → ${outParagraphs}（段号已重排，旧段号作废）`
+        : `；总段数：${outParagraphs} 段`
+      : '';
   const lines = [
-    `整章精修引擎完成（分块 ${nChunks}${retrySuffix}，局部精修 ${surgicalPatched}/${surgicalTotal} 块${roundSuffix}）。`,
+    `${scopePrefix}（分块 ${nChunks}${retrySuffix}，局部精修 ${surgicalPatched}/${surgicalTotal} 块${roundSuffix}）。`,
     `整段异味指数：${jevBefore?.segment_ai_prob ?? 'N/A'} → ${jevAfter?.segment_ai_prob ?? 'N/A'}；265 字短窗过检率：${pct(jevBefore?.window_265?.pass_rate_lt05)} → ${pct(jevAfter?.window_265?.pass_rate_lt05)}。`,
-    `对白说话人风险：${jevBefore?.speaker_error_prob ?? 'N/A'} → ${jevAfter?.speaker_error_prob ?? 'N/A'}；字数变化：${inChars} → ${outChars}。`,
+    `对白说话人风险：${jevBefore?.speaker_error_prob ?? 'N/A'} → ${jevAfter?.speaker_error_prob ?? 'N/A'}；字数变化：${inChars} → ${outChars}${paraShiftSuffix}。`,
   ];
   if (warnings.length) lines.push(`核对预警：${warnings.join('；')}`);
   if (speakerHotspots.length) {
@@ -187,7 +206,7 @@ export function buildRewriteFeedbackNotes(params: {
     }
   }
   lines.push(
-    '请仅对照上述告警核查客观硬伤（数字/时间/金额、专名称谓、肯定否定极性、人称/说话人归属、关键剧情因果缺失或杜撰、括号配对）：只要事实无误严禁润色绿段；极小硬伤（2–8 字）优先用 replace_snippets 原地替换即收工，不再调引擎；若遇缺失整句/因果颠倒等中大硬伤，先由助手放开把这 1–3 段事实彻底修对，再仅对这 1–3 段调用 1 次 run_inkwash_patch（自动携带 source_reference 锁死事实）洗回全绿后直接停机汇报（最多 1 轮，严禁把未修对的错稿直接丢给引擎，也严禁反复打乒乓）；如整段异味已 < 0.10 且过检率 >= 85%，个别孤立高分短窗无需死磕。',
+    '请仅对照上述带 [P?] 坐标的告警核查客观硬伤（数字/时间/金额、专名称谓、肯定否定极性、人称/说话人归属、关键剧情因果缺失或杜撰、括号配对）：如需查改前原稿请用 get_article_state(source="pre_engine", queries=[...]) 按需检索，无需通读全文；只要事实无误严禁润色绿段；极小硬伤优先用 replace_snippets 原地替换即收工（支持跨段自动对齐）；若遇缺失整句/因果颠倒等中大硬伤，先由助手放开把这 1–3 段事实修对，再仅对这 1–3 段调用 1 次 run_inkwash_patch（自动附带 source_reference 锁死事实）洗回全绿；若遇顽固连续红区（>=400字），可升级调用 run_inkwash_rewrite(range={from, to}) 执行区段整洗（绿段逐字不动）。如整段异味已 < 0.10 且过检率 >= 85%，个别孤立高分短窗无需死磕。',
   );
   return lines.join('\n');
 }

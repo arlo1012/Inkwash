@@ -96,6 +96,7 @@ export interface PreparedExecution {
   runner: ResolvedModelRunner;
   billingEnabled: boolean;
   reservedCredits: number;
+  reservationId: string;
   inputChars: number;
   estimatedInputTokens: number;
 }
@@ -181,6 +182,14 @@ export async function prepareEngineExecution(
   const estimatedInputTokens = estimateTokens(envelope.estimateText);
   let reservedCredits = 0;
 
+  const opTimeoutMs =
+    operation === 'scan'
+      ? runner.model.scanTimeoutMs
+      : operation === 'rewrite'
+        ? runner.model.rewriteTimeoutMs
+        : runner.model.surgicalTimeoutMs;
+  const reservationTtlMs = Math.max(30 * 60_000, opTimeoutMs * 3 + 5 * 60_000);
+
   if (req.authUser && policy.billingEnabled) {
     const estOutputTokens = operation === 'scan' ? 0 : Math.ceil(estimatedInputTokens * 0.8);
     const requiredCredits = calculateTokenCredits({
@@ -197,6 +206,7 @@ export async function prepareEngineExecution(
           requiredCredits,
           reservationId,
           `${runner.model.name} · ${operation} 预占`,
+          reservationTtlMs,
         );
         reservedCredits = reserved.reserved;
       } catch (err) {
@@ -224,6 +234,7 @@ export async function prepareEngineExecution(
     runner,
     billingEnabled: policy.billingEnabled,
     reservedCredits,
+    reservationId,
     inputChars: envelope.inputChars,
     estimatedInputTokens,
   };
@@ -233,6 +244,7 @@ export async function settleEngineSuccess(
   ctx: EngineExecutionContext,
   params: {
     requestId: string;
+    reservationId?: string;
     userId: string | null;
     clientIp: string | null;
     model: DbModelRecord;
@@ -297,6 +309,7 @@ export async function settleEngineSuccess(
             reservedCredits: params.reservedCredits,
             desiredCredits,
             note: `${params.model.name} · ${params.operation} (${totalTokens} tokens)`,
+            reservationId: params.reservationId ?? params.requestId,
           }
         : undefined,
     );
@@ -324,6 +337,7 @@ export async function recordEngineFailure(
   ctx: EngineExecutionContext,
   params: {
     requestId: string;
+    reservationId?: string;
     userId: string | null;
     clientIp: string | null;
     model: DbModelRecord;
@@ -341,7 +355,7 @@ export async function recordEngineFailure(
   const info = params.err ? classifyEngineError(params.err) : null;
   const httpStatus = params.httpStatus ?? info?.status ?? 500;
   const errorCode = params.errorCode !== undefined ? params.errorCode : (info?.code ?? 'ERROR');
-  const status = httpStatus === 499 ? 'cancelled' : 'error';
+  const status = httpStatus === 499 || errorCode === 'SERVER_SHUTDOWN' ? 'cancelled' : 'error';
   try {
     await ctx.repository.settleReservedCall(
       {
@@ -371,6 +385,7 @@ export async function recordEngineFailure(
             reservedCredits: params.reservedCredits,
             desiredCredits: 0,
             note: `${params.model.name} · ${params.operation} 退回预占`,
+            reservationId: params.reservationId ?? params.requestId,
           }
         : undefined,
     );

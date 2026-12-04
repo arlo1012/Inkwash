@@ -62,6 +62,7 @@ export type RawRewriteResponse = z.infer<typeof RawRewriteResponseSchema>;
 export const GatewaySurgicalRequestSchema = z.object({
   text: z.string().min(10).max(4000),
   prev_context: z.string().max(1000).default(''),
+  next_context: z.string().max(1000).optional(),
   repair_notes: z.string().max(800).optional(),
   source_reference: z.string().max(4000).optional(),
   temperature: z.number().min(0).max(1.2).default(0.78),
@@ -80,6 +81,7 @@ export const GatewaySurgicalBatchRequestSchema = z.object({
       z.object({
         text: z.string().min(10).max(4000),
         prev_context: z.string().max(1000).default(''),
+        next_context: z.string().max(1000).optional(),
         repair_notes: z.string().max(800).optional(),
         source_reference: z.string().max(4000).optional(),
       }),
@@ -96,6 +98,13 @@ export const GatewaySurgicalBatchRequestSchema = z.object({
 });
 export type GatewaySurgicalBatchRequest = z.infer<typeof GatewaySurgicalBatchRequestSchema>;
 
+export const SurgicalProbeScoresSchema = z.object({
+  core: z.number().nullable().optional(),
+  front: z.number().nullable().optional(),
+  back: z.number().nullable().optional(),
+});
+export type SurgicalProbeScores = z.infer<typeof SurgicalProbeScoresSchema>;
+
 export const RawSurgicalBatchResponseSchema = z.object({
   results: z.array(
     z.object({
@@ -106,6 +115,10 @@ export const RawSurgicalBatchResponseSchema = z.object({
       jev_after_ai: z.number().nullable().optional(),
       jev_before_sp: z.number().nullable().optional(),
       jev_after_sp: z.number().nullable().optional(),
+      probe_before: SurgicalProbeScoresSchema.nullable().optional(),
+      probe_after: SurgicalProbeScoresSchema.nullable().optional(),
+      probe_decision: z.string().nullable().optional(),
+      changed: z.boolean().optional(),
     }),
   ),
   count: z.number().int(),

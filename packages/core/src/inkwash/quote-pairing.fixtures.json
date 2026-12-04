@@ -1,0 +1,65 @@
+[
+  {
+    "name": "clean_single_paragraph_dialogue",
+    "orig": "上午林晚舟走进茶馆。“你别过来。”周掌柜压低声音说道。",
+    "out": "上午林晚舟推门进屋，周掌柜低声道：“你别过来。”",
+    "expectNewQuoteBreak": false,
+    "expectIssueParagraphs": []
+  },
+  {
+    "name": "clean_multi_paragraph_continuation_quote",
+    "orig": "“这件事说来话长，当年我们在码头守了整整一夜。\n\n“后来船队没来，掌柜也跟着失了踪影。”",
+    "out": "“这事儿得从头讲，那会儿我们在渡口枯等了一宿。\n\n“结果船影没见着，掌柜人也凭空没了。”",
+    "expectNewQuoteBreak": false,
+    "expectIssueParagraphs": []
+  },
+  {
+    "name": "three_broken_quotes_across_paragraphs",
+    "orig": "第一段正常叙述。\n\n“打机锋？当心让人听见。”\n\n老人斑的脸。何婆揉着惨白色的裂口子。\n\n就能解决。可那两个盯梢的船工正倚在巷口的石敢当旁。其中一人抬眼。",
+    "out": "第一段正常叙述。\n\n“打机锋？“当心让人听见。”\n\n老人斑的脸。“何婆揉着惨白色的裂口子。\n\n就能解决。”可那两个盯梢的船工正倚在巷口的石敢当旁。其中一人抬眼。",
+    "expectNewQuoteBreak": true,
+    "expectIssueParagraphs": [2, 3, 4]
+  },
+  {
+    "name": "cross_paragraph_cancellation_caught",
+    "orig": "“先等等。”\n\n他把灯吹灭了。\n\n“走吧。”",
+    "out": "“先等等。\n\n他把灯吹灭了。\n\n走吧。”",
+    "expectNewQuoteBreak": true,
+    "expectIssueParagraphs": [1, 3]
+  },
+  {
+    "name": "orig_already_has_one_broken_quote_out_adds_another",
+    "orig": "“旧稿里本来就漏闭了一句。\n\n第二段原本很正常。",
+    "out": "“旧稿里本来就漏闭了一句。\n\n第二段“又新漏闭了一句。",
+    "expectNewQuoteBreak": true,
+    "expectIssueParagraphs": [2]
+  },
+  {
+    "name": "orig_has_broken_quote_out_keeps_same_broken_quote_no_new_regression",
+    "orig": "“旧稿里本来就漏闭了一句。\n\n第二段原本很正常。",
+    "out": "“旧稿里本来就漏闭了一句。\n\n第二段换了个说法。",
+    "expectNewQuoteBreak": false,
+    "expectIssueParagraphs": []
+  },
+  {
+    "name": "reversed_quotes_same_total_count",
+    "orig": "他说：“别乱动。”",
+    "out": "他说：”别乱动。“",
+    "expectNewQuoteBreak": true,
+    "expectIssueParagraphs": [1]
+  },
+  {
+    "name": "corner_bracket_unclosed",
+    "orig": "「别回头。」她低声提醒。",
+    "out": "「别回头。她低声提醒。",
+    "expectNewQuoteBreak": true,
+    "expectIssueParagraphs": [1]
+  },
+  {
+    "name": "odd_straight_quotes",
+    "orig": "他指着门牌说\"302\"就在楼上。",
+    "out": "他指着门牌说\"302就在楼上。",
+    "expectNewQuoteBreak": true,
+    "expectIssueParagraphs": [1]
+  }
+]

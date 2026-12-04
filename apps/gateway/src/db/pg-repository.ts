@@ -40,6 +40,7 @@ import {
   listPgCallLogs,
   listPgLedger,
   performPgDailyCheckin,
+  reclaimExpiredPgReservations,
   recordPgCallLog,
   reservePgCredits,
   settlePgReservedCall,
@@ -89,6 +90,7 @@ import type {
   DbModelRecord,
   GatewayRepository,
   PagedResult,
+  ReclaimedReservationsResult,
   RuntimeSecretsRecord,
   SensitiveWordFilter,
   SensitiveWordsFingerprint,
@@ -203,8 +205,9 @@ export class PostgresGatewayRepository implements GatewayRepository {
     credits: number,
     reservationId: string,
     note: string,
+    ttlMs?: number,
   ): Promise<{ reserved: number; balanceAfter: number }> {
-    return reservePgCredits(this.ctx, userId, credits, reservationId, note);
+    return reservePgCredits(this.ctx, userId, credits, reservationId, note, ttlMs);
   }
 
   settleReservedCall(
@@ -212,6 +215,10 @@ export class PostgresGatewayRepository implements GatewayRepository {
     settlement?: CallSettlementSpec,
   ): Promise<SettledCallResult> {
     return settlePgReservedCall(this.ctx, entry, settlement);
+  }
+
+  reclaimExpiredReservations(now?: Date): Promise<ReclaimedReservationsResult> {
+    return reclaimExpiredPgReservations(this.ctx, now);
   }
 
   chargeUsage(

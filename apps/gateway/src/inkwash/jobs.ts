@@ -44,11 +44,30 @@ const MAX_OPERATION_TOMBSTONES = 2000;
 export class RewriteJobManager {
   private readonly jobs = new Map<string, InternalJob>();
   private readonly operations = new Map<string, OperationEntry>();
+  private readonly pendingSettlements = new Set<Promise<void>>();
+  private closing = false;
 
   constructor(
     private readonly upstream: InkwashUpstreamClient,
     private readonly queue: SerialTaskQueue,
   ) {}
+
+  private triggerSettlement(
+    onSettled: ((outcome: RewriteJobOutcome) => Promise<void> | void) | undefined,
+    outcome: RewriteJobOutcome,
+  ): Promise<void> {
+    if (!onSettled) return Promise.resolve();
+    const task = Promise.resolve()
+      .then(() => onSettled(outcome))
+      .catch(() => {
+        // Never leak unhandledRejection from async billing/log settlement callbacks
+      });
+    this.pendingSettlements.add(task);
+    void task.finally(() => {
+      this.pendingSettlements.delete(task);
+    });
+    return task;
+  }
 
   private gc(): void {
     const now = Date.now();
@@ -94,15 +113,47 @@ export class RewriteJobManager {
     }
   }
 
-  close(): void {
-    for (const job of this.jobs.values()) {
+  async close(timeoutMs = 5_000): Promise<void> {
+    this.closing = true;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    for (const [jobId, job] of this.jobs) {
       if (job.settled) continue;
       job.settled = true;
+      const elapsedMs = Math.max(0, nowMs - job.createdAtMs);
       job.state.status = 'cancelled';
       job.state.queuePosition = 0;
-      job.state.finishedAt ??= new Date().toISOString();
-      job.state.elapsedMs = Date.now() - job.createdAtMs;
+      job.state.finishedAt ??= nowIso;
+      job.state.elapsedMs = elapsedMs;
+      job.state.error = '服务正在关闭或重启，任务已取消并退回预占积分';
+      job.state.errorCode = 'SERVER_SHUTDOWN';
       job.controller.abort();
+      void this.triggerSettlement(job.onSettled, {
+        jobId,
+        status: 'cancelled',
+        elapsedMs,
+        queueWaitMs: 0,
+        httpStatus: 503,
+        errorCode: 'SERVER_SHUTDOWN',
+      });
+    }
+    if (this.pendingSettlements.size === 0) return;
+    const waitAll = Promise.allSettled([...this.pendingSettlements]);
+    if (timeoutMs <= 0) {
+      await waitAll;
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        waitAll,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -116,6 +167,9 @@ export class RewriteJobManager {
     operationId?: string,
     exec?: RewriteJobExecutionOptions,
   ): RewriteJobState {
+    if (this.closing) {
+      throw new UpstreamError('服务正在关闭或重启，请稍后重试', 503, 'SERVER_SHUTDOWN');
+    }
     this.gc();
     const operationKey = operationId ? this.operationKey(ownerId, operationId) : null;
     const previousOperation = operationKey ? this.operations.get(operationKey) : undefined;
@@ -161,7 +215,7 @@ export class RewriteJobManager {
       });
     }
     if (preCancelled) {
-      void exec?.onSettled?.({
+      void this.triggerSettlement(exec?.onSettled, {
         jobId,
         status: 'cancelled',
         elapsedMs: 0,
@@ -188,22 +242,16 @@ export class RewriteJobManager {
         if (internal.state.status === 'cancelled' || internal.settled) return;
         internal.settled = true;
         const elapsedMs = Date.now() - createdAtMs;
-        if (exec?.onSettled) {
-          try {
-            await exec.onSettled({
-              jobId,
-              status: 'completed',
-              elapsedMs,
-              queueWaitMs,
-              httpStatus: 200,
-              errorCode: null,
-              rewrittenText: data.rewritten_text,
-              upstreamUsage,
-            });
-          } catch {
-            // Do not drop completed rewrite result if telemetry/billing write had a transient error
-          }
-        }
+        await this.triggerSettlement(exec?.onSettled, {
+          jobId,
+          status: 'completed',
+          elapsedMs,
+          queueWaitMs,
+          httpStatus: 200,
+          errorCode: null,
+          rewrittenText: data.rewritten_text,
+          upstreamUsage,
+        });
         internal.state.status = 'completed';
         internal.state.queuePosition = 0;
         internal.state.finishedAt = new Date().toISOString();
@@ -226,20 +274,14 @@ export class RewriteJobManager {
           errorCode = err.code;
           httpStatus = err.status;
         }
-        if (exec?.onSettled) {
-          try {
-            await exec.onSettled({
-              jobId,
-              status: 'failed',
-              elapsedMs,
-              queueWaitMs: 0,
-              httpStatus,
-              errorCode,
-            });
-          } catch {
-            // Non-fatal
-          }
-        }
+        await this.triggerSettlement(exec?.onSettled, {
+          jobId,
+          status: 'failed',
+          elapsedMs,
+          queueWaitMs: 0,
+          httpStatus,
+          errorCode,
+        });
         internal.state.status = 'failed';
         internal.state.queuePosition = 0;
         internal.state.finishedAt = new Date().toISOString();
@@ -298,7 +340,7 @@ export class RewriteJobManager {
     job.controller.abort();
     if (!job.settled) {
       job.settled = true;
-      void job.onSettled?.({
+      void this.triggerSettlement(job.onSettled, {
         jobId,
         status: 'cancelled',
         elapsedMs,

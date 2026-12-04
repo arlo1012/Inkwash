@@ -186,7 +186,11 @@ export function registerV1Routes(
       envelope: buildTextEnvelope(
         [upstreamPayload.text],
         [upstreamPayload.prev_context],
-        [upstreamPayload.source_reference ?? '', upstreamPayload.repair_notes ?? ''],
+        [
+          upstreamPayload.next_context ?? '',
+          upstreamPayload.source_reference ?? '',
+          upstreamPayload.repair_notes ?? '',
+        ],
       ),
       execute: ({ runner, signal, actorId }) =>
         runner.client.surgical(taskId, upstreamPayload, signal, { actorId }),
@@ -227,6 +231,7 @@ export function registerV1Routes(
         upstreamPayload.items.map((item) => item.text),
         upstreamPayload.items.map((item) => item.prev_context),
         upstreamPayload.items.flatMap((item) => [
+          item.next_context ?? '',
           item.source_reference ?? '',
           item.repair_notes ?? '',
         ]),

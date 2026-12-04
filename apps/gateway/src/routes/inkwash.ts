@@ -206,6 +206,7 @@ export function registerInkwashRoutes(
           if (outcome.status === 'completed') {
             const billing = await settleEngineSuccess(ctx, {
               requestId: reqId,
+              reservationId: activePrep.reservationId,
               userId,
               clientIp,
               model: activePrep.runner.model,
@@ -228,6 +229,7 @@ export function registerInkwashRoutes(
           } else {
             await recordEngineFailure(ctx, {
               requestId: reqId,
+              reservationId: activePrep.reservationId,
               userId,
               clientIp,
               model: activePrep.runner.model,
@@ -248,6 +250,7 @@ export function registerInkwashRoutes(
       if (!settledCallbackFired) {
         await recordEngineFailure(ctx, {
           requestId: reservationId,
+          reservationId: activePrep.reservationId,
           userId,
           clientIp,
           model: activePrep.runner.model,
@@ -326,7 +329,11 @@ export function registerInkwashRoutes(
       envelope: buildTextEnvelope(
         [upstreamPayload.text],
         [upstreamPayload.prev_context],
-        [upstreamPayload.source_reference ?? '', upstreamPayload.repair_notes ?? ''],
+        [
+          upstreamPayload.next_context ?? '',
+          upstreamPayload.source_reference ?? '',
+          upstreamPayload.repair_notes ?? '',
+        ],
       ),
       execute: ({ runner, signal, actorId }) =>
         runner.client.surgical(taskId, upstreamPayload, signal, { actorId }),
@@ -365,6 +372,7 @@ export function registerInkwashRoutes(
         upstreamPayload.items.map((item) => item.text),
         upstreamPayload.items.map((item) => item.prev_context),
         upstreamPayload.items.flatMap((item) => [
+          item.next_context ?? '',
           item.source_reference ?? '',
           item.repair_notes ?? '',
         ]),

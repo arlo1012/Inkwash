@@ -136,8 +136,32 @@ export async function buildGatewayApp(options: BuildGatewayOptions): Promise<Fas
   const sensitiveWordCache = new SensitiveWordCache(repository);
   await sensitiveWordCache.init();
 
+  try {
+    const reclaimed = await repository.reclaimExpiredReservations();
+    if (reclaimed.reclaimedCount > 0) {
+      app.log.info(reclaimed, 'Reclaimed expired credit reservations on startup');
+    }
+  } catch (err) {
+    app.log.warn({ err }, 'Failed to reclaim expired credit reservations on startup');
+  }
+
+  const reservationSweeper = setInterval(() => {
+    void repository
+      .reclaimExpiredReservations()
+      .then((reclaimed) => {
+        if (reclaimed.reclaimedCount > 0) {
+          app.log.info(reclaimed, 'Reclaimed expired credit reservations');
+        }
+      })
+      .catch((err) => {
+        app.log.warn({ err }, 'Periodic credit reservation sweeper failed');
+      });
+  }, 5 * 60_000);
+  reservationSweeper.unref();
+
   app.addHook('onClose', async () => {
-    jobs.close();
+    clearInterval(reservationSweeper);
+    await jobs.close(5_000);
     router.dispose();
     taskQueue.dispose();
     await repository.close();

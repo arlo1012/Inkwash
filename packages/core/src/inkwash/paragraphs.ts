@@ -241,6 +241,45 @@ export function spliceParagraphPatches(
   };
 }
 
+export interface SnippetRelocation {
+  index: number;
+  from: number;
+  to: number;
+}
+
+export interface ResolvedSnippetEdit {
+  index: number;
+  hintParagraph: number;
+  paragraph: number;
+  start: number;
+  end: number;
+  oldText: string;
+  newText: string;
+  relocated: boolean;
+}
+
+export interface ResolveSnippetEditFailure {
+  index: number;
+  hintParagraph: number;
+  outOfScope?: boolean;
+  reason: string;
+}
+
+export interface ResolveSnippetEditsResult {
+  ok: boolean;
+  resolved: ResolvedSnippetEdit[];
+  failures: ResolveSnippetEditFailure[];
+  relocations: SnippetRelocation[];
+  errorMessage: string | null;
+}
+
+export interface SnippetEditOptions {
+  /** When set, relocation and exact lookup are strictly restricted to these 1-based paragraphs. */
+  allowedParagraphs?: readonly number[] | null;
+  /** Optional previous chapter paragraph count for proportional proximity check after rewrites. */
+  prevTotalParagraphs?: number | null;
+}
+
 export interface SnippetEditResult {
   content: string;
   touchedParagraphs: number[];
@@ -248,76 +287,352 @@ export interface SnippetEditResult {
   appliedCount: number;
   /** Fraction of characters changed in the most-heavily edited paragraph (0..1+). */
   maxParagraphChangeRatio: number;
+  /** Cross-paragraph auto-relocations performed when a shifted hint paragraph missed. */
+  relocations: SnippetRelocation[];
+}
+
+function countNonPunctChars(text: string): number {
+  return text.replace(/[\s\p{P}\p{S}]/gu, '').length;
+}
+
+function snippetPreview(text: string, maxLen = 36): string {
+  return text.length > maxLen ? `${text.slice(0, maxLen)}…` : text;
+}
+
+function findBestFuzzySnippet(paraText: string, query: string): { score: number; snippet: string } {
+  const cleanQ = query.replace(/\s+/gu, '');
+  const cleanP = paraText.replace(/\s+/gu, '');
+  if (!cleanQ || !cleanP) return { score: 0, snippet: snippetPreview(paraText, 44) };
+  if (cleanP.length <= cleanQ.length + 12) {
+    return {
+      score: paragraphBigramSimilarity(cleanP, cleanQ),
+      snippet: snippetPreview(paraText, 48),
+    };
+  }
+  const winLen = Math.min(paraText.length, Math.max(query.length + 12, 24));
+  const step = Math.max(4, Math.floor(winLen / 4));
+  let bestScore = -1;
+  let bestStart = 0;
+  for (let start = 0; start < paraText.length; start += step) {
+    const slice = paraText.slice(start, start + winLen);
+    const score = paragraphBigramSimilarity(slice, query);
+    if (score > bestScore) {
+      bestScore = score;
+      bestStart = start;
+    }
+    if (start + winLen >= paraText.length) break;
+  }
+  const lead = bestStart > 0 ? '…' : '';
+  const tail = bestStart + winLen < paraText.length ? '…' : '';
+  return {
+    score: Math.max(0, bestScore),
+    snippet: `${lead}${paraText
+      .slice(bestStart, bestStart + winLen)
+      .replace(/\s+/gu, ' ')
+      .trim()}${tail}`,
+  };
 }
 
 /**
- * Apply exact substring replacements inside specific 1-based paragraphs while keeping
- * every untouched character and every untouched paragraph byte-for-byte identical.
- * Intentionally imposes NO hard character cap so genuine multi-clause factual repairs
- * are never blocked; use `detectAiOriginalRevert` for soft guidance.
+ * Resolves all snippet edits against a single immutable paragraph snapshot.
+ * Treats `edit.paragraph` as a hint: when missed (including out-of-range hints after chapter
+ * shrinkage), safely auto-relocates iff `oldText` uniquely matches inside `allowedParagraphs`
+ * and satisfies semantic length/proximity gates.
+ */
+export function resolveSnippetEditLocations(
+  originalContent: string,
+  edits: readonly SnippetEditItem[],
+  options: SnippetEditOptions = {},
+): ResolveSnippetEditsResult {
+  const blocks = parseParagraphs(originalContent);
+  if (!blocks.length) {
+    return {
+      ok: false,
+      resolved: [],
+      failures: [{ index: 0, hintParagraph: 1, reason: '原文为空，无法执行局部子串替换' }],
+      relocations: [],
+      errorMessage: '原文为空，无法执行局部子串替换',
+    };
+  }
+  if (!edits.length) {
+    return {
+      ok: false,
+      resolved: [],
+      failures: [{ index: 0, hintParagraph: 1, reason: '替换清单 edits 不能为空' }],
+      relocations: [],
+      errorMessage: '替换清单 edits 不能为空',
+    };
+  }
+
+  const scoped = options.allowedParagraphs !== undefined && options.allowedParagraphs !== null;
+  const allowedSet = new Set<number>(
+    scoped
+      ? options.allowedParagraphs!.filter(
+          (n) => Number.isSafeInteger(n) && n >= 1 && n <= blocks.length,
+        )
+      : blocks.map((b) => b.number),
+  );
+  const allowedBlocks = blocks.filter((b) => allowedSet.has(b.number));
+
+  const resolved: ResolvedSnippetEdit[] = [];
+  const failures: ResolveSnippetEditFailure[] = [];
+  const relocations: SnippetRelocation[] = [];
+
+  for (let i = 0; i < edits.length; i += 1) {
+    const edit = edits[i]!;
+    const hint = edit.paragraph;
+    if (!edit.oldText) {
+      failures.push({ index: i, hintParagraph: hint, reason: `第${hint}段 oldText 不能为空` });
+      continue;
+    }
+
+    const preview = snippetPreview(edit.oldText);
+    const hintInBounds = Number.isSafeInteger(hint) && hint >= 1 && hint <= blocks.length;
+    const hintAllowed = hintInBounds && allowedSet.has(hint);
+
+    // 1. Direct lookup in hinted paragraph when valid and allowed.
+    if (hintAllowed) {
+      const text = blocks[hint - 1]!.text;
+      const firstIdx = text.indexOf(edit.oldText);
+      if (firstIdx >= 0) {
+        const secondIdx = text.indexOf(edit.oldText, firstIdx + 1);
+        if (secondIdx >= 0) {
+          failures.push({
+            index: i,
+            hintParagraph: hint,
+            reason: `第${hint}段存在多处相同片段「${preview}」，请多带前后 2–4 个字以唯一精确定位`,
+          });
+          continue;
+        }
+        resolved.push({
+          index: i,
+          hintParagraph: hint,
+          paragraph: hint,
+          start: firstIdx,
+          end: firstIdx + edit.oldText.length,
+          oldText: edit.oldText,
+          newText: edit.newText,
+          relocated: false,
+        });
+        continue;
+      }
+    }
+
+    // 2. Cross-paragraph text-anchored resolution strictly within allowedBlocks.
+    const nonPunctLen = countNonPunctChars(edit.oldText);
+    const hits: Array<{ paragraph: number; start: number; multiple: boolean }> = [];
+    for (const block of allowedBlocks) {
+      const idx = block.text.indexOf(edit.oldText);
+      if (idx >= 0) {
+        const second = block.text.indexOf(edit.oldText, idx + 1);
+        hits.push({ paragraph: block.number, start: idx, multiple: second >= 0 });
+      }
+    }
+
+    if (hits.length === 1 && !hits[0]!.multiple) {
+      const hit = hits[0]!;
+      if (nonPunctLen < 4) {
+        failures.push({
+          index: i,
+          hintParagraph: hint,
+          reason: `第${hint}段未找到精确匹配「${preview}」；虽然 P${hit.paragraph} 存在该短词，但有效字符不足 4 字，为防误改未自动跨段定位，请直接指定 paragraph=${hit.paragraph} 并补充上下文`,
+        });
+        continue;
+      }
+      const prevTotal = options.prevTotalParagraphs;
+      const scaledHint = prevTotal && prevTotal > 0 ? (hint * blocks.length) / prevTotal : hint;
+      const maxDist = Math.max(3, Math.ceil(blocks.length * 0.08));
+      const closeEnough = Math.abs(hit.paragraph - scaledHint) <= maxDist;
+      if (nonPunctLen >= 8 || closeEnough) {
+        resolved.push({
+          index: i,
+          hintParagraph: hint,
+          paragraph: hit.paragraph,
+          start: hit.start,
+          end: hit.start + edit.oldText.length,
+          oldText: edit.oldText,
+          newText: edit.newText,
+          relocated: true,
+        });
+        relocations.push({ index: i, from: hint, to: hit.paragraph });
+        continue;
+      }
+      failures.push({
+        index: i,
+        hintParagraph: hint,
+        reason: `第${hint}段未找到精确匹配「${preview}」；仅在 P${hit.paragraph} 出现，但有效字符(${nonPunctLen})<8 且距原指 P${hint} 较远，为防误改未自动对齐，请核对后直接传 paragraph=${hit.paragraph} 或补充至 8 字以上`,
+      });
+      continue;
+    }
+
+    if (hits.length > 0) {
+      const hitList = hits
+        .slice(0, 6)
+        .map((h) => `P${h.paragraph}${h.multiple ? '(多处)' : ''}`)
+        .join('、');
+      failures.push({
+        index: i,
+        hintParagraph: hint,
+        reason: `第${hint}段未找到精确匹配「${preview}」，但在 ${hitList} 命中多处，请补充前后 2–6 字上下文并指定准确段号`,
+      });
+      continue;
+    }
+
+    // 3. No exact match in allowed set: check if hint itself was out-of-scope or text lives outside scope.
+    if (scoped) {
+      if (!hintAllowed) {
+        failures.push({
+          index: i,
+          hintParagraph: hint,
+          outOfScope: true,
+          reason: `第 ${hint} 段不在本轮允许修改的选区内，且选区内未命中片段「${preview}」`,
+        });
+        continue;
+      }
+      const hitsOutsideScope = blocks.some(
+        (b) => !allowedSet.has(b.number) && b.text.includes(edit.oldText),
+      );
+      if (hitsOutsideScope) {
+        failures.push({
+          index: i,
+          hintParagraph: hint,
+          outOfScope: true,
+          reason: `片段「${preview}」不在本轮允许修改的选区内（仅出现在选区外段落），已拒绝跨选区修改`,
+        });
+        continue;
+      }
+    }
+
+    // 4. Fuzzy top-2 candidate paragraphs within allowedBlocks so model does not re-read full chapter.
+    const scored = allowedBlocks
+      .map((block) => {
+        const best = findBestFuzzySnippet(block.text, edit.oldText);
+        return { paragraph: block.number, score: best.score, snippet: best.snippet };
+      })
+      .filter((c) => c.score >= 0.15)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 2);
+
+    const candSuffix = scored.length
+      ? `；最相近候选：${scored.map((c) => `P${c.paragraph}「${c.snippet}」`).join(' / ')}`
+      : '';
+    failures.push({
+      index: i,
+      hintParagraph: hint,
+      reason: `第${hint}段未找到精确匹配片段「${preview}」（当前全文共 ${blocks.length} 段）${candSuffix}`,
+    });
+  }
+
+  // Validate non-overlapping spans within each resolved paragraph on the shared snapshot.
+  const byPara = new Map<number, ResolvedSnippetEdit[]>();
+  for (const item of resolved) {
+    const list = byPara.get(item.paragraph) ?? [];
+    list.push(item);
+    byPara.set(item.paragraph, list);
+  }
+  for (const [pNum, list] of byPara.entries()) {
+    list.sort((a, b) => a.start - b.start || a.end - b.end);
+    for (let k = 1; k < list.length; k += 1) {
+      const prev = list[k - 1]!;
+      const curr = list[k]!;
+      if (curr.start < prev.end) {
+        failures.push({
+          index: curr.index,
+          hintParagraph: curr.hintParagraph,
+          reason: `第${pNum}段 edits[${prev.index}] 与 edits[${curr.index}] 替换区间重叠，请合并为单条替换`,
+        });
+      }
+    }
+  }
+
+  if (failures.length > 0) {
+    if (edits.length === 1) {
+      return {
+        ok: false,
+        resolved,
+        failures,
+        relocations,
+        errorMessage: failures[0]!.reason,
+      };
+    }
+    const statusByIndex = new Map<number, string>();
+    for (const r of resolved) {
+      statusByIndex.set(
+        r.index,
+        r.relocated
+          ? `edits[${r.index}] 可自动对齐→P${r.paragraph}（原指 P${r.hintParagraph}）`
+          : `edits[${r.index}] 已定位→P${r.paragraph}`,
+      );
+    }
+    for (const f of failures) {
+      statusByIndex.set(f.index, `edits[${f.index}] 失败：${f.reason}`);
+    }
+    const perEditLines: string[] = [];
+    for (let idx = 0; idx < edits.length; idx += 1) {
+      const line = statusByIndex.get(idx);
+      if (line) perEditLines.push(line);
+    }
+    return {
+      ok: false,
+      resolved,
+      failures,
+      relocations,
+      errorMessage: perEditLines.join('；'),
+    };
+  }
+
+  return {
+    ok: true,
+    resolved,
+    failures: [],
+    relocations,
+    errorMessage: null,
+  };
+}
+
+/**
+ * Apply exact substring replacements against a single immutable paragraph snapshot,
+ * keeping every untouched character and untouched paragraph byte-for-byte identical.
+ * Supports safe cross-paragraph text-anchored auto-relocation when paragraph numbers shifted.
  */
 export function applySnippetEdits(
   originalContent: string,
   edits: SnippetEditItem[],
+  options: SnippetEditOptions = {},
 ): SnippetEditResult {
+  const resolution = resolveSnippetEditLocations(originalContent, edits, options);
+  if (!resolution.ok) {
+    throw new Error(resolution.errorMessage ?? '局部子串替换定位失败');
+  }
+
   const blocks = parseParagraphs(originalContent);
-  if (!blocks.length) {
-    throw new Error('原文为空，无法执行局部子串替换');
-  }
-  if (!edits.length) {
-    throw new Error('替换清单 edits 不能为空');
-  }
-
-  const working = new Map<number, string>();
-  const origLenByPara = new Map<number, number>();
-  const deltaByPara = new Map<number, number>();
-
-  for (const edit of edits) {
-    const pNum = edit.paragraph;
-    if (!Number.isSafeInteger(pNum) || pNum < 1 || pNum > blocks.length) {
-      throw new Error(`局部替换段号越界：第${pNum}段（全文共 ${blocks.length} 段）`);
-    }
-    if (!edit.oldText) {
-      throw new Error(`第${pNum}段 oldText 不能为空`);
-    }
-    const baseText = working.get(pNum) ?? blocks[pNum - 1]!.text;
-    if (!origLenByPara.has(pNum)) {
-      origLenByPara.set(pNum, baseText.length);
-    }
-    const firstIdx = baseText.indexOf(edit.oldText);
-    if (firstIdx < 0) {
-      const preview = edit.oldText.length > 36 ? `${edit.oldText.slice(0, 36)}…` : edit.oldText;
-      throw new Error(
-        `第${pNum}段未找到精确匹配片段「${preview}」，请先调用 get_article_state 核对当前最新正文。`,
-      );
-    }
-    const secondIdx = baseText.indexOf(edit.oldText, firstIdx + 1);
-    if (secondIdx >= 0) {
-      const preview = edit.oldText.length > 36 ? `${edit.oldText.slice(0, 36)}…` : edit.oldText;
-      throw new Error(
-        `第${pNum}段存在多处相同片段「${preview}」，请多带前后 2–4 个字以唯一精确定位。`,
-      );
-    }
-    const nextText =
-      baseText.slice(0, firstIdx) + edit.newText + baseText.slice(firstIdx + edit.oldText.length);
-    working.set(pNum, nextText);
-    const editWeight = Math.max(edit.oldText.length, edit.newText.length);
-    deltaByPara.set(pNum, (deltaByPara.get(pNum) ?? 0) + editWeight);
+  const byPara = new Map<number, ResolvedSnippetEdit[]>();
+  for (const item of resolution.resolved) {
+    const list = byPara.get(item.paragraph) ?? [];
+    list.push(item);
+    byPara.set(item.paragraph, list);
   }
 
-  const touchedParagraphs = [...working.keys()].sort((a, b) => a - b);
+  const touchedParagraphs = [...byPara.keys()].sort((a, b) => a - b);
   const patches: ParagraphPatchItem[] = [];
   let maxParagraphChangeRatio = 0;
 
   for (const pNum of touchedParagraphs) {
-    const updated = working.get(pNum)!;
+    const origText = blocks[pNum - 1]!.text;
+    const paraEdits = byPara.get(pNum)!.sort((a, b) => b.start - a.start);
+    let updated = origText;
+    let deltaWeight = 0;
+    for (const edit of paraEdits) {
+      updated = updated.slice(0, edit.start) + edit.newText + updated.slice(edit.end);
+      deltaWeight += Math.max(edit.oldText.length, edit.newText.length);
+    }
     if (!updated.trim()) {
       throw new Error(
         `第${pNum}段替换后正文为空；如确需删除整段请使用 patch_paragraphs 或核对内容。`,
       );
     }
     patches.push({ from: pNum, to: pNum, newText: updated });
-    const ratio = (deltaByPara.get(pNum) ?? 0) / Math.max(1, origLenByPara.get(pNum) ?? 1);
+    const ratio = deltaWeight / Math.max(1, origText.length);
     if (ratio > maxParagraphChangeRatio) maxParagraphChangeRatio = ratio;
   }
 
@@ -328,6 +643,7 @@ export function applySnippetEdits(
     editedRanges: spliced.patchedRanges,
     appliedCount: edits.length,
     maxParagraphChangeRatio: Math.round(maxParagraphChangeRatio * 1000) / 1000,
+    relocations: resolution.relocations,
   };
 }
 
@@ -414,6 +730,130 @@ export function formatNumberedParagraphs(
     shownRange: slice.length
       ? { from: slice[0]!.number, to: slice[slice.length - 1]!.number }
       : null,
+  };
+}
+
+/**
+ * Formats discrete 1-based paragraphs (optionally expanded by `contextParagraphs` neighbors)
+ * with gap ellipses (`...`) between non-adjacent sections.
+ */
+export function formatDiscreteParagraphs(
+  content: string,
+  paragraphNums: readonly number[],
+  contextParagraphs = 0,
+): { formatted: string; totalParagraphs: number; shownNumbers: number[] } {
+  const blocks = parseParagraphs(content);
+  if (!blocks.length) return { formatted: '', totalParagraphs: 0, shownNumbers: [] };
+  const ctx = Math.max(0, Math.min(2, Math.floor(contextParagraphs)));
+  const wanted = new Set<number>();
+  for (const raw of paragraphNums) {
+    if (!Number.isSafeInteger(raw) || raw < 1 || raw > blocks.length) continue;
+    for (let n = Math.max(1, raw - ctx); n <= Math.min(blocks.length, raw + ctx); n += 1) {
+      wanted.add(n);
+    }
+  }
+  const shownNumbers = [...wanted].sort((a, b) => a - b);
+  const parts: string[] = [];
+  let prev = 0;
+  for (const n of shownNumbers) {
+    if (prev > 0 && n > prev + 1) parts.push('…');
+    parts.push(`[P${n}] ${blocks[n - 1]!.text}`);
+    prev = n;
+  }
+  return {
+    formatted: parts.join('\n\n'),
+    totalParagraphs: blocks.length,
+    shownNumbers,
+  };
+}
+
+/**
+ * Searches paragraphs by substring (with whitespace-insensitive fallback) and returns matching
+ * paragraphs plus optional neighbor context.
+ */
+export function searchParagraphs(
+  content: string,
+  queries: readonly string[],
+  contextParagraphs = 1,
+  maxHitParagraphs = 18,
+): {
+  formatted: string;
+  totalParagraphs: number;
+  hitNumbers: number[];
+  shownNumbers: number[];
+  unmatchedQueries: string[];
+} {
+  const blocks = parseParagraphs(content);
+  if (!blocks.length) {
+    return {
+      formatted: '',
+      totalParagraphs: 0,
+      hitNumbers: [],
+      shownNumbers: [],
+      unmatchedQueries: [...queries],
+    };
+  }
+  const hitSet = new Set<number>();
+  const unmatchedQueries: string[] = [];
+  for (const rawQ of queries) {
+    const q = rawQ.trim();
+    if (!q) continue;
+    const normQ = q.replace(/\s+/gu, '');
+    let matchedAny = false;
+    for (const block of blocks) {
+      if (block.text.includes(q) || (normQ && block.text.replace(/\s+/gu, '').includes(normQ))) {
+        matchedAny = true;
+        if (hitSet.size < maxHitParagraphs) hitSet.add(block.number);
+      }
+    }
+    if (!matchedAny) unmatchedQueries.push(q);
+  }
+  const hitNumbers = [...hitSet].sort((a, b) => a - b);
+  if (!hitNumbers.length) {
+    return {
+      formatted: '',
+      totalParagraphs: blocks.length,
+      hitNumbers: [],
+      shownNumbers: [],
+      unmatchedQueries,
+    };
+  }
+  const expanded = formatDiscreteParagraphs(content, hitNumbers, contextParagraphs);
+  return {
+    formatted: expanded.formatted,
+    totalParagraphs: blocks.length,
+    hitNumbers,
+    shownNumbers: expanded.shownNumbers,
+    unmatchedQueries,
+  };
+}
+
+/**
+ * Builds a compact Table of Contents for long chapters (>30 paragraphs) when get_article_state is
+ * called without explicit selectors, preventing accidental full-chapter token dumps.
+ */
+export function formatParagraphToc(
+  content: string,
+  scoreMap?: ReadonlyMap<number, { aiProb: number; categories: string[] }>,
+  previewChars = 14,
+): { formatted: string; totalParagraphs: number } {
+  const blocks = parseParagraphs(content);
+  if (!blocks.length) return { formatted: '', totalParagraphs: 0 };
+  const lines = blocks.map((b) => {
+    const score = scoreMap?.get(b.number);
+    const statusTag = score
+      ? score.aiProb < 0.2
+        ? `[绿 ${score.aiProb.toFixed(2)}]`
+        : score.aiProb < 0.5
+          ? `[黄 ${score.aiProb.toFixed(2)}]`
+          : `[红 ${score.aiProb.toFixed(2)}]`
+      : '';
+    const head = b.text.length > previewChars ? `${b.text.slice(0, previewChars)}…` : b.text;
+    return `[P${b.number}]${statusTag} (${b.text.length}字) ${head}`;
+  });
+  return {
+    formatted: lines.join('\n'),
+    totalParagraphs: blocks.length,
   };
 }
 

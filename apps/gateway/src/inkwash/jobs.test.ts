@@ -114,4 +114,61 @@ describe('rewrite job lifecycle', () => {
     await flushQueue();
     expect(jobs.get(first.jobId, 'alice')?.status).toBe('completed');
   });
+
+  it('settles all active and queued jobs on async close() and rejects new starts', async () => {
+    const { jobs } = makeJobs();
+    const outcomes: Array<{
+      jobId: string;
+      status: string;
+      httpStatus: number;
+      errorCode: string | null;
+    }> = [];
+    let releaseSettlement: (() => void) | null = null;
+    const settlementDone = vi.fn();
+
+    const first = jobs.start(payload, 'alice', 'op_shutdown_1', {
+      onSettled: async (outcome) => {
+        outcomes.push({
+          jobId: outcome.jobId,
+          status: outcome.status,
+          httpStatus: outcome.httpStatus,
+          errorCode: outcome.errorCode,
+        });
+        await new Promise<void>((resolve) => {
+          releaseSettlement = resolve;
+        });
+        settlementDone();
+      },
+    });
+    const second = jobs.start(payload, 'bob', 'op_shutdown_2', {
+      onSettled: () => {
+        outcomes.push({
+          jobId: 'throwing_cb',
+          status: 'cancelled',
+          httpStatus: 503,
+          errorCode: 'SERVER_SHUTDOWN',
+        });
+        // Returning a rejected promise must NOT cause unhandledRejection
+        return Promise.reject(new Error('transient db glitch'));
+      },
+    });
+
+    const closePromise = jobs.close(2_000);
+    await flushQueue();
+    expect(settlementDone).not.toHaveBeenCalled();
+    expect(outcomes).toHaveLength(2);
+    expect(outcomes[0]).toEqual({
+      jobId: first.jobId,
+      status: 'cancelled',
+      httpStatus: 503,
+      errorCode: 'SERVER_SHUTDOWN',
+    });
+
+    releaseSettlement!();
+    await closePromise;
+    expect(settlementDone).toHaveBeenCalledTimes(1);
+    expect(jobs.get(first.jobId, 'alice')?.errorCode).toBe('SERVER_SHUTDOWN');
+    expect(jobs.get(second.jobId, 'bob')?.errorCode).toBe('SERVER_SHUTDOWN');
+    expect(() => jobs.start(payload, 'charlie')).toThrow(/正在关闭或重启/);
+  });
 });

@@ -1,4 +1,5 @@
 import {
+  ArrowPathRoundedSquareIcon,
   ChatBubbleLeftEllipsisIcon,
   ChevronDownIcon,
   PencilSquareIcon,
@@ -8,29 +9,40 @@ import {
 } from '@heroicons/react/24/outline';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Toolbar } from '@astryxdesign/core/Toolbar';
-import type { ParagraphRange } from '@inkwash/core';
+import type { InkwashPolicyConfig, ParagraphRange } from '@inkwash/core';
 import type { ArticleReviewController, EditingState } from './useArticleReviewState';
 
 export interface SelectionActionDockProps {
   editing: EditingState | null;
   selectedNums: number[];
   selectedRanges: ParagraphRange[];
+  selectedChars?: number;
   rangeSummary: string;
   problemCount: number;
   isBusy: boolean;
+  policy?: InkwashPolicyConfig;
   review: ArticleReviewController;
+  onRewriteSection?: (range: ParagraphRange) => void;
 }
 
 export function SelectionActionDock({
   editing,
   selectedNums,
   selectedRanges,
+  selectedChars = 0,
   rangeSummary,
   problemCount,
   isBusy,
+  policy,
   review,
+  onRewriteSection,
 }: SelectionActionDockProps) {
   const isContiguous = selectedRanges.length === 1;
+  const canSectionDeepRewrite =
+    isContiguous &&
+    Boolean(onRewriteSection) &&
+    policy?.inkwashMode !== 'llm-only' &&
+    (selectedNums.length >= 3 || selectedChars >= 400);
   const editDelta = editing ? editing.draft.trim().length - editing.original.trim().length : 0;
 
   return (
@@ -182,6 +194,21 @@ export function SelectionActionDock({
                 )}
                 <span>精修</span>
               </button>
+              {canSectionDeepRewrite && onRewriteSection && selectedRanges[0] && (
+                <button
+                  type="button"
+                  className="inkwash-act"
+                  disabled={isBusy}
+                  title="对所选连续区段执行完整两阶段（Pass 1 + 多轮滑窗）深度整洗，区间外绿段逐字不动"
+                  onClick={() => {
+                    onRewriteSection(selectedRanges[0]!);
+                    review.clearSelection();
+                  }}
+                >
+                  <ArrowPathRoundedSquareIcon aria-hidden />
+                  <span>区段深洗</span>
+                </button>
+              )}
             </div>
           </div>
         )

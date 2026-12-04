@@ -13,6 +13,8 @@ export interface InkwashActionResult {
   revisionId: string | null;
   /** Set when the document moved on while the job ran and the result was saved on a side branch. */
   forkedBranch?: string;
+  /** Set when an ineffective rewrite was preserved on a candidate branch without advancing HEAD. */
+  candidateBranch?: string;
 }
 
 export type BusyKind = 'warming' | 'scan' | 'patch' | 'rewrite';
@@ -21,7 +23,7 @@ export const BUSY_LABELS: Record<BusyKind, string> = {
   warming: '引擎冷却唤醒中',
   scan: '正在体检全文',
   patch: '引擎正在定点精修所选段落',
-  rewrite: '引擎正在整章精修',
+  rewrite: '引擎正在精修',
 };
 
 export interface EngineActionContext {
@@ -46,6 +48,58 @@ export interface EngineActionContext {
 }
 
 /**
+ * Always commits onto a new side branch without advancing the active branch's HEAD.
+ * Caps branches sharing `prefix` at `maxBranches` (pruning oldest non-active branches)
+ * so repeated candidate runs never clutter the branch sidebar.
+ */
+export function commitToSideBranch(
+  latest: WorkspaceProject,
+  baseRevisionId: string,
+  params: Parameters<typeof commitRevision>[1],
+  options?: { prefix?: string; maxBranches?: number },
+): { project: WorkspaceProject; revisionId: string; branchName: string } {
+  const base = latest.revisions[baseRevisionId];
+  if (!base) throw new Error('原始版本已不存在，结果无法保存');
+  const prefix = options?.prefix ?? '引擎候选';
+  const maxBranches = Math.max(1, options?.maxBranches ?? 3);
+
+  // Prune oldest non-active branches under the same prefix before allocating the new one.
+  const prefixRe = new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?:-\\d+)?$`, 'u');
+  const existingSamePrefix = latest.branches
+    .filter((b) => b.name !== latest.currentBranch && prefixRe.test(b.name))
+    .sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt));
+  const dropCount = Math.max(0, existingSamePrefix.length - (maxBranches - 1));
+  const toDrop = new Set(existingSamePrefix.slice(0, dropCount).map((b) => b.name));
+  const keptBranches = toDrop.size
+    ? latest.branches.filter((b) => !toDrop.has(b.name))
+    : latest.branches;
+
+  let name = prefix;
+  let i = 2;
+  while (keptBranches.some((b) => b.name === name)) name = `${prefix}-${i++}`;
+  const now = new Date().toISOString();
+  const temp: WorkspaceProject = {
+    ...latest,
+    currentBranch: name,
+    headRevisionId: baseRevisionId,
+    branches: [
+      ...keptBranches,
+      { name, headRevisionId: baseRevisionId, createdAt: now, updatedAt: now },
+    ],
+  };
+  const c = commitRevision(temp, params);
+  return {
+    project: {
+      ...c.project,
+      currentBranch: latest.currentBranch,
+      headRevisionId: latest.headRevisionId,
+    },
+    revisionId: c.revision.id,
+    branchName: name,
+  };
+}
+
+/**
  * Commits a job result onto the revision it was computed from (W01):
  * - base is still HEAD → normal commit;
  * - base is no longer HEAD → commit on a new side branch, HEAD and the author's newer
@@ -60,30 +114,14 @@ export function commitOnBase(
     const c = commitRevision(latest, params);
     return { project: c.project, revisionId: c.revision.id };
   }
-  const base = latest.revisions[baseRevisionId];
-  if (!base) throw new Error('原始版本已不存在，结果无法保存');
-  let name = '引擎结果';
-  let i = 2;
-  while (latest.branches.some((b) => b.name === name)) name = `引擎结果-${i++}`;
-  const now = new Date().toISOString();
-  const temp: WorkspaceProject = {
-    ...latest,
-    currentBranch: name,
-    headRevisionId: baseRevisionId,
-    branches: [
-      ...latest.branches,
-      { name, headRevisionId: baseRevisionId, createdAt: now, updatedAt: now },
-    ],
-  };
-  const c = commitRevision(temp, params);
+  const side = commitToSideBranch(latest, baseRevisionId, params, {
+    prefix: '引擎结果',
+    maxBranches: 10,
+  });
   return {
-    project: {
-      ...c.project,
-      currentBranch: latest.currentBranch,
-      headRevisionId: latest.headRevisionId,
-    },
-    revisionId: c.revision.id,
-    forkedBranch: name,
+    project: side.project,
+    revisionId: side.revisionId,
+    forkedBranch: side.branchName,
   };
 }
 

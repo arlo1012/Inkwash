@@ -39,6 +39,7 @@ import {
   listMemoryCallLogs,
   listMemoryLedger,
   performMemoryDailyCheckin,
+  reclaimExpiredMemoryReservations,
   recordMemoryCallLog,
   reserveMemoryCredits,
   settleMemoryReservedCall,
@@ -89,6 +90,7 @@ import type {
   DbModelRecord,
   GatewayRepository,
   PagedResult,
+  ReclaimedReservationsResult,
   RuntimeSecretsRecord,
   SensitiveWordFilter,
   SensitiveWordsFingerprint,
@@ -109,6 +111,7 @@ export class MemoryGatewayRepository implements GatewayRepository {
       apiKeys: new Map(),
       models: new Map(),
       ledger: [],
+      reservations: new Map(),
       checkins: new Map(),
       logs: [],
       sensitiveWords: new Map(),
@@ -191,8 +194,9 @@ export class MemoryGatewayRepository implements GatewayRepository {
     credits: number,
     reservationId: string,
     note: string,
+    ttlMs?: number,
   ): Promise<{ reserved: number; balanceAfter: number }> {
-    return reserveMemoryCredits(this.store, userId, credits, reservationId, note);
+    return reserveMemoryCredits(this.store, userId, credits, reservationId, note, ttlMs);
   }
 
   settleReservedCall(
@@ -200,6 +204,10 @@ export class MemoryGatewayRepository implements GatewayRepository {
     settlement?: CallSettlementSpec,
   ): Promise<SettledCallResult> {
     return settleMemoryReservedCall(this.store, entry, settlement);
+  }
+
+  reclaimExpiredReservations(now?: Date): Promise<ReclaimedReservationsResult> {
+    return reclaimExpiredMemoryReservations(this.store, now);
   }
 
   chargeUsage(

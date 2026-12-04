@@ -3,37 +3,95 @@ import type { EnginePatchSegment } from '../useInkwashActions';
 import { mapRangesToHead } from './scope';
 import type { AgentToolRuntime, ToolCtx } from './types';
 
+const SECTION_REWRITE_MIN_RECOMMENDED_CHARS = 380;
+
 export function createRunInkwashRewriteTool(
   rt: AgentToolRuntime,
 ): AgentToolExecutor['run_inkwash_rewrite'] {
-  return async (args) => {
-    if (rt.getLatestScope()) {
+  return async (args, ctx?: ToolCtx) => {
+    const cur = await rt.resolveScopedDoc();
+    if (!cur) {
+      return {
+        ok: false,
+        summary: '目标文稿已不存在，精修已取消',
+        contentForModel: '目标文稿已不存在或已被移除，无法执行精修。',
+        error: '文稿不存在',
+      };
+    }
+
+    const prevAllowed = rt.syncScopeToDoc(cur)?.allowedParagraphs ?? null;
+    let mappedRange: { from: number; to: number } | undefined;
+
+    if (args.range) {
+      const mapped = mapRangesToHead(cur, ctx?.stepBaseRevisionId, [args.range]);
+      if (!mapped || !mapped[0]) {
+        return {
+          ok: false,
+          summary: '正文已变化，区段段号无法对应',
+          contentForModel:
+            '正文在你读取之后发生了变化，原区段段号已无法对应。请按需检索最新段号后再调用。',
+          error: '段号已失效',
+        };
+      }
+      if (!rt.inScope(cur, mapped)) {
+        return {
+          ok: false,
+          summary: '区段整洗超出用户限定的段落范围，已拦截',
+          contentForModel: `用户本轮只允许处理 ${rt.formatCurrentScopeLabel(cur)}，区段整洗范围超出选区已被拦截。`,
+          error: '超出范围',
+        };
+      }
+      mappedRange = mapped[0];
+      const blocks = parseParagraphs(getHeadRevision(cur).content);
+      const sectionChars = blocks
+        .slice(mappedRange.from - 1, mappedRange.to)
+        .map((b) => b.text)
+        .join('\n\n').length;
+      if (sectionChars < SECTION_REWRITE_MIN_RECOMMENDED_CHARS && !args.force) {
+        return {
+          ok: false,
+          summary: `目标区段仅 ${sectionChars} 字，建议改用局部精修`,
+          contentForModel: `区段整洗（Pass 1 + Pass 2）适合约 400–3000 字的连续红区，当前第${mappedRange.from}-${mappedRange.to}段仅 ${sectionChars} 字（偏短易被 Pass 2 跳过）。请优先使用 run_inkwash_patch 处理短区段；如确需强制区段整洗，请传 force=true。`,
+          error: '区段偏短',
+        };
+      }
+    } else if (rt.getLatestScope()) {
       return {
         ok: false,
         summary: '本轮限定了段落范围，禁止整章改写',
-        contentForModel:
-          '用户本轮限定了段落范围，禁止整章改写。请改用 run_inkwash_patch 或 patch_paragraphs 处理所选段落。',
+        contentForModel: `用户本轮限定了段落范围（${rt.formatCurrentScopeLabel(cur)}），禁止不带 range 的整章改写。请传入选区内的 range 参数执行区段整洗，或改用 run_inkwash_patch / patch_paragraphs。`,
         error: '超出范围',
       };
     }
+
     try {
       const res = await rt.executeEngineRewrite({
         docId: rt.docKey,
+        ...(mappedRange ? { range: mappedRange } : {}),
         force: args.force,
         linkedTurnId: rt.getCurrentTurnId() || undefined,
         signal: rt.signal,
       });
-      await rt.resolveScopedDoc();
+      const afterDoc = await rt.resolveScopedDoc();
+      const scopeShiftNotice =
+        res.ok && res.revisionId && !res.forkedBranch && !res.candidateBranch && afterDoc
+          ? rt.formatScopeShiftNotice(prevAllowed, afterDoc)
+          : null;
       return {
         ok: res.ok,
         summary: res.summary,
-        contentForModel: res.notes,
+        contentForModel: scopeShiftNotice ? `${res.notes}\n${scopeShiftNotice}` : res.notes,
         createdRevisionId: res.revisionId,
         ...(res.ok ? {} : { error: res.summary }),
       };
     } catch (err) {
       const msg = rt.handleGatewayError(err);
-      return { ok: false, summary: msg, contentForModel: `整章精修失败：${msg}`, error: msg };
+      return {
+        ok: false,
+        summary: msg,
+        contentForModel: `${mappedRange ? '区段整洗' : '整章精修'}失败：${msg}`,
+        error: msg,
+      };
     }
   };
 }
@@ -56,7 +114,7 @@ export function createRunInkwashPatchTool(
       return {
         ok: false,
         summary: '正文已变化，段号无法对应',
-        contentForModel: '正文在你读取之后发生了变化，请重新 get_article_state 后再调用。',
+        contentForModel: '正文在你读取之后发生了变化，请按需检索最新段号后再调用。',
         error: '段号已失效',
       };
     }

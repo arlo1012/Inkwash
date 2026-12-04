@@ -5,6 +5,7 @@ import { loadDocumentVcsDetailed } from '../../../infra/storage/db';
 import {
   BUSY_LABELS,
   commitOnBase,
+  commitToSideBranch,
   executeWithWarmupRetry,
   normalizeEngineError,
   type BusyKind,
@@ -16,7 +17,7 @@ import { runScanAction, type ScanActionOptions } from './inkwash/scan';
 import { runSurgicalPatchAction, type SurgicalPatchOptions } from './inkwash/surgical';
 import { runRewriteAction, type RewriteActionOptions } from './inkwash/rewrite';
 
-export { commitOnBase, type EnginePatchSegment, type InkwashActionResult };
+export { commitOnBase, commitToSideBranch, type EnginePatchSegment, type InkwashActionResult };
 
 export function useInkwashActions(params: {
   projectRef: { current: WorkspaceProject | null };

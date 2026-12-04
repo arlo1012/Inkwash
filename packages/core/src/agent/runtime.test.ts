@@ -853,4 +853,261 @@ describe('Agent baseline refresh and approval defaults', () => {
       expect(typeof tc.completedAt).toBe('number');
     }
   });
+
+  it('keeps systemPrompt static across steps, injects ephemeral workspace_state, and folds stale pre-rewrite reads on paragraph-count change', async () => {
+    const seenRequests: Array<{
+      messages: Array<{ role: string; content?: string }>;
+    }> = [];
+    const recordBody = (init?: RequestInit) => {
+      const raw = typeof init?.body === 'string' ? init.body : '{}';
+      seenRequests.push(JSON.parse(raw) as { messages: Array<{ role: string; content?: string }> });
+    };
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce((_url: string, init?: RequestInit) => {
+        recordBody(init);
+        return Promise.resolve(
+          toolResponse([{ name: 'get_article_state', args: { fromParagraph: 1, toParagraph: 3 } }]),
+        );
+      })
+      .mockImplementationOnce((_url: string, init?: RequestInit) => {
+        recordBody(init);
+        return Promise.resolve(toolResponse([{ name: 'run_inkwash_rewrite', args: {} }]));
+      })
+      .mockImplementationOnce((_url: string, init?: RequestInit) => {
+        recordBody(init);
+        return Promise.resolve(
+          makeChatSse([
+            'data: {"choices":[{"delta":{"content":"整章去味与校验完成。"}}]}\n\n',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+            'data: [DONE]\n\n',
+          ]),
+        );
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    let project = createWorkspaceProject({
+      title: '上下文折叠测试',
+      initialContent: '旧版第一段正文。\n\n旧版第二段正文。\n\n旧版第三段正文。',
+      policy: defaultInkwashPolicy('balanced', 'engine-auto'),
+    });
+    const executor = successfulExecutor();
+    executor.get_article_state = vi.fn().mockResolvedValue({
+      ok: true,
+      summary: '读取第 1-3 段',
+      contentForModel:
+        '当前版本摘要（共 3 段）\n' +
+        `[P1] 旧版第一段正文。${'这里是用于触发上下文折叠阈值的冗长旧版正文内容。'.repeat(5)}\n\n` +
+        `[P2] 旧版第二段正文。${'这里是用于触发上下文折叠阈值的冗长旧版正文内容。'.repeat(5)}\n\n` +
+        '[P3] 旧版第三段正文。',
+    });
+    executor.run_inkwash_rewrite = vi.fn().mockImplementation(() => {
+      const committed = commitRevision(project, {
+        content: '新版重构第一段正文。\n\n新版重构第二段正文。',
+        actor: 'engine-rewrite',
+        message: '整章精修',
+      });
+      project = committed.project;
+      return Promise.resolve({
+        ok: true,
+        summary: '整章精修完成（3段→2段）',
+        contentForModel: '整章精修完成，段数 3→2。',
+        createdRevisionId: committed.revision.id,
+      });
+    });
+
+    await runAgentTurn({
+      profile: testProfile(),
+      getProject: () => project,
+      history: [],
+      userMessage: '帮我整章去味',
+      executionMode: 'auto',
+      executor,
+      onTurnUpdate: () => undefined,
+    });
+
+    expect(seenRequests).toHaveLength(3);
+    // System prompt is byte-identical across all 3 steps (KV cache friendly)
+    const sys0 = seenRequests[0]!.messages[0]!.content;
+    const sys1 = seenRequests[1]!.messages[0]!.content;
+    const sys2 = seenRequests[2]!.messages[0]!.content;
+    expect(sys0).toBe(sys1);
+    expect(sys1).toBe(sys2);
+    expect(sys0).not.toContain('旧版第一段正文');
+
+    // Trailing message on step 3 carries ephemeral <workspace_state> with updated paragraph count (2)
+    const step3Msgs = seenRequests[2]!.messages;
+    const trailingContent = step3Msgs[step3Msgs.length - 1]!.content ?? '';
+    expect(trailingContent).toContain('<workspace_state>');
+    expect(trailingContent).toContain('共 2 段');
+
+    // Step 1's stale get_article_state tool result is folded after paragraph count changed 3 -> 2
+    const firstToolMsg = step3Msgs.find((m) => m.role === 'tool');
+    expect(firstToolMsg?.content).toContain('[已折叠：');
+    expect(firstToolMsg?.content).not.toContain('旧版第一段正文');
+  });
+
+  it('allows scoped section run_inkwash_rewrite({ range }) and caps full-chapter rewrites to 1 per turn', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          toolResponse([
+            {
+              name: 'run_inkwash_rewrite',
+              args: { range: { from: 2, to: 3 }, reason: '区段深洗' },
+            },
+          ]),
+        )
+        .mockResolvedValueOnce(
+          makeChatSse([
+            'data: {"choices":[{"delta":{"content":"选区内区段深洗完成。"}}]}\n\n',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+            'data: [DONE]\n\n',
+          ]),
+        ),
+    );
+
+    let scopedProj = createWorkspaceProject({
+      title: '区段深洗测试',
+      initialContent: '第一段。\n\n第二段。\n\n第三段。\n\n第四段。',
+      policy: defaultInkwashPolicy('balanced', 'engine-auto'),
+    });
+    const scopedExec = successfulExecutor();
+    scopedExec.run_inkwash_rewrite = vi.fn().mockImplementation(() => {
+      const committed = commitRevision(scopedProj, {
+        content: '第一段。\n\n改后区段整合并重排。\n\n第四段。',
+        actor: 'engine-rewrite',
+        message: '区段深洗',
+      });
+      scopedProj = committed.project;
+      return Promise.resolve({
+        ok: true,
+        summary: '区段深洗完成',
+        contentForModel: '区段深洗完成',
+        createdRevisionId: committed.revision.id,
+      });
+    });
+
+    const scopedTurn = await runAgentTurn({
+      profile: testProfile(),
+      getProject: () => scopedProj,
+      history: [],
+      userMessage: '深洗选中区段',
+      executionMode: 'auto',
+      scope: { allowedParagraphs: [2, 3], baseRevisionId: scopedProj.headRevisionId },
+      executor: scopedExec,
+      onTurnUpdate: () => undefined,
+    });
+    expect(scopedTurn.toolCalls[0]?.status).toBe('succeeded');
+    expect(scopedExec.run_inkwash_rewrite).toHaveBeenCalledWith(
+      expect.objectContaining({ range: { from: 2, to: 3 } }),
+      expect.anything(),
+    );
+
+    // Full-chapter anti-lottery cap: 2nd full-chapter rewrite in same turn is rejected
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(toolResponse([{ name: 'run_inkwash_rewrite', args: {} }]))
+        .mockResolvedValueOnce(
+          toolResponse([{ name: 'run_inkwash_rewrite', args: { force: true } }]),
+        )
+        .mockResolvedValueOnce(
+          makeChatSse([
+            'data: {"choices":[{"delta":{"content":"不再重复跑整章。"}}]}\n\n',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+            'data: [DONE]\n\n',
+          ]),
+        ),
+    );
+    const capProj = createWorkspaceProject({
+      title: '整章上限测试',
+      initialContent: '第一段。\n\n第二段。',
+      policy: defaultInkwashPolicy('balanced', 'engine-auto'),
+    });
+    const capExec = successfulExecutor();
+    const capTurn = await runAgentTurn({
+      profile: testProfile(),
+      getProject: () => capProj,
+      history: [],
+      userMessage: '整章去味',
+      executionMode: 'auto',
+      executor: capExec,
+      onTurnUpdate: () => undefined,
+    });
+    expect(capTurn.toolCalls[0]?.status).toBe('succeeded');
+    expect(capTurn.toolCalls[1]?.status).toBe('rejected');
+    expect(capTurn.toolCalls[1]?.error).toContain('已执行过 1 次整章精修');
+  });
+
+  it('enforces pre-approval scope check with text-anchored replace_snippets relocation inside allowedParagraphs', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          toolResponse([
+            {
+              name: 'replace_snippets',
+              args: {
+                // Hint says P4 (outside scope [2,3]), text uniquely lives in P2 (inside scope) -> allowed!
+                edits: [
+                  {
+                    paragraph: 4,
+                    oldText: '老周压低声音说打机锋？“当心让人听见',
+                    newText: '老周压低声音说打机锋？当心让人听见',
+                  },
+                ],
+                summary: '修引号',
+              },
+            },
+            {
+              name: 'replace_snippets',
+              args: {
+                // Text only lives in P1 (outside scope [2,3]) -> MUST be rejected before execution!
+                edits: [
+                  {
+                    paragraph: 2,
+                    oldText: '第一段开场白不可越界修改',
+                    newText: '篡改第一段',
+                  },
+                ],
+                summary: '越界修改',
+              },
+            },
+          ]),
+        )
+        .mockResolvedValueOnce(
+          makeChatSse([
+            'data: {"choices":[{"delta":{"content":"仅修改了选区内段落。"}}]}\n\n',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+            'data: [DONE]\n\n',
+          ]),
+        ),
+    );
+
+    const project = createWorkspaceProject({
+      title: '选区锚定替换测试',
+      initialContent:
+        '第一段开场白不可越界修改。\n\n第二段：老周压低声音说打机锋？“当心让人听见。\n\n第三段：风声渐紧。\n\n第四段：收尾。',
+    });
+    const executor = successfulExecutor();
+    const turn = await runAgentTurn({
+      profile: testProfile(),
+      getProject: () => project,
+      history: [],
+      userMessage: '修复选中段引号',
+      executionMode: 'auto',
+      scope: { allowedParagraphs: [2, 3], baseRevisionId: project.headRevisionId },
+      executor,
+      onTurnUpdate: () => undefined,
+    });
+
+    expect(turn.toolCalls[0]?.status).toBe('succeeded');
+    expect(turn.toolCalls[1]?.status).toBe('rejected');
+    expect(executor.replace_snippets).toHaveBeenCalledTimes(1);
+  });
 });

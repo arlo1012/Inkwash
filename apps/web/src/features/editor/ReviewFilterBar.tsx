@@ -72,18 +72,27 @@ export function ReviewFilterBar({
   onRewriteViaEngine,
 }: ReviewFilterBarProps) {
   const itemCount = marginItems.length;
-  const showQuickAction =
-    !isBusy &&
-    Boolean(liveRouting) &&
-    !liveRouting?.targetMet &&
-    (aiProblemNums.length > 0 || policy.inkwashMode === 'engine-auto');
-  const hasStripActions =
-    built.orphanedNotes.length > 0 || built.problemNums.length > 0 || showQuickAction;
   const isSurgicalQuick =
     policy.inkwashMode === 'engine-auto' &&
     liveRouting?.route === 'surgical_only' &&
     aiProblemRanges.length > 0 &&
     aiProblemRanges.length <= 12;
+  const showQuickAction =
+    !isBusy &&
+    Boolean(liveRouting) &&
+    !liveRouting?.targetMet &&
+    (aiProblemNums.length > 0 || policy.inkwashMode === 'engine-auto');
+  const showFullRewriteEscape =
+    !isBusy &&
+    Boolean(onRewriteViaEngine) &&
+    policy.inkwashMode !== 'llm-only' &&
+    Boolean(scan) &&
+    (!showQuickAction || policy.inkwashMode !== 'engine-auto' || isSurgicalQuick);
+  const hasStripActions =
+    built.orphanedNotes.length > 0 ||
+    built.problemNums.length > 0 ||
+    showQuickAction ||
+    showFullRewriteEscape;
 
   return (
     <div className="inkwash-review-strip">
@@ -245,6 +254,17 @@ export function ReviewFilterBar({
                   : '整章引擎精修'
                 : '交给助手'}
             </span>
+          </button>
+        )}
+        {showFullRewriteEscape && onRewriteViaEngine && (
+          <button
+            type="button"
+            className="inkwash-act"
+            title="直接调用去味引擎执行整章重构与滑窗精修（生成独立版本，可随时对比或回退）"
+            onClick={onRewriteViaEngine}
+          >
+            <WrenchScrewdriverIcon aria-hidden />
+            <span>整章精修</span>
           </button>
         )}
         <span className="inkwash-strip-sep" aria-hidden="true" />

@@ -63,7 +63,7 @@ export interface ArticleWorkspaceProps {
   ) => void;
   onFormatText: (formattedContent: string) => void;
   onScanNow: () => void;
-  onRewriteViaEngine?: () => void;
+  onRewriteViaEngine?: (range?: { from: number; to?: number }) => void;
 }
 
 /** Stage paddings (left gutter + right) and column gap, see DocumentCanvas.css. */
@@ -434,7 +434,7 @@ export function ArticleWorkspace({
         onUpdateReaderSettings={update}
         onResetReaderSettings={reset}
         onFormatNow={handleFormatNow}
-        onRewriteViaEngine={onRewriteViaEngine}
+        onRewriteViaEngine={onRewriteViaEngine ? () => onRewriteViaEngine() : undefined}
         onRequestImportFile={requestImportFile}
         onExportMd={handleExportMd}
         onToggleInspector={onToggleInspector}
@@ -463,7 +463,7 @@ export function ArticleWorkspace({
             setFilter(next);
             review.clearActive();
           }}
-          onRewriteViaEngine={onRewriteViaEngine}
+          onRewriteViaEngine={onRewriteViaEngine ? () => onRewriteViaEngine() : undefined}
         />
       )}
 
@@ -545,10 +545,16 @@ export function ArticleWorkspace({
               editing={editing}
               selectedNums={selectedNums}
               selectedRanges={selectedRanges}
+              selectedChars={selectedNums.reduce(
+                (sum, n) => sum + (paragraphs[n - 1]?.text.length ?? 0),
+                0,
+              )}
               rangeSummary={rangeSummary}
               problemCount={built.problemNums.length}
               isBusy={isBusy}
+              policy={policy}
               review={review}
+              onRewriteSection={onRewriteViaEngine}
             />
           )}
         </div>

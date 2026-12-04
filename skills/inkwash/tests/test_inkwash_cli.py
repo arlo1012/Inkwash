@@ -224,6 +224,55 @@ class AlignmentRoutingAndFidelityTests(unittest.TestCase):
         )
         self.assertIsNone(diff_long["first_person_drop"])
 
+    def test_shared_quote_pairing_fixtures_and_snippet_relocation(self) -> None:
+        fixture_path = (
+            Path(__file__).resolve().parents[3]
+            / "packages"
+            / "core"
+            / "src"
+            / "inkwash"
+            / "quote-pairing.fixtures.json"
+        )
+        fixtures = json.loads(fixture_path.read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(fixtures), 8)
+        for case in fixtures:
+            diff = inkwash_cli.compute_fidelity_diff(case["orig"], case["out"])
+            qb = diff["quote_structure_break"]
+            self.assertEqual(
+                qb is not None,
+                case["expectNewQuoteBreak"],
+                msg=f"Fixture mismatch for {case['name']}: qb={qb}",
+            )
+            actual_paras = sorted({item["paragraph"] for item in (qb or {}).get("issues", [])})
+            self.assertEqual(
+                actual_paras,
+                case["expectIssueParagraphs"],
+                msg=f"Fixture paragraph mismatch for {case['name']}: qb={qb}",
+            )
+
+        # Text-anchored relocation handles shifted & out-of-range paragraph hint
+        chapter = "第一段开场白。\n\n第二段里老周压低声音说道打机锋？“当心让人听见外面的动静。\n\n第三段收尾。"
+        applied = inkwash_cli.apply_snippet_edits(
+            chapter,
+            [
+                {
+                    "paragraph": 12,
+                    "oldText": "打机锋？“当心让人听见",
+                    "newText": "打机锋？当心让人听见",
+                }
+            ],
+        )
+        self.assertEqual(applied["touched_paragraphs"], [2])
+        self.assertEqual(applied["relocations"], [{"index": 0, "from": 12, "to": 2}])
+        self.assertIn("打机锋？当心让人听见外面的动静。", applied["content"])
+
+        # Short (<4 non-punct chars) snippet does NOT blindly auto-relocate
+        with self.assertRaisesRegex(ValueError, "有效字符不足 4 字"):
+            inkwash_cli.apply_snippet_edits(
+                chapter,
+                [{"paragraph": 1, "oldText": "收尾。", "newText": "结束。"}],
+            )
+
 
 class TransportMockTests(unittest.TestCase):
     def test_direct_gateway_index_batch_pairing_and_cross_origin_redirect_strip(self) -> None:
@@ -398,6 +447,7 @@ class TransportMockTests(unittest.TestCase):
                 self.assertEqual(sent_items[0]["source_reference"], "第一段原始红段需要精修。")
                 self.assertEqual(sent_items[1]["source_reference"], "第三段原始红段也需要精修。")
                 self.assertEqual(sent_items[0]["repair_notes"], "锁定时间与人名")
+                self.assertIn("第二段绿色段落保持原样不动。", sent_items[0]["next_context"])
 
                 # CLI replace-snippets end-to-end with soft revert warning (never hard-rejects)
                 fixed_file = Path(tmp) / "fixed.txt"

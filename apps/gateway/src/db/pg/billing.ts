@@ -19,11 +19,13 @@ import {
   type CallLogInput,
   type CallSettlementSpec,
   type PagedResult,
+  type ReclaimedReservationsResult,
   type SettledCallResult,
 } from '../repository.js';
 import {
   clampPagination,
   computeSettlementAmounts,
+  DEFAULT_RESERVATION_TTL_MS,
   toIso,
   type PgContext,
   type PgUserRow,
@@ -188,10 +190,12 @@ export async function reservePgCredits(
   ctx: PgContext,
   userId: string,
   credits: number,
-  _reservationId: string,
-  _note: string,
+  reservationId: string,
+  note: string,
+  ttlMs = DEFAULT_RESERVATION_TTL_MS,
 ): Promise<{ reserved: number; balanceAfter: number }> {
   const safeCredits = Math.max(0, Math.floor(credits));
+  const safeTtlMs = Math.max(1, Math.floor(ttlMs));
   return ctx.withTx(async (client) => {
     const userRes = await client.query<{ credit_balance: number; status: string }>(
       'SELECT credit_balance, status FROM users WHERE id = $1 FOR UPDATE',
@@ -221,6 +225,12 @@ export async function reservePgCredits(
        WHERE id = $1`,
       [userId, nextBalance, safeCredits],
     );
+    const expiresAt = new Date(Date.now() + safeTtlMs);
+    await client.query(
+      `INSERT INTO credit_reservations (reservation_id, user_id, credits, note, expires_at)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [reservationId, userId, safeCredits, note, expiresAt],
+    );
     return { reserved: safeCredits, balanceAfter: nextBalance };
   });
 }
@@ -236,6 +246,30 @@ export async function settlePgReservedCall(
   }
 
   return ctx.withTx(async (client) => {
+    let effectiveReserved = settlement.reservedCredits;
+    let alreadySettled = false;
+
+    if (settlement.reservationId && settlement.reservedCredits > 0) {
+      const claimRes = await client.query<{ credits: number }>(
+        `UPDATE credit_reservations
+         SET settled_at = NOW()
+         WHERE reservation_id = $1 AND user_id = $2 AND settled_at IS NULL
+         RETURNING credits`,
+        [settlement.reservationId, settlement.userId],
+      );
+      if (claimRes.rows[0]) {
+        effectiveReserved = Number(claimRes.rows[0].credits);
+      } else {
+        const existingRes = await client.query<{ settled_at: Date | string | null }>(
+          'SELECT settled_at FROM credit_reservations WHERE reservation_id = $1',
+          [settlement.reservationId],
+        );
+        if (existingRes.rows[0]?.settled_at) {
+          alreadySettled = true;
+        }
+      }
+    }
+
     const userRes = await client.query<{
       credit_balance: number;
       total_credits_spent: number;
@@ -248,10 +282,16 @@ export async function settlePgReservedCall(
       return { logId, creditsCharged: 0, balanceAfter: null };
     }
 
+    if (alreadySettled) {
+      const currentBalance = Number(userRow.credit_balance);
+      const logId = await insertPgCallLog(client, entry, 0);
+      return { logId, creditsCharged: 0, balanceAfter: currentBalance };
+    }
+
     const { actualCharged, nextBalance, nextSpent, balanceChanged } = computeSettlementAmounts(
       Number(userRow.credit_balance),
       Number(userRow.total_credits_spent),
-      settlement.reservedCredits,
+      effectiveReserved,
       settlement.desiredCredits,
     );
 
@@ -275,6 +315,89 @@ export async function settlePgReservedCall(
       );
     }
     return { logId, creditsCharged: actualCharged, balanceAfter: nextBalance };
+  });
+}
+
+export async function reclaimExpiredPgReservations(
+  ctx: PgContext,
+  now: Date = new Date(),
+): Promise<ReclaimedReservationsResult> {
+  return ctx.withTx(async (client) => {
+    const expiredRes = await client.query<{
+      reservation_id: string;
+      user_id: string;
+      credits: number;
+      note: string;
+    }>(
+      `UPDATE credit_reservations
+       SET settled_at = NOW()
+       WHERE settled_at IS NULL AND expires_at <= $1
+       RETURNING reservation_id, user_id, credits, note`,
+      [now],
+    );
+    if (expiredRes.rows.length === 0) {
+      return { reclaimedCount: 0, refundedCredits: 0 };
+    }
+
+    const byUser = new Map<
+      string,
+      Array<{ reservationId: string; credits: number; note: string }>
+    >();
+    for (const row of expiredRes.rows) {
+      const list = byUser.get(row.user_id) ?? [];
+      list.push({
+        reservationId: row.reservation_id,
+        credits: Math.max(0, Number(row.credits)),
+        note: row.note ?? '',
+      });
+      byUser.set(row.user_id, list);
+    }
+
+    let reclaimedCount = 0;
+    let refundedCredits = 0;
+    const sortedUserIds = [...byUser.keys()].sort();
+    for (const userId of sortedUserIds) {
+      const userRes = await client.query<{
+        credit_balance: number;
+        total_credits_spent: number;
+      }>('SELECT credit_balance, total_credits_spent FROM users WHERE id = $1 FOR UPDATE', [
+        userId,
+      ]);
+      const userRow = userRes.rows[0];
+      if (!userRow) continue;
+
+      const items = byUser.get(userId)!;
+      const userRefund = items.reduce((sum, item) => sum + item.credits, 0);
+      let runningBalance = Number(userRow.credit_balance);
+      const nextBalance = runningBalance + userRefund;
+      const nextSpent = Math.max(0, Number(userRow.total_credits_spent) - userRefund);
+
+      if (userRefund > 0) {
+        await client.query(
+          `UPDATE users
+           SET credit_balance = $2,
+               total_credits_spent = $3,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [userId, nextBalance, nextSpent],
+        );
+      }
+
+      for (const item of items) {
+        reclaimedCount += 1;
+        if (item.credits <= 0) continue;
+        runningBalance += item.credits;
+        refundedCredits += item.credits;
+        const ledgerNote = item.note ? `${item.note}（超时自动退回）` : '预占积分超时自动退回';
+        await client.query(
+          `INSERT INTO credit_ledger (user_id, delta, balance_after, kind, ref_type, ref_id, note)
+           VALUES ($1, $2, $3, 'refund', 'reservation_expired', $4, $5)`,
+          [userId, item.credits, runningBalance, item.reservationId, ledgerNote],
+        );
+      }
+    }
+
+    return { reclaimedCount, refundedCredits };
   });
 }
 
