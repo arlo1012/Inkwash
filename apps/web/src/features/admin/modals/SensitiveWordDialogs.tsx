@@ -48,7 +48,6 @@ export function SensitiveWordPolicyDialog({
       purpose="form"
       width={520}
       maxHeight="calc(100dvh - 2rem)"
-      padding={0}
     >
       <Layout
         header={
@@ -142,7 +141,6 @@ export function SensitiveWordTestDialog({
       purpose="form"
       width={520}
       maxHeight="calc(100dvh - 2rem)"
-      padding={0}
     >
       <Layout
         header={
@@ -252,7 +250,6 @@ export function SensitiveWordCreateDialog({
       purpose="form"
       width={460}
       maxHeight="calc(100dvh - 2rem)"
-      padding={0}
     >
       <Layout
         header={
@@ -338,7 +335,6 @@ export function SensitiveWordImportDialog({
       purpose="form"
       width={520}
       maxHeight="calc(100dvh - 2rem)"
-      padding={0}
     >
       <Layout
         header={

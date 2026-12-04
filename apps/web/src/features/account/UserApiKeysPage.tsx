@@ -301,7 +301,6 @@ export function UserApiKeysPage() {
                 purpose="form"
                 width={440}
                 maxHeight="calc(100dvh - 2rem)"
-                padding={0}
               >
                 <Layout
                   header={
@@ -365,7 +364,6 @@ export function UserApiKeysPage() {
                 purpose="form"
                 width={560}
                 maxHeight="calc(100dvh - 2rem)"
-                padding={0}
               >
                 <Layout
                   header={
@@ -490,7 +488,6 @@ export function UserApiKeysPage() {
                 purpose="form"
                 width={600}
                 maxHeight="calc(100dvh - 2rem)"
-                padding={0}
               >
                 <Layout
                   header={

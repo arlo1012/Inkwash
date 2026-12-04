@@ -28,7 +28,6 @@ export function ModelFormDialog({ form, saving, onChange, onClose, onSave }: Mod
       purpose="form"
       width={720}
       maxHeight="min(820px, calc(100dvh - 2rem))"
-      padding={0}
     >
       <Layout
         header={

@@ -45,7 +45,6 @@ export function NameDialog({
       purpose="form"
       width={400}
       maxHeight="calc(100dvh - 2rem)"
-      padding={0}
     >
       <Layout
         header={

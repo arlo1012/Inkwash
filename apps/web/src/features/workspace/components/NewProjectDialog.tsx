@@ -242,7 +242,6 @@ export function NewProjectDialog({
       purpose="form"
       width={660}
       maxHeight="min(760px, calc(100dvh - 2rem))"
-      padding={0}
     >
       <Layout
         header={
