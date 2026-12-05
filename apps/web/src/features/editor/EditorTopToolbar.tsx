@@ -244,7 +244,9 @@ export function EditorTopToolbar({
                 ) : (
                   <PencilSquareIcon aria-hidden />
                 )}
-                <span>{isFullDocEdit ? '审阅' : '编辑'}</span>
+                <span className="inkwash-act-compact-label">
+                  {isFullDocEdit ? '审阅' : '编辑'}
+                </span>
               </button>
               <button
                 type="button"
@@ -255,7 +257,9 @@ export function EditorTopToolbar({
                 onClick={onCopyFullText}
               >
                 {isBodyCopied ? <CheckIcon aria-hidden /> : <ClipboardDocumentIcon aria-hidden />}
-                <span>{isBodyCopied ? '完成' : '复制'}</span>
+                <span className="inkwash-act-compact-label">
+                  {isBodyCopied ? '完成' : '复制'}
+                </span>
               </button>
             </>
           )}
@@ -280,7 +284,7 @@ export function EditorTopToolbar({
                 title={`策略速调（当前：${INKWASH_TARGET_LEVELS[policy.targetLevel].label}）`}
               >
                 <AdjustmentsHorizontalIcon aria-hidden />
-                <span>{policyShortLabel}</span>
+                <span className="inkwash-act-compact-label">{policyShortLabel}</span>
               </button>
             )}
           </Popover>

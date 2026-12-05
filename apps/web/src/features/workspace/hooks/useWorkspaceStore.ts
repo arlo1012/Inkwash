@@ -383,6 +383,7 @@ export function useWorkspaceStore(themeMode: 'light' | 'dark' | 'system') {
     pullFromDisk: docSync.pullFromDisk,
     pushToDisk: docSync.pushToDisk,
     checkout: docSync.checkout,
+    resetToRevision: docSync.resetToRev,
     createBranch: docSync.createBranch,
     importBundle: registry.importBundle,
     saveProfiles,

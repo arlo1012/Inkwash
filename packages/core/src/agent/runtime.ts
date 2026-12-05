@@ -699,7 +699,7 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
         pendingRewriteKey = `${rangeKey}:${fingerprintText(targetSlice)}`;
         if (executedRewriteKeys.has(pendingRewriteKey)) {
           const msg =
-            '本轮已对完全相同的区间与正文执行过一次引擎改写，为防止反复抽奖浪费算力已拦截。请结合当前结果/候选分支汇报，或改换策略后再试。';
+            '本轮已对完全相同的区间与正文执行过一次引擎改写，为防止反复抽奖浪费算力已拦截。请结合当前结果/候选版本汇报，或改换策略后再试。';
           record.status = 'rejected';
           record.completedAt = Date.now();
           record.error = msg;

@@ -210,7 +210,7 @@ export function getAgentToolSpecs(inkwashMode: InkwashMode): LlmToolSpec[] {
       {
         name: 'run_inkwash_rewrite',
         description:
-          '调用去味引擎执行「区段整洗（传 range，推荐 400–3000 字连续红区，其余绿段逐字不动）」或「整章去味（省略 range）」，自动运行 Pass 1 + 多轮滑窗 Pass 2 与本地保真差分雷达；若降幅未达预期将保存至候选分支供作者对比而不覆盖当前工作稿。',
+          '调用去味引擎执行「区段整洗（传 range，推荐 400–3000 字连续红区，其余绿段逐字不动）」或「整章去味（省略 range）」，自动运行 Pass 1 + 多轮滑窗 Pass 2 与本地保真差分雷达；若降幅未达预期将保存为候选版本供作者对比而不覆盖当前工作稿。',
         parameters: {
           type: 'object',
           properties: {

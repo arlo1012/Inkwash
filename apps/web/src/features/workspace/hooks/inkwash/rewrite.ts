@@ -245,7 +245,7 @@ export async function runRewriteAction(
           fidelityDiff,
         });
         const summary = candOut.branchName
-          ? `精修降幅未达预期，已保存至候选分支「${candOut.branchName}」（当前正文未变）`
+          ? '精修降幅未达预期，已保存为候选版本（当前正文未变，可在历史或对比中查看采用）'
           : effectiveness.reason;
         return {
           ok: false,

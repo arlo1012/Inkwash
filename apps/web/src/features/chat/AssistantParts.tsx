@@ -58,7 +58,7 @@ export const InkwashToolFallback: ToolCallMessagePartComponent = (props) => {
             type="button"
             variant="ghost"
             size="xs"
-            className="tw:text-muted-foreground tw:hover:text-foreground tw:h-6 tw:shrink-0 tw:px-1.5 tw:text-xs"
+            className="tw:text-muted-foreground tw:hover:text-foreground tw:h-6 tw:shrink-0 tw:whitespace-nowrap tw:px-1.5 tw:text-xs"
             onClick={() => onInspectRevisionDiff(record.createdRevisionId!)}
           >
             <GitCompareArrowsIcon className="tw:size-3" />

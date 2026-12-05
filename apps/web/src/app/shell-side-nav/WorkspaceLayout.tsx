@@ -529,6 +529,18 @@ function WorkspaceLayoutInner({
                                 ctrl.setSection('article');
                                 if (ctrl.isMobileViewport) ctrl.setMobileTab('article');
                               }}
+                              onResetRevision={(revId) => {
+                                if (isLocked) return;
+                                const tag = formatVersionTag({ id: revId }, versionMap);
+                                const { removedCount } = store.resetToRevision(revId);
+                                showToast({
+                                  body:
+                                    removedCount > 0
+                                      ? `已回退至 ${tag}，并清理 ${removedCount} 条后续/候选记录`
+                                      : `已回退至 ${tag}`,
+                                  uniqueID: 'reset-ver',
+                                });
+                              }}
                               onSelectCompare={(baseId, targetId) => {
                                 store.setCompareBaseId(baseId);
                                 store.setCompareTargetId(targetId);

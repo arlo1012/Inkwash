@@ -133,13 +133,13 @@ export function buildRewriteFeedbackNotes(params: {
   if (action === 'ineffective') {
     const lines = [
       candidateBranch
-        ? `精修验收未达预期（当前工作稿未覆盖，已自动保存至候选分支「${candidateBranch}」供作者对比或手动采用；本次推理已计费）。`
+        ? '精修验收未达预期（当前工作稿未覆盖，已自动保存为候选版本供作者对比或手动采用；本次推理已计费）。'
         : '精修验收未通过（已拦截，未覆盖当前工作稿）。',
       `整段异味指数：${jevBefore?.segment_ai_prob ?? 'N/A'} → ${jevAfter?.segment_ai_prob ?? 'N/A'}；265 字短窗过检率：${pct(jevBefore?.window_265?.pass_rate_lt05)} → ${pct(jevAfter?.window_265?.pass_rate_lt05)}；字数：${inChars} → ${outChars}。`,
     ];
     if (warnings.length) lines.push(`原因与预警：${warnings.join('；')}`);
     lines.push(
-      '建议：请勿用相同参数盲目重跑；可先对结构注水段减脂，或改用局部精修 / 区段整洗（run_inkwash_rewrite(range=...)）定向突破，也可由作者直接对比采用候选分支。',
+      '建议：请勿用相同参数盲目重跑；可先对结构注水段减脂，或改用局部精修 / 区段整洗（run_inkwash_rewrite(range=...)）定向突破，也可由作者直接对比采用候选版本。',
     );
     return lines.join('\n');
   }

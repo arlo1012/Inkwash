@@ -6,30 +6,24 @@ import {
   ArrowUturnLeftIcon,
   ExclamationTriangleIcon,
   MagnifyingGlassIcon,
+  TrashIcon,
+  XMarkIcon,
 } from '@heroicons/react/24/outline';
-import { Toolbar } from '@astryxdesign/core/Toolbar';
-import { Badge } from '@astryxdesign/core/Badge';
-import { Banner } from '@astryxdesign/core/Banner';
-import { Button } from '@astryxdesign/core/Button';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
-import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { useToast } from '@astryxdesign/core/Toast';
-import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
-import { Icon } from '@astryxdesign/core/Icon';
-import { HStack } from '@astryxdesign/core/Layout';
-import { Text } from '@astryxdesign/core/Text';
-import { TextInput } from '@astryxdesign/core/TextInput';
 import {
   applyHunkRevert,
   computeArticleDiff,
   ExportBundleV1Schema,
   findRegressedDiffHunks,
+  getRevisionLineage,
   getRootRevision,
   type RevisionActor,
   type RevisionNode,
   type WorkspaceProject,
 } from '@inkwash/core';
 import { formatCompactTime } from '../../shared/format';
+import { ActionConfirmPopover } from '../editor/ActionConfirmPopover';
 import { IdeaDiffGrid } from '../diff/IdeaDiffGrid';
 import { buildVersionNumberMap, formatVersionTag, listLinearRevisions } from './versionLabels';
 import './CommitGraphPanel.css';
@@ -38,6 +32,7 @@ export interface CommitGraphPanelProps {
   project: WorkspaceProject;
   isBusy?: boolean;
   onRestoreRevision: (revisionId: string) => void;
+  onResetRevision?: (revisionId: string) => void;
   onSelectCompare: (baseId: string, targetId: string) => void;
   onImportProjectBundle: (project: WorkspaceProject) => void;
   onRevertHunk?: (revertedContent: string, hunkLabel: string) => void;
@@ -66,6 +61,18 @@ const ACTOR_LABELS: Record<
   import: { label: '导入', variant: 'neutral', group: 'manual', dotTone: 'manual' },
 };
 
+const ACTOR_TONE_MAP: Record<
+  'neutral' | 'info' | 'success' | 'warning' | 'purple' | 'blue',
+  string | undefined
+> = {
+  neutral: undefined,
+  info: 'info',
+  success: 'green',
+  warning: 'amber',
+  purple: 'purple',
+  blue: 'blue',
+};
+
 function scoreTone(prob: number): 'green' | 'warn' | 'danger' {
   if (prob < 0.2) return 'green';
   if (prob < 0.5) return 'warn';
@@ -88,6 +95,7 @@ export function CommitGraphPanel({
   project,
   isBusy = false,
   onRestoreRevision,
+  onResetRevision,
   onSelectCompare,
   onImportProjectBundle,
   onRevertHunk,
@@ -179,6 +187,14 @@ export function CommitGraphPanel({
   const canRevertPreview = Boolean(
     !isBusy && onRevertHunk && selectedRev.id === project.headRevisionId,
   );
+  const selectedLineageCount = useMemo(
+    () => getRevisionLineage(project, selectedRev.id).length,
+    [project, selectedRev.id],
+  );
+  const resetDiscardCount = Math.max(
+    0,
+    Object.keys(project.revisions).length - selectedLineageCount,
+  );
 
   const handleExportBundle = () => {
     const payload = {
@@ -230,84 +246,93 @@ export function CommitGraphPanel({
 
   return (
     <div className="inkwash-history-split">
-      {/* Top Toolbar */}
-      <Toolbar
-        label="修改历史工具栏"
-        size="sm"
-        className="inkwash-sub-toolbar"
-        startContent={
-          <HStack gap={2} vAlign="center" style={{ flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
-            <div style={{ minWidth: 180, flex: '0 1 240px' }}>
-              <TextInput
-                label="搜索历史记录"
-                isLabelHidden
-                size="sm"
-                hasClear
-                startIcon={MagnifyingGlassIcon}
-                placeholder="搜索版本号或说明…"
-                value={search}
-                onChange={setSearch}
-              />
-            </div>
-
-            <SegmentedControl
-              label="来源筛选"
-              size="sm"
-              value={actorFilter}
-              onChange={(v) => {
-                if (v === 'all' || v === 'engine' || v === 'agent' || v === 'manual') {
-                  setActorFilter(v);
-                }
-              }}
-            >
-              <SegmentedControlItem value="all" label="全部" />
-              <SegmentedControlItem value="engine" label="引擎" />
-              <SegmentedControlItem value="agent" label="助手" />
-              <SegmentedControlItem value="manual" label="手工" />
-            </SegmentedControl>
-
-            <span className="inkwash-meta-text" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              {allRevisions.length} 版 · {scannedCount} 次体检
-              {search.trim() || actorFilter !== 'all' ? ` · 匹配 ${timelineItems.length}` : ''}
-            </span>
-          </HStack>
-        }
-        endContent={
-          <HStack gap={1} vAlign="center">
+      {/* Top Filter Strip */}
+      <div className="inkwash-sub-strip" role="region" aria-label="修改历史筛选">
+        <div className="inkwash-sub-strip-group" style={{ flex: 1, overflow: 'hidden' }}>
+          <label className="inkwash-inline-search" aria-label="搜索历史记录">
+            <MagnifyingGlassIcon aria-hidden />
             <input
-              ref={importRef}
-              type="file"
-              accept="application/json,.json"
-              hidden
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void handleImportBundle(f);
-                e.target.value = '';
-              }}
+              type="text"
+              placeholder="搜索版本号或说明…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
             />
-            <DropdownMenu
-              alignment="end"
-              button={{
-                label: '备份',
-                size: 'sm',
-                variant: 'ghost',
-              }}
-              items={[
-                {
-                  label: '导入记录',
-                  icon: <Icon icon={ArrowUpTrayIcon} size="sm" />,
-                  onClick: () => importRef.current?.click(),
-                },
-                {
-                  label: '导出记录',
-                  icon: <Icon icon={ArrowDownTrayIcon} size="sm" />,
-                  onClick: handleExportBundle,
-                },
-              ]}
-            />
-          </HStack>
-        }
-      />
+            {search && (
+              <button
+                type="button"
+                className="inkwash-inline-search-clear"
+                aria-label="清空搜索"
+                onClick={() => setSearch('')}
+              >
+                <XMarkIcon aria-hidden />
+              </button>
+            )}
+          </label>
+
+          <div className="inkwash-seg-track" role="tablist" aria-label="来源筛选">
+            {(
+              [
+                ['all', '全部'],
+                ['engine', '引擎'],
+                ['agent', '助手'],
+                ['manual', '手工'],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                role="tab"
+                aria-selected={actorFilter === val}
+                data-active={actorFilter === val ? 'true' : undefined}
+                className="inkwash-seg-item"
+                onClick={() => setActorFilter(val)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <span
+            className="inkwash-meta-text inkwash-history-count"
+            style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
+          >
+            {allRevisions.length} 版 · {scannedCount} 次体检
+            {search.trim() || actorFilter !== 'all' ? ` · 匹配 ${timelineItems.length}` : ''}
+          </span>
+        </div>
+
+        <div className="inkwash-sub-strip-group" style={{ flexShrink: 0 }}>
+          <input
+            ref={importRef}
+            type="file"
+            accept="application/json,.json"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleImportBundle(f);
+              e.target.value = '';
+            }}
+          />
+          <button
+            type="button"
+            className="inkwash-act"
+            title="导入历史记录包"
+            onClick={() => importRef.current?.click()}
+          >
+            <ArrowUpTrayIcon aria-hidden />
+            <span>导入</span>
+          </button>
+          <button
+            type="button"
+            className="inkwash-act"
+            title="导出全部历史记录"
+            onClick={handleExportBundle}
+          >
+            <ArrowDownTrayIcon aria-hidden />
+            <span>导出</span>
+          </button>
+        </div>
+      </div>
 
       {/* Top pane: Interactive Vertical Timeline */}
       <div
@@ -346,11 +371,33 @@ export function CommitGraphPanel({
                   <div className="inkwash-timeline-main">
                     <div className="inkwash-timeline-lead">
                       <div className="inkwash-timeline-badges">
-                        <Badge variant={item.isCurrent ? 'blue' : 'neutral'} label={item.tag} />
-                        {item.isCurrent && <Badge variant="success" label="当前" />}
-                        <Badge variant={actor.variant} label={actor.label} />
+                        <span
+                          className="inkwash-rev-tag"
+                          data-kind="ver"
+                          data-tone={item.isCurrent ? 'blue' : undefined}
+                        >
+                          {item.tag}
+                        </span>
+                        {item.isCurrent && (
+                          <span className="inkwash-rev-tag" data-tone="green">
+                            当前
+                          </span>
+                        )}
+                        {!item.isCurrent && item.rev.branch.startsWith('引擎候选') && (
+                          <span className="inkwash-rev-tag" data-tone="purple">
+                            候选
+                          </span>
+                        )}
+                        <span
+                          className="inkwash-rev-tag"
+                          data-tone={ACTOR_TONE_MAP[actor.variant]}
+                        >
+                          {actor.label}
+                        </span>
                         {item.rev.warnings.length > 0 && (
-                          <Badge variant="warning" label={`${item.rev.warnings.length} 提醒`} />
+                          <span className="inkwash-rev-tag" data-tone="amber">
+                            {item.rev.warnings.length} 提醒
+                          </span>
                         )}
                       </div>
                       <span className="inkwash-timeline-msg" title={item.rev.message}>
@@ -402,89 +449,122 @@ export function CommitGraphPanel({
 
       {/* Bottom Pane: Linked Change Preview of Selected Version */}
       <div className="inkwash-history-preview">
-        <Toolbar
-          label="变更预览工具栏"
-          size="sm"
-          className="inkwash-sub-toolbar"
-          startContent={
-            <HStack gap={1.5} vAlign="center" style={{ flexWrap: 'wrap' }}>
-              <Text type="body" weight="semibold">
-                {parentTag ? `变更预览：${parentTag} → ${selectedTag}` : `初始记录：${selectedTag}`}
-              </Text>
-              <span className="inkwash-meta-text" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {previewDiff
-                  ? `${previewDiff.stats.changedHunks} 处变动 · ${selectedRev.charCount} 字`
-                  : `${selectedRev.charCount} 字`}
+        <div className="inkwash-sub-strip" data-surface="body" role="region" aria-label="变更预览">
+          <div className="inkwash-sub-strip-group" style={{ flex: 1, overflow: 'hidden' }}>
+            <span className="inkwash-review-label" style={{ whiteSpace: 'nowrap' }}>
+              {parentTag ? `变更预览 ${parentTag} → ${selectedTag}` : `初始记录 ${selectedTag}`}
+            </span>
+            <span
+              className="inkwash-meta-text"
+              style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
+            >
+              {previewDiff
+                ? `${previewDiff.stats.changedHunks} 处变动 · ${selectedRev.charCount} 字`
+                : `${selectedRev.charCount} 字`}
+            </span>
+            {previewRegressed.length > 0 && (
+              <span className="inkwash-rev-tag" data-tone="danger">
+                {previewRegressed.length} 处退化
               </span>
-              {previewRegressed.length > 0 && (
-                <Badge variant="error" label={`${previewRegressed.length} 处绿转红退化`} />
-              )}
-            </HStack>
-          }
-          endContent={
-            <HStack gap={1.5} vAlign="center" style={{ flexWrap: 'wrap' }}>
-              {previewRegressed.length > 0 && canRevertPreview && previewDiff && onRevertHunk && (
-                <Button
-                  label={`一键复原退化段 (${previewRegressed.length})`}
-                  size="sm"
-                  variant="primary"
-                  icon={<Icon icon={ExclamationTriangleIcon} size="sm" />}
+            )}
+            {previewHunks.length > previewLimit && (
+              <>
+                <span className="inkwash-meta-text" style={{ fontSize: 11.5, whiteSpace: 'nowrap' }}>
+                  · 先显前 {previewLimit} 处
+                </span>
+                <button
+                  type="button"
+                  className="inkwash-act"
+                  onClick={() => setPreviewLimit(Number.POSITIVE_INFINITY)}
+                >
+                  展开全部
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="inkwash-sub-strip-group" style={{ flexShrink: 0 }}>
+            {previewRegressed.length > 0 && canRevertPreview && previewDiff && onRevertHunk && (
+              <button
+                type="button"
+                className="inkwash-act"
+                data-tone="primary"
+                onClick={() => {
+                  const reverted = applyHunkRevert(
+                    previewDiff,
+                    previewRegressed.map((h) => h.id),
+                  );
+                  onRevertHunk(reverted, `一键复原 ${previewRegressed.length} 处退化段落`);
+                }}
+              >
+                <ExclamationTriangleIcon aria-hidden />
+                <span>复原退化 ({previewRegressed.length})</span>
+              </button>
+            )}
+            {selectedRev.id !== project.headRevisionId && (
+              <>
+                <button
+                  type="button"
+                  className="inkwash-act"
+                  onClick={() => onSelectCompare(selectedRev.id, project.headRevisionId)}
+                >
+                  <ArrowsRightLeftIcon aria-hidden />
+                  <span>对比当前</span>
+                </button>
+                <button
+                  type="button"
+                  className="inkwash-act"
+                  disabled={isBusy}
+                  title="把正文切换到该版本，保留所有历史记录"
                   onClick={() => {
-                    const reverted = applyHunkRevert(
-                      previewDiff,
-                      previewRegressed.map((h) => h.id),
-                    );
-                    onRevertHunk(reverted, `一键复原 ${previewRegressed.length} 处退化段落`);
+                    if (!isBusy) onRestoreRevision(selectedRev.id);
                   }}
-                />
-              )}
-              {selectedRev.id !== project.headRevisionId && (
-                <>
-                  <Button
-                    label="与当前对比"
-                    size="sm"
-                    variant="ghost"
-                    icon={<Icon icon={ArrowsRightLeftIcon} size="sm" />}
-                    onClick={() => onSelectCompare(selectedRev.id, project.headRevisionId)}
-                  />
-                  <Button
-                    label="恢复此版本"
-                    size="sm"
-                    variant="secondary"
-                    isDisabled={isBusy}
-                    icon={<Icon icon={ArrowUturnLeftIcon} size="sm" />}
-                    onClick={() => {
-                      if (!isBusy) onRestoreRevision(selectedRev.id);
-                    }}
-                  />
-                </>
-              )}
-              {parentRev && (
-                <Button
-                  label="全屏对比"
-                  size="sm"
-                  variant={
-                    previewRegressed.length > 0 && canRevertPreview ? 'secondary' : 'primary'
-                  }
-                  icon={<Icon icon={ArrowsRightLeftIcon} size="sm" />}
-                  onClick={() => onSelectCompare(parentRev.id, selectedRev.id)}
-                />
-              )}
-            </HStack>
-          }
-        />
+                >
+                  <ArrowUturnLeftIcon aria-hidden />
+                  <span>恢复</span>
+                </button>
+              </>
+            )}
+            {onResetRevision && resetDiscardCount > 0 && (
+              <ActionConfirmPopover
+                disabled={isBusy}
+                placement="below"
+                alignment="end"
+                title={`回退历史至 ${selectedTag}？`}
+                description={`将正文设为 ${selectedTag}，并永久删除其余 ${resetDiscardCount} 条后续/候选历史记录（不可撤销）。`}
+                confirmLabel="确认回退"
+                onConfirm={() => onResetRevision(selectedRev.id)}
+              >
+                {(triggerProps) => (
+                  <button
+                    type="button"
+                    {...triggerProps}
+                    className="inkwash-act"
+                    disabled={isBusy}
+                    title={`连同历史回退到 ${selectedTag}，删除其余 ${resetDiscardCount} 条记录`}
+                  >
+                    <TrashIcon aria-hidden />
+                    <span>回退历史</span>
+                  </button>
+                )}
+              </ActionConfirmPopover>
+            )}
+            {parentRev && (
+              <button
+                type="button"
+                className="inkwash-act"
+                data-tone={previewRegressed.length > 0 && canRevertPreview ? undefined : 'primary'}
+                onClick={() => onSelectCompare(parentRev.id, selectedRev.id)}
+              >
+                <ArrowsRightLeftIcon aria-hidden />
+                <span>全屏对比</span>
+              </button>
+            )}
+          </div>
+        </div>
 
         {parentRev && previewDiff ? (
           <div className="inkwash-history-preview-scroll">
-            {previewHunks.length > previewLimit && (
-              <div style={{ marginBottom: 12 }}>
-                <Banner
-                  status="info"
-                  title={`本次共 ${previewHunks.length} 处变动，预览先显示前 ${previewLimit} 处`}
-                  description="完整内容可用「全屏对比」查看，或在下方展开全部。"
-                />
-              </div>
-            )}
             <IdeaDiffGrid
               baseRev={parentRev}
               targetRev={selectedRev}
@@ -508,22 +588,23 @@ export function CommitGraphPanel({
               }
             />
             {previewHunks.length > previewLimit && (
-              <HStack hAlign="center" style={{ padding: 12 }}>
-                <Button
-                  label={`显示其余 ${previewHunks.length - previewLimit} 处`}
-                  variant="secondary"
+              <div className="inkwash-history-expand-bar">
+                <button
+                  type="button"
+                  className="inkwash-act"
+                  data-tone="subtle"
                   onClick={() => setPreviewLimit(Number.POSITIVE_INFINITY)}
-                />
-              </HStack>
+                >
+                  显示其余 {previewHunks.length - previewLimit} 处
+                </button>
+              </div>
             )}
           </div>
         ) : (
           <div className="inkwash-history-preview-scroll">
             <div className="inkwash-history-initial-note">
-              <Text type="body" color="secondary">
-                这是当前文稿的初始基准版本（{selectedTag}，共 {selectedRev.paragraphCount} 段 /{' '}
-                {selectedRev.charCount} 字）。选择后续版本即可对比每一步的段落差异与异味变化。
-              </Text>
+              初始基准版本（{selectedTag} · {selectedRev.paragraphCount} 段 / {selectedRev.charCount}{' '}
+              字），产生后续修改后可在此对比差异。
             </div>
           </div>
         )}

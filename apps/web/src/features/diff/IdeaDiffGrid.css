@@ -1,33 +1,34 @@
 /* Styles used only by IdeaDiffGrid.tsx. */
 
 .inkwash-prose-text {
-  font-size: 13.5px;
-  line-height: 1.62;
+  font-size: 13px;
+  line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
   margin: 0;
 }
 
 .inkwash-diff-frame {
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border: none;
+  border-bottom: 1px solid var(--color-border);
+  border-radius: 0;
   overflow: hidden;
   background-color: var(--color-background-surface);
 }
 
 .inkwash-diff-split-header {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 36px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 26px minmax(0, 1fr);
   border-bottom: 1px solid var(--color-border);
   background-color: var(--color-background-muted);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .inkwash-diff-pane-title {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
+  gap: 5px;
+  padding: 4px 8px;
   min-width: 0;
 }
 
@@ -47,7 +48,7 @@
 
 .inkwash-diff-split-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 36px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 26px minmax(0, 1fr);
   border-bottom: 1px solid color-mix(in oklab, var(--color-border) 82%, transparent);
 }
 
@@ -89,17 +90,17 @@
 }
 
 .inkwash-diff-line-no {
-  width: 50px;
+  width: 40px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 3px;
-  padding: 7px 6px;
+  gap: 2px;
+  padding: 4px 5px;
   border-right: 1px solid color-mix(in oklab, var(--color-border) 82%, transparent);
   background-color: var(--color-background-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 11.5px;
+  font-size: 11px;
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
   color: var(--color-text-secondary);
@@ -107,11 +108,11 @@
 }
 
 .inkwash-diff-score {
-  font-size: 11px;
-  line-height: 1.4;
+  font-size: 10.5px;
+  line-height: 1.35;
   font-weight: 600;
-  padding: 0 4px;
-  border-radius: 4px;
+  padding: 0 3px;
+  border-radius: 3px;
   background-color: var(--color-background-surface);
   border: 1px solid var(--color-border);
 }
@@ -162,18 +163,125 @@
 }
 
 .inkwash-diff-cell-body {
+  position: relative;
   flex: 1;
   min-width: 0;
-  padding: 7px 10px;
+  padding: 4px 8px;
+  user-select: text;
+}
+
+.inkwash-prose-text {
+  user-select: text;
+}
+
+.inkwash-diff-frame[data-select-side='base'] .inkwash-diff-side-pane[data-side='target'],
+.inkwash-diff-frame[data-select-side='target'] .inkwash-diff-side-pane[data-side='base'] {
+  user-select: none;
+}
+
+.inkwash-diff-copy-btn,
+.inkwash-diff-cell-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.inkwash-diff-copy-btn {
+  width: 20px;
+  height: 20px;
+}
+
+.inkwash-diff-copy-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.inkwash-diff-copy-btn:hover:not(:disabled),
+.inkwash-diff-cell-copy:hover {
+  background: var(--color-background-surface);
+  border-color: var(--color-border);
+  color: var(--color-text-primary);
+}
+
+.inkwash-diff-copy-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.inkwash-diff-copy-btn[data-copied='true'],
+.inkwash-diff-cell-copy[data-copied='true'] {
+  color: #16a34a;
+  border-color: color-mix(in oklab, #16a34a 42%, var(--color-border));
+  background: color-mix(in oklab, #16a34a 10%, var(--color-background-surface));
+  opacity: 1;
+}
+
+.inkwash-diff-cell-copy {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  opacity: 0;
+  transition: opacity 100ms ease;
+}
+
+.inkwash-diff-cell-copy svg {
+  width: 12px;
+  height: 12px;
+}
+
+.inkwash-diff-cell-body:hover .inkwash-diff-cell-copy,
+.inkwash-diff-cell-copy:focus-visible {
+  opacity: 1;
 }
 
 .inkwash-diff-center-gutter {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding-top: 4px;
+  padding-top: 3px;
   border-inline: 1px solid color-mix(in oklab, var(--color-border) 82%, transparent);
   background-color: var(--color-background-muted);
+  user-select: none;
+}
+
+.inkwash-diff-revert-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.inkwash-diff-revert-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.inkwash-diff-revert-btn:hover {
+  background: var(--color-background-surface);
+  border-color: var(--color-border);
+  color: var(--color-text-primary);
+}
+
+.inkwash-diff-revert-btn[data-regressed='true'] {
+  color: #dc2626;
+  border-color: color-mix(in oklab, #dc2626 42%, var(--color-border));
+  background: color-mix(in oklab, #dc2626 10%, var(--color-background-surface));
 }
 
 .inkwash-diff-center-gutter[data-status='modified'] {
@@ -194,8 +302,8 @@
 
 .inkwash-diff-placeholder-hatch {
   height: 100%;
-  min-height: 26px;
-  border-radius: 4px;
+  min-height: 20px;
+  border-radius: 2px;
   background-image: repeating-linear-gradient(
     -45deg,
     transparent,
@@ -208,11 +316,11 @@
 .inkwash-diff-unified-header {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
+  gap: 5px;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--color-border);
   background-color: var(--color-background-muted);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .inkwash-diff-unified-row {
@@ -241,34 +349,33 @@
 }
 
 .inkwash-diff-gutter-nums {
-  width: 62px;
+  width: 48px;
   flex-shrink: 0;
   display: flex;
   justify-content: space-between;
-  padding: 7px 6px;
+  padding: 4px 5px;
   border-right: 1px solid color-mix(in oklab, var(--color-border) 82%, transparent);
   background-color: var(--color-background-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 11.5px;
+  font-size: 11px;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
   color: var(--color-text-secondary);
 }
 
 .inkwash-diff-unified-action {
-  width: 36px;
+  width: 28px;
   flex-shrink: 0;
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding-top: 4px;
+  padding-top: 3px;
 }
 
 .inkwash-diff-empty {
-  padding: 24px 16px;
+  padding: 18px 12px;
   text-align: center;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-bottom: 1px solid var(--color-border);
   background-color: var(--color-background-surface);
 }
 

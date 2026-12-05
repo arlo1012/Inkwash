@@ -305,6 +305,47 @@ export function checkoutRevision(project: WorkspaceProject, revisionId: string):
   };
 }
 
+/**
+ * Hard-resets the document to `revisionId` along its ancestor chain, pruning all
+ * newer descendants and candidate branches outside that lineage.
+ */
+export function resetToRevision(
+  project: WorkspaceProject,
+  revisionId: string,
+): { project: WorkspaceProject; removedCount: number } {
+  const target = getOwnRevision(project, revisionId);
+  if (!target) {
+    throw new Error(`版本节点不存在：${revisionId}`);
+  }
+  const lineage = getRevisionLineage(project, revisionId);
+  const keptRevisions: Record<string, RevisionNode> = {};
+  for (const node of lineage) {
+    keptRevisions[node.id] = node.branch === 'main' ? node : { ...node, branch: 'main' };
+  }
+  const removedCount = Math.max(0, Object.keys(project.revisions).length - lineage.length);
+  const now = new Date().toISOString();
+  const mainCreatedAt =
+    project.branches.find((b) => b.name === 'main')?.createdAt ?? target.createdAt;
+  return {
+    removedCount,
+    project: {
+      ...project,
+      currentBranch: 'main',
+      headRevisionId: revisionId,
+      branches: [
+        {
+          name: 'main',
+          headRevisionId: revisionId,
+          createdAt: mainCreatedAt,
+          updatedAt: now,
+        },
+      ],
+      revisions: keptRevisions,
+      updatedAt: now,
+    },
+  };
+}
+
 export function createBranchFromRevision(
   project: WorkspaceProject,
   fromRevisionId: string,

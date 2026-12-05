@@ -228,7 +228,7 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
     expect(migrated.changed).toBe(true);
     expect(migrated.policy.chunkChars).toBe(750);
     expect(migrated.policy.coalesceMicroParagraphs).toBe(false);
-    expect(migrated.policy.temperature).toBe(0.72);
+    expect(migrated.policy.temperature).toBe(0.78);
     expect(migrated.policy.surgicalThreshold).toBe(0.35);
     expect(migrated.policy.surgicalMaxRounds).toBe(4);
     expect(migrated.policy.surgicalBestOf).toBe(4);

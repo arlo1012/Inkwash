@@ -1,7 +1,10 @@
-import { ChevronDoubleRightIcon } from '@heroicons/react/24/outline';
+import { useRef, useState } from 'react';
+import {
+  CheckIcon,
+  ChevronDoubleRightIcon,
+  ClipboardDocumentIcon,
+} from '@heroicons/react/24/outline';
 import { Badge } from '@astryxdesign/core/Badge';
-import { Icon } from '@astryxdesign/core/Icon';
-import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
 import {
   isHunkJevRegressed,
@@ -50,6 +53,24 @@ function renderTokens(tokens: InlineDiffToken[], mode: 'both' | 'before' | 'afte
   });
 }
 
+function fallbackCopyText(text: string): boolean {
+  if (typeof document === 'undefined') return false;
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } finally {
+    document.body.removeChild(ta);
+  }
+  return ok;
+}
+
 export function IdeaDiffGrid({
   baseRev,
   targetRev,
@@ -64,6 +85,24 @@ export function IdeaDiffGrid({
 }: IdeaDiffGridProps) {
   const leftTag = baseLabel ?? '旧版';
   const rightTag = targetLabel ?? '新版';
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [selectSide, setSelectSide] = useState<'base' | 'target' | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  const handleCopy = (key: string, text: string) => {
+    const finish = () => {
+      setCopiedKey(key);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopiedKey(null), 1400);
+    };
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).then(finish, () => {
+        if (fallbackCopyText(text)) finish();
+      });
+      return;
+    }
+    if (fallbackCopyText(text)) finish();
+  };
 
   if (hunks.length === 0) {
     return (
@@ -82,15 +121,32 @@ export function IdeaDiffGrid({
           <Badge variant="neutral" label={leftTag} />
           <span className="inkwash-mono">→</span>
           <Badge variant="info" label={rightTag} />
-          <Text type="body" color="secondary">
+          <span className="inkwash-diff-title-text" style={{ color: 'var(--color-text-secondary)' }}>
             {targetRev.message}
-          </Text>
+          </span>
+          <button
+            type="button"
+            className="inkwash-diff-copy-btn"
+            data-copied={copiedKey === 'unified-target' ? 'true' : undefined}
+            aria-label="复制新版全文"
+            title={copiedKey === 'unified-target' ? '已复制' : '复制新版全文'}
+            disabled={!targetRev.content}
+            onClick={() => handleCopy('unified-target', targetRev.content)}
+          >
+            {copiedKey === 'unified-target' ? (
+              <CheckIcon aria-hidden />
+            ) : (
+              <ClipboardDocumentIcon aria-hidden />
+            )}
+          </button>
         </div>
         {hunks.map((hunk) => {
           const isFocused = hunk.id === activeChangeHunkId;
           const isRegressed = regressedHunkIds
             ? regressedHunkIds.has(hunk.id)
             : isHunkJevRegressed(hunk);
+          const copyContent = hunk.status === 'removed' ? hunk.baseText : hunk.targetText;
+          const uCopyKey = `u-${hunk.id}`;
           return (
             <div
               key={hunk.id}
@@ -105,6 +161,22 @@ export function IdeaDiffGrid({
                 <span>{hunk.targetParagraphNumber ? `P${hunk.targetParagraphNumber}` : '·'}</span>
               </div>
               <div className="inkwash-diff-cell-body">
+                {copyContent && (
+                  <button
+                    type="button"
+                    className="inkwash-diff-cell-copy"
+                    data-copied={copiedKey === uCopyKey ? 'true' : undefined}
+                    aria-label="复制该段"
+                    title={copiedKey === uCopyKey ? '已复制' : '复制该段'}
+                    onClick={() => handleCopy(uCopyKey, copyContent)}
+                  >
+                    {copiedKey === uCopyKey ? (
+                      <CheckIcon aria-hidden />
+                    ) : (
+                      <ClipboardDocumentIcon aria-hidden />
+                    )}
+                  </button>
+                )}
                 {isRegressed && (
                   <div className="inkwash-diff-regress-inline">
                     <Badge
@@ -117,14 +189,16 @@ export function IdeaDiffGrid({
               </div>
               <div className="inkwash-diff-unified-action">
                 {canRevert && hunk.status !== 'unchanged' && onRevertSingleHunk && (
-                  <IconButton
-                    label="采纳左侧该段（恢复此段内容）"
-                    tooltip={isRegressed ? '一键复原此退化段' : '采纳左侧该段'}
-                    size="sm"
-                    variant={isRegressed ? 'secondary' : 'ghost'}
-                    icon={<Icon icon={ChevronDoubleRightIcon} size="sm" />}
+                  <button
+                    type="button"
+                    className="inkwash-diff-revert-btn"
+                    data-regressed={isRegressed ? 'true' : undefined}
+                    aria-label="采纳左侧该段（恢复此段内容）"
+                    title={isRegressed ? '一键复原此退化段' : '采纳左侧该段'}
                     onClick={() => onRevertSingleHunk(hunk)}
-                  />
+                  >
+                    <ChevronDoubleRightIcon aria-hidden />
+                  </button>
                 )}
               </div>
             </div>
@@ -135,7 +209,7 @@ export function IdeaDiffGrid({
   }
 
   return (
-    <div className="inkwash-diff-frame">
+    <div className="inkwash-diff-frame" data-select-side={selectSide ?? undefined}>
       {/* Split Column Header */}
       <div className="inkwash-diff-split-header">
         <div className="inkwash-diff-pane-title">
@@ -143,10 +217,25 @@ export function IdeaDiffGrid({
           <span className="inkwash-diff-title-text">{baseRev.message}</span>
           <span
             className="inkwash-mono"
-            style={{ color: 'var(--color-text-secondary)', flexShrink: 0 }}
+            style={{ color: 'var(--color-text-secondary)', flexShrink: 0, fontSize: 11.5 }}
           >
             {baseRev.charCount} 字
           </span>
+          <button
+            type="button"
+            className="inkwash-diff-copy-btn"
+            data-copied={copiedKey === 'split-base' ? 'true' : undefined}
+            aria-label="复制左侧全文"
+            title={copiedKey === 'split-base' ? '已复制' : '复制左侧全文'}
+            disabled={!baseRev.content}
+            onClick={() => handleCopy('split-base', baseRev.content)}
+          >
+            {copiedKey === 'split-base' ? (
+              <CheckIcon aria-hidden />
+            ) : (
+              <ClipboardDocumentIcon aria-hidden />
+            )}
+          </button>
         </div>
         <div className="inkwash-diff-gutter-head" aria-hidden="true" />
         <div className="inkwash-diff-pane-title">
@@ -154,10 +243,25 @@ export function IdeaDiffGrid({
           <span className="inkwash-diff-title-text">{targetRev.message}</span>
           <span
             className="inkwash-mono"
-            style={{ color: 'var(--color-text-secondary)', flexShrink: 0 }}
+            style={{ color: 'var(--color-text-secondary)', flexShrink: 0, fontSize: 11.5 }}
           >
             {targetRev.charCount} 字
           </span>
+          <button
+            type="button"
+            className="inkwash-diff-copy-btn"
+            data-copied={copiedKey === 'split-target' ? 'true' : undefined}
+            aria-label="复制右侧全文"
+            title={copiedKey === 'split-target' ? '已复制' : '复制右侧全文'}
+            disabled={!targetRev.content}
+            onClick={() => handleCopy('split-target', targetRev.content)}
+          >
+            {copiedKey === 'split-target' ? (
+              <CheckIcon aria-hidden />
+            ) : (
+              <ClipboardDocumentIcon aria-hidden />
+            )}
+          </button>
         </div>
       </div>
 
@@ -168,6 +272,8 @@ export function IdeaDiffGrid({
         const isRegressed = regressedHunkIds
           ? regressedHunkIds.has(hunk.id)
           : isHunkJevRegressed(hunk);
+        const leftCopyKey = `l-${hunk.id}`;
+        const rightCopyKey = `r-${hunk.id}`;
         return (
           <div
             key={hunk.id}
@@ -183,6 +289,7 @@ export function IdeaDiffGrid({
               data-side="base"
               data-status={hunk.status}
               data-regressed={isRegressed ? 'true' : 'false'}
+              onMouseDown={() => setSelectSide('base')}
             >
               <div className="inkwash-diff-line-no">
                 <span>{hunk.baseParagraphNumber ? `P${hunk.baseParagraphNumber}` : ''}</span>
@@ -200,7 +307,27 @@ export function IdeaDiffGrid({
                 {hunk.status === 'added' ? (
                   <div className="inkwash-diff-placeholder-hatch" aria-label="新增段落空槽" />
                 ) : (
-                  <p className="inkwash-prose-text">{renderTokens(hunk.inlineTokens, 'before')}</p>
+                  <>
+                    {hunk.baseText && (
+                      <button
+                        type="button"
+                        className="inkwash-diff-cell-copy"
+                        data-copied={copiedKey === leftCopyKey ? 'true' : undefined}
+                        aria-label="复制左侧该段"
+                        title={copiedKey === leftCopyKey ? '已复制' : '复制该段'}
+                        onClick={() => handleCopy(leftCopyKey, hunk.baseText)}
+                      >
+                        {copiedKey === leftCopyKey ? (
+                          <CheckIcon aria-hidden />
+                        ) : (
+                          <ClipboardDocumentIcon aria-hidden />
+                        )}
+                      </button>
+                    )}
+                    <p className="inkwash-prose-text">
+                      {renderTokens(hunk.inlineTokens, 'before')}
+                    </p>
+                  </>
                 )}
               </div>
             </div>
@@ -212,14 +339,16 @@ export function IdeaDiffGrid({
               data-regressed={isRegressed ? 'true' : 'false'}
             >
               {canRevert && isChanged && onRevertSingleHunk && (
-                <IconButton
-                  label="采纳左侧该段（恢复此段内容）"
-                  tooltip={isRegressed ? '一键复原此退化段' : '采纳左侧该段'}
-                  size="sm"
-                  variant={isRegressed ? 'secondary' : 'ghost'}
-                  icon={<Icon icon={ChevronDoubleRightIcon} size="sm" />}
+                <button
+                  type="button"
+                  className="inkwash-diff-revert-btn"
+                  data-regressed={isRegressed ? 'true' : undefined}
+                  aria-label="采纳左侧该段（恢复此段内容）"
+                  title={isRegressed ? '一键复原此退化段' : '采纳左侧该段'}
                   onClick={() => onRevertSingleHunk(hunk)}
-                />
+                >
+                  <ChevronDoubleRightIcon aria-hidden />
+                </button>
               )}
             </div>
 
@@ -229,6 +358,7 @@ export function IdeaDiffGrid({
               data-side="target"
               data-status={hunk.status}
               data-regressed={isRegressed ? 'true' : 'false'}
+              onMouseDown={() => setSelectSide('target')}
             >
               <div className="inkwash-diff-line-no">
                 <span>{hunk.targetParagraphNumber ? `P${hunk.targetParagraphNumber}` : ''}</span>
@@ -247,7 +377,27 @@ export function IdeaDiffGrid({
                 {hunk.status === 'removed' ? (
                   <div className="inkwash-diff-placeholder-hatch" aria-label="已删除段落空槽" />
                 ) : (
-                  <p className="inkwash-prose-text">{renderTokens(hunk.inlineTokens, 'after')}</p>
+                  <>
+                    {hunk.targetText && (
+                      <button
+                        type="button"
+                        className="inkwash-diff-cell-copy"
+                        data-copied={copiedKey === rightCopyKey ? 'true' : undefined}
+                        aria-label="复制右侧该段"
+                        title={copiedKey === rightCopyKey ? '已复制' : '复制该段'}
+                        onClick={() => handleCopy(rightCopyKey, hunk.targetText)}
+                      >
+                        {copiedKey === rightCopyKey ? (
+                          <CheckIcon aria-hidden />
+                        ) : (
+                          <ClipboardDocumentIcon aria-hidden />
+                        )}
+                      </button>
+                    )}
+                    <p className="inkwash-prose-text">
+                      {renderTokens(hunk.inlineTokens, 'after')}
+                    </p>
+                  </>
                 )}
               </div>
             </div>

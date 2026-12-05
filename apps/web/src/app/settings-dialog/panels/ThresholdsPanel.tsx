@@ -181,11 +181,11 @@ export function ThresholdsPanel({ policy, onChangePolicy }: ThresholdsPanelProps
 
         <SettingsRow
           icon={ShieldExclamationIcon}
-          title="未达预期改写改存候选分支"
-          description="开启后，若整章/区段精修降幅未达预期，将自动保存至「引擎候选」侧分支供对比或手动采用，不直接覆盖当前工作稿。"
+          title="未达预期改写改存候选版本"
+          description="开启后，若整章/区段精修降幅未达预期，将自动保存为候选版本供对比或手动采用，不直接覆盖当前工作稿。"
           control={
             <Switch
-              label="未达预期改写改存候选分支"
+              label="未达预期改写改存候选版本"
               isLabelHidden
               value={policy.rejectIneffectiveRewrite}
               onChange={(checked) =>

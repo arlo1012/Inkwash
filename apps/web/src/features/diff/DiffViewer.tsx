@@ -8,15 +8,8 @@ import {
   ExclamationTriangleIcon,
   FolderArrowDownIcon,
 } from '@heroicons/react/24/outline';
-import { Toolbar } from '@astryxdesign/core/Toolbar';
 import { Badge } from '@astryxdesign/core/Badge';
-import { Banner } from '@astryxdesign/core/Banner';
-import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
-import { Icon } from '@astryxdesign/core/Icon';
-import { IconButton } from '@astryxdesign/core/IconButton';
-import { HStack, VStack } from '@astryxdesign/core/Layout';
-import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import {
@@ -183,270 +176,280 @@ export function DiffViewer({
     diff.stats.segAiBefore !== null && diff.stats.segAiAfter !== null
       ? diff.stats.segAiAfter - diff.stats.segAiBefore
       : null;
-  const regressedParaSummary = regressedHunks
-    .map(
-      (h) =>
-        `P${h.targetParagraphNumber ?? h.baseParagraphNumber ?? '?'} (${(h.aiProbBefore ?? 0).toFixed(2)}→${(h.aiProbAfter ?? 0).toFixed(2)})`,
-    )
-    .join('、');
 
   return (
     <div className="inkwash-diff-root">
-      {/* Comparison Toolbar */}
-      <Toolbar
-        label="版本对比工具栏"
-        size="sm"
-        className="inkwash-sub-toolbar"
-        startContent={
-          <div className="inkwash-diff-pair">
-            <div className="inkwash-diff-selector">
-              <Selector
-                label="基线版本（左侧）"
-                isLabelHidden
-                size="sm"
-                value={baseRev.id}
-                options={revOptions}
-                onChange={(v) => {
-                  if (v) onChangeCompare(v, targetRev.id);
-                }}
-              />
-            </div>
-
-            <IconButton
-              label="交换左右对比版本"
-              tooltip="交换左右版本"
+      {/* Comparison Strip */}
+      <div className="inkwash-sub-strip" role="region" aria-label="版本对比控制">
+        <div className="inkwash-diff-pair">
+          <div className="inkwash-diff-selector">
+            <Selector
+              label="基线版本（左侧）"
+              isLabelHidden
               size="sm"
-              variant="ghost"
-              icon={<Icon icon={ArrowsRightLeftIcon} size="sm" />}
-              onClick={() => onChangeCompare(targetRev.id, baseRev.id)}
+              value={baseRev.id}
+              options={revOptions}
+              onChange={(v) => {
+                if (v) onChangeCompare(v, targetRev.id);
+              }}
             />
-
-            <div className="inkwash-diff-selector">
-              <Selector
-                label="目标版本（右侧）"
-                isLabelHidden
-                size="sm"
-                value={targetRev.id}
-                options={revOptions}
-                onChange={(v) => {
-                  if (v) onChangeCompare(baseRev.id, v);
-                }}
-              />
-            </div>
           </div>
-        }
-        endContent={
-          <HStack gap={1.5} vAlign="center" style={{ flexWrap: 'wrap' }}>
-            {diskRev && headRev && (
-              <Button
-                label="与磁盘对比"
-                size="sm"
-                variant={baseRev.id === DISK_VIRTUAL_REVISION_ID ? 'secondary' : 'ghost'}
-                icon={<Icon icon={FolderArrowDownIcon} size="sm" />}
-                onClick={() => onChangeCompare(DISK_VIRTUAL_REVISION_ID, headRev.id)}
-              />
-            )}
 
-            <HStack gap={0.5} vAlign="center">
-              <IconButton
-                label="上一处变更"
-                tooltip="上一处变更"
-                size="sm"
-                variant="ghost"
-                isDisabled={navigableHunks.length === 0}
-                icon={<Icon icon={ChevronUpIcon} size="sm" />}
-                onClick={() => jumpToChange(-1)}
-              />
-              <span className="inkwash-mono" style={{ paddingInline: 4 }}>
-                {navigableHunks.length > 0 ? `${safeCursor + 1}/${navigableHunks.length}` : '0/0'}
-              </span>
-              <IconButton
-                label="下一处变更"
-                tooltip="下一处变更"
-                size="sm"
-                variant="ghost"
-                isDisabled={navigableHunks.length === 0}
-                icon={<Icon icon={ChevronDownIcon} size="sm" />}
-                onClick={() => jumpToChange(1)}
-              />
-            </HStack>
+          <button
+            type="button"
+            className="inkwash-act"
+            data-icon-only="true"
+            aria-label="交换左右对比版本"
+            title="交换左右版本"
+            onClick={() => onChangeCompare(targetRev.id, baseRev.id)}
+          >
+            <ArrowsRightLeftIcon aria-hidden />
+          </button>
 
-            <SegmentedControl
-              label="对比视图"
+          <div className="inkwash-diff-selector">
+            <Selector
+              label="目标版本（右侧）"
+              isLabelHidden
               size="sm"
-              value={layoutMode}
+              value={targetRev.id}
+              options={revOptions}
               onChange={(v) => {
-                if (v === 'split' || v === 'unified') setLayoutMode(v);
+                if (v) onChangeCompare(baseRev.id, v);
               }}
-            >
-              <SegmentedControlItem value="split" label="双栏" />
-              <SegmentedControlItem value="unified" label="内联" />
-            </SegmentedControl>
-
-            <SegmentedControl
-              label="变更筛选"
-              size="sm"
-              value={effectiveFilter}
-              onChange={(v) => {
-                if (v === 'all' || v === 'changed' || v === 'regressed') {
-                  setFilterMode(v);
-                  setChangeCursor(0);
-                }
-              }}
-            >
-              <SegmentedControlItem value="all" label="全部" />
-              <SegmentedControlItem value="changed" label={`变更 ${changedHunks.length}`} />
-              {regressedHunks.length > 0 && (
-                <SegmentedControlItem value="regressed" label={`退化 ${regressedHunks.length}`} />
-              )}
-            </SegmentedControl>
-          </HStack>
-        }
-      />
-
-      {/* Modern Metric Summary Strip */}
-      <div className="inkwash-diff-summary-strip">
-        <div className="inkwash-diff-kpi-grid">
-          <div className="inkwash-diff-kpi">
-            <span className="inkwash-diff-kpi-label">段落变动</span>
-            <div className="inkwash-diff-kpi-value">
-              <span>{diff.stats.changedHunks} 处</span>
-              <span className="inkwash-diff-kpi-sub">
-                <span className="inkwash-stat-pos">+{diff.stats.addedHunks}</span>
-                {' / '}
-                <span className="inkwash-stat-neg">-{diff.stats.removedHunks}</span>
-                {' / '}~{diff.stats.modifiedHunks}
-              </span>
-            </div>
-          </div>
-
-          <div className="inkwash-diff-kpi">
-            <span className="inkwash-diff-kpi-label">篇幅与相似度</span>
-            <div className="inkwash-diff-kpi-value">
-              <span>{(diff.stats.overallSimilarity * 100).toFixed(1)}%</span>
-              <span className="inkwash-diff-kpi-sub">
-                {diff.stats.charDelta >= 0 ? `+${diff.stats.charDelta}` : diff.stats.charDelta} 字（
-                {diff.stats.targetChars}）
-              </span>
-            </div>
-          </div>
-
-          <div className="inkwash-diff-kpi">
-            <span className="inkwash-diff-kpi-label">整段异味对比</span>
-            <div className="inkwash-diff-kpi-value">
-              {diff.stats.segAiBefore !== null && diff.stats.segAiAfter !== null ? (
-                <>
-                  <span>
-                    {diff.stats.segAiBefore.toFixed(2)} → {diff.stats.segAiAfter.toFixed(2)}
-                  </span>
-                  {segDelta !== null && (
-                    <Badge
-                      variant={
-                        segDelta <= -0.05 ? 'success' : segDelta >= 0.05 ? 'error' : 'neutral'
-                      }
-                      label={
-                        segDelta <= -0.05
-                          ? `↓ 降 ${Math.abs(segDelta).toFixed(2)}`
-                          : segDelta >= 0.05
-                            ? `↑ 升 ${segDelta.toFixed(2)}`
-                            : '持平'
-                      }
-                    />
-                  )}
-                </>
-              ) : (
-                <span className="inkwash-diff-kpi-sub">待体检对比</span>
-              )}
-            </div>
-          </div>
-
-          <div className="inkwash-diff-kpi" data-tone={regressedHunks.length > 0 ? 'danger' : 'ok'}>
-            <span className="inkwash-diff-kpi-label">绿段守护状态</span>
-            <div className="inkwash-diff-kpi-value">
-              {regressedHunks.length > 0 ? (
-                <>
-                  <Icon icon={ExclamationTriangleIcon} size="sm" />
-                  <span>{regressedHunks.length} 处退化</span>
-                </>
-              ) : (
-                <>
-                  <Icon icon={CheckCircleIcon} size="sm" />
-                  <span>无绿转红退化</span>
-                </>
-              )}
-            </div>
+            />
           </div>
         </div>
 
-        <div className="inkwash-diff-hint-row">
-          <span className="inkwash-meta-text">
-            {canRevert
-              ? '点击中间「»」可单段复原左侧版本，其余改动不受影响'
-              : targetRev.id !== project.headRevisionId
-                ? '当前右侧为历史版本；切换右侧为最新版本后即可单段复原'
-                : '任务进行中，完成后可单段复原'}
+        <div className="inkwash-sub-strip-group" style={{ flexShrink: 0 }}>
+          {diskRev && headRev && (
+            <button
+              type="button"
+              className="inkwash-act"
+              data-active={baseRev.id === DISK_VIRTUAL_REVISION_ID ? 'true' : undefined}
+              title="与本地磁盘文件对比"
+              onClick={() => onChangeCompare(DISK_VIRTUAL_REVISION_ID, headRev.id)}
+            >
+              <FolderArrowDownIcon aria-hidden />
+              <span>磁盘</span>
+            </button>
+          )}
+
+          <div className="inkwash-diff-jumper">
+            <button
+              type="button"
+              className="inkwash-diff-jump-btn"
+              aria-label="上一处变更"
+              title="上一处变更"
+              disabled={navigableHunks.length === 0}
+              onClick={() => jumpToChange(-1)}
+            >
+              <ChevronUpIcon aria-hidden />
+            </button>
+            <span className="inkwash-diff-jump-count">
+              {navigableHunks.length > 0 ? `${safeCursor + 1}/${navigableHunks.length}` : '0/0'}
+            </span>
+            <button
+              type="button"
+              className="inkwash-diff-jump-btn"
+              aria-label="下一处变更"
+              title="下一处变更"
+              disabled={navigableHunks.length === 0}
+              onClick={() => jumpToChange(1)}
+            >
+              <ChevronDownIcon aria-hidden />
+            </button>
+          </div>
+
+          <div className="inkwash-seg-track" role="tablist" aria-label="对比视图">
+            {(
+              [
+                ['split', '双栏'],
+                ['unified', '内联'],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                role="tab"
+                aria-selected={layoutMode === val}
+                data-active={layoutMode === val ? 'true' : undefined}
+                className="inkwash-seg-item"
+                onClick={() => setLayoutMode(val)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="inkwash-seg-track" role="tablist" aria-label="变更筛选">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveFilter === 'all'}
+              data-active={effectiveFilter === 'all' ? 'true' : undefined}
+              className="inkwash-seg-item"
+              onClick={() => {
+                setFilterMode('all');
+                setChangeCursor(0);
+              }}
+            >
+              全部
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveFilter === 'changed'}
+              data-active={effectiveFilter === 'changed' ? 'true' : undefined}
+              className="inkwash-seg-item"
+              onClick={() => {
+                setFilterMode('changed');
+                setChangeCursor(0);
+              }}
+            >
+              变更 {changedHunks.length}
+            </button>
+            {regressedHunks.length > 0 && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveFilter === 'regressed'}
+                data-active={effectiveFilter === 'regressed' ? 'true' : undefined}
+                className="inkwash-seg-item"
+                onClick={() => {
+                  setFilterMode('regressed');
+                  setChangeCursor(0);
+                }}
+              >
+                退化 {regressedHunks.length}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Dense Single-Line Metric Summary Bar */}
+      <div className="inkwash-diff-summary-bar">
+        <div className="inkwash-diff-metrics-inline">
+          <span className="inkwash-diff-metric-item">
+            变动 <strong>{diff.stats.changedHunks}</strong> 处
+            <span>
+              (<span className="inkwash-stat-pos">+{diff.stats.addedHunks}</span>/
+              <span className="inkwash-stat-neg">-{diff.stats.removedHunks}</span>/~
+              {diff.stats.modifiedHunks})
+            </span>
           </span>
+          <span className="inkwash-strip-sep" aria-hidden="true" />
+          <span className="inkwash-diff-metric-item">
+            相似度 <strong>{(diff.stats.overallSimilarity * 100).toFixed(1)}%</strong>
+            <span>
+              ({diff.stats.charDelta >= 0 ? `+${diff.stats.charDelta}` : diff.stats.charDelta} 字 ·{' '}
+              {diff.stats.targetChars})
+            </span>
+          </span>
+          <span className="inkwash-strip-sep" aria-hidden="true" />
+          <span className="inkwash-diff-metric-item">
+            异味{' '}
+            {diff.stats.segAiBefore !== null && diff.stats.segAiAfter !== null ? (
+              <>
+                <strong>
+                  {diff.stats.segAiBefore.toFixed(2)} → {diff.stats.segAiAfter.toFixed(2)}
+                </strong>
+                {segDelta !== null && (
+                  <Badge
+                    variant={segDelta <= -0.05 ? 'success' : segDelta >= 0.05 ? 'error' : 'neutral'}
+                    label={
+                      segDelta <= -0.05
+                        ? `↓${Math.abs(segDelta).toFixed(2)}`
+                        : segDelta >= 0.05
+                          ? `↑${segDelta.toFixed(2)}`
+                          : '持平'
+                    }
+                  />
+                )}
+              </>
+            ) : (
+              <span>待体检</span>
+            )}
+          </span>
+          <span className="inkwash-strip-sep" aria-hidden="true" />
+          <span
+            className="inkwash-diff-metric-item"
+            data-tone={regressedHunks.length > 0 ? 'danger' : 'ok'}
+          >
+            {regressedHunks.length > 0 ? (
+              <>
+                <ExclamationTriangleIcon aria-hidden />
+                <strong>{regressedHunks.length} 处退化</strong>
+              </>
+            ) : (
+              <>
+                <CheckCircleIcon aria-hidden />
+                <span>无退化</span>
+              </>
+            )}
+          </span>
+        </div>
+
+        <div className="inkwash-sub-strip-group" style={{ flexShrink: 0 }}>
+          {regressedHunks.length > 0 ? (
+            canRevert ? (
+              <button
+                type="button"
+                className="inkwash-act"
+                data-tone="primary"
+                onClick={handleRevertAllRegressed}
+              >
+                <ArrowUturnLeftIcon aria-hidden />
+                <span>复原退化 ({regressedHunks.length})</span>
+              </button>
+            ) : (
+              headRev &&
+              targetRev.id !== headRev.id && (
+                <button
+                  type="button"
+                  className="inkwash-act"
+                  data-tone="subtle"
+                  onClick={() => onChangeCompare(baseRev.id, headRev.id)}
+                >
+                  切到最新复原
+                </button>
+              )
+            )
+          ) : (
+            <span className="inkwash-diff-hint-inline">
+              {canRevert
+                ? '点「»」单段复原'
+                : targetRev.id !== project.headRevisionId
+                  ? '右侧切为最新版可单段复原'
+                  : '任务进行中'}
+            </span>
+          )}
         </div>
       </div>
 
       <div className="inkwash-diff-scroll">
-        <VStack gap={2} hAlign="stretch" style={{ width: '100%' }}>
-          {regressedHunks.length > 0 && (
-            <div className="inkwash-diff-rescue-bar" role="alert">
-              <div className="inkwash-diff-rescue-info">
-                <div className="inkwash-diff-rescue-title">
-                  <Icon icon={ExclamationTriangleIcon} size="sm" />
-                  <span>检测到 {regressedHunks.length} 处原绿段出现 AI 味严重退化</span>
-                </div>
-                <span className="inkwash-meta-text">
-                  退化段落：{regressedParaSummary}。建议直接复原退化段，保留其他正常修改。
-                </span>
-              </div>
-              <HStack gap={1.5} vAlign="center" style={{ flexShrink: 0, flexWrap: 'wrap' }}>
-                {canRevert ? (
-                  <Button
-                    label={`一键复原全部退化段 (${regressedHunks.length})`}
-                    size="sm"
-                    variant="primary"
-                    icon={<Icon icon={ArrowUturnLeftIcon} size="sm" />}
-                    onClick={handleRevertAllRegressed}
-                  />
-                ) : (
-                  headRev &&
-                  targetRev.id !== headRev.id && (
-                    <Button
-                      label="切到最新对比以便复原"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => onChangeCompare(baseRev.id, headRev.id)}
-                    />
-                  )
-                )}
-              </HStack>
-            </div>
-          )}
+        {diff.fidelityDiff.summaryLines.length > 0 && (
+          <div className="inkwash-diff-inline-warn" role="status">
+            <ExclamationTriangleIcon aria-hidden />
+            <span>
+              <strong>保真预警 ({diff.fidelityDiff.summaryLines.length})：</strong>
+              {diff.fidelityDiff.summaryLines.join('；')}
+            </span>
+          </div>
+        )}
 
-          {diff.fidelityDiff.summaryLines.length > 0 && (
-            <Banner
-              status="warning"
-              title={`此对比区间存在 ${diff.fidelityDiff.summaryLines.length} 项保真差异预警`}
-              description={diff.fidelityDiff.summaryLines.join('；')}
-            />
-          )}
-
-          <IdeaDiffGrid
-            baseRev={baseRev}
-            targetRev={targetRev}
-            baseLabel={baseTag}
-            targetLabel={targetTag}
-            hunks={visibleHunks}
-            regressedHunkIds={regressedIdSet}
-            layoutMode={layoutMode}
-            activeChangeHunkId={activeChangeHunkId}
-            canRevert={canRevert}
-            onRevertSingleHunk={handleRevert}
-          />
-        </VStack>
+        <IdeaDiffGrid
+          baseRev={baseRev}
+          targetRev={targetRev}
+          baseLabel={baseTag}
+          targetLabel={targetTag}
+          hunks={visibleHunks}
+          regressedHunkIds={regressedIdSet}
+          layoutMode={layoutMode}
+          activeChangeHunkId={activeChangeHunkId}
+          canRevert={canRevert}
+          onRevertSingleHunk={handleRevert}
+        />
       </div>
     </div>
   );

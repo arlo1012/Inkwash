@@ -68,7 +68,7 @@ export function WorkspaceViewSwitcher({
             label: activeOption.shortLabel,
             tooltip: `当前视图：${activeOption.fullLabel}（点击切换）`,
             size: 'sm',
-            variant: 'secondary',
+            variant: 'ghost',
             icon: <Icon icon={activeOption.icon} size="sm" />,
           }}
           items={VIEW_OPTIONS.map((v) => ({

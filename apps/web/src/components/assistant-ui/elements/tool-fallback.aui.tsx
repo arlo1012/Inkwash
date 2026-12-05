@@ -128,7 +128,7 @@ function ToolFallbackDuration({
     <span
       data-slot="tool-fallback-duration"
       className={cn(
-        "tw:aui-tool-fallback-duration tw:text-muted-foreground tw:text-xs tw:tabular-nums",
+        "tw:aui-tool-fallback-duration tw:text-muted-foreground tw:shrink-0 tw:whitespace-nowrap tw:text-xs tw:tabular-nums",
         className,
       )}
       {...props}
@@ -215,7 +215,7 @@ function ToolFallbackTrigger({
       >
         <span
           className={cn(
-            "tw:text-foreground/90 tw:shrink-0 tw:font-medium",
+            "tw:text-foreground/90 tw:shrink-0 tw:whitespace-nowrap tw:font-medium",
             isCancelled && "tw:text-muted-foreground tw:line-through",
           )}
         >
@@ -224,7 +224,7 @@ function ToolFallbackTrigger({
         {stateHint && (
           <span
             className={cn(
-              "tw:shrink-0 tw:text-[11px]",
+              "tw:shrink-0 tw:whitespace-nowrap tw:text-[11px]",
               isWaitingApproval && "tw:text-amber-600 tw:dark:text-amber-400",
               isFailed && "tw:text-destructive",
             )}

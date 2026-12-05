@@ -229,6 +229,7 @@
   border-top: 1px solid var(--color-border-emphasized);
   background-color: var(--color-background-body);
   box-shadow: 0 -2px 10px rgba(15, 23, 42, 0.06);
+  overflow: hidden;
   container-type: inline-size;
   container-name: dockbar;
   z-index: 4;
@@ -251,9 +252,20 @@
 .inkwash-dock-actions {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 4px;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.inkwash-dock-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.inkwash-dock-actions > * {
+  flex-shrink: 0;
 }
 
 .inkwash-dock-title {

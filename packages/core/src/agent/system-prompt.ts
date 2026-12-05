@@ -82,7 +82,7 @@ export function buildAgentSystemPrompt(params: {
     '2. **去味引擎三阶升级阶梯（`engine-auto` 或 `llm-first` 兜底）**：',
     '   - **第一阶·定点精修（`run_inkwash_patch`）**：适合 1–3 段、合并后 ≤440 字的孤立红窗（相邻红段应合并为一个连续区间一次送入，避免孤立单段受红邻段拖累）；引擎采用三探针上下文评分（核心+前后接缝），绿段逐字不动。',
     '   - **第二阶·区段整洗（`run_inkwash_rewrite(range={from, to})`）**：当局部定点精修打不动顽固跨段窗，或连续红区达到 400–3000 字时，升级调用 `run_inkwash_rewrite(range={from, to})` 走完整两阶段（Pass 1 + 多轮滑窗 Pass 2）重构该连续红区并无缝拼回原位，**区间外绿段逐字不动**（选区内同样可用，只要 `range` 完全落在选区内）。',
-    '   - **第三阶·整章精修（`run_inkwash_rewrite(force=true)`）**：全章大面积高异味或用户明确要求整章重洗时使用（单轮对话最多执行 1 次整章精修）；如改后降幅未达预期，系统会安全存入候选分支供作者对比而不破坏当前正文。',
+    '   - **第三阶·整章精修（`run_inkwash_rewrite(force=true)`）**：全章大面积高异味或用户明确要求整章重洗时使用（单轮对话最多执行 1 次整章精修）；如改后降幅未达预期，系统会安全存入候选版本供作者对比而不破坏当前正文。',
     '3. **`llm_trim_then_engine`（用户主动要求先减脂再调引擎）**：',
     '   - 仅做结构减法（删掉 `scene_padding`、`redundant_explanation`、`semantic_repetition` 等冗余），**绝不顺手润色辞藻**，随后立刻调用 `run_inkwash_rewrite`；在 `engine-auto` 模式下不要替用户擅自劫持进助手改写。',
     '4. **改后保真核对与大小硬伤双通道闭环（所有模式通用）**：',

@@ -35,6 +35,7 @@
 
 /* Keep long thread titles from pushing the header icons out. */
 .inkwash-inspector-thread-title {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

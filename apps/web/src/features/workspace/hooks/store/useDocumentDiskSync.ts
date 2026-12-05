@@ -9,6 +9,7 @@ import {
   formatArticleText,
   getHeadRevision,
   getRootRevision,
+  resetToRevision,
   type DocumentNote,
   type ProjectMeta,
   type WorkspaceProject,
@@ -563,6 +564,22 @@ export function useDocumentDiskSync(params: {
     [persistProject],
   );
 
+  const resetToRev = useCallback(
+    (revId: string): { removedCount: number } => {
+      const cur = projectRef.current;
+      if (!cur) return { removedCount: 0 };
+      const { project: next, removedCount } = resetToRevision(cur, revId);
+      void persistProject(next);
+      const rev = next.revisions[revId];
+      if (rev) {
+        setCompareBaseId(rev.parentId ?? getRootRevision(next).id);
+        setCompareTargetId(rev.id);
+      }
+      return { removedCount };
+    },
+    [persistProject],
+  );
+
   return {
     activeDocument,
     projectRef,
@@ -585,5 +602,6 @@ export function useDocumentDiskSync(params: {
     pushToDisk,
     checkout,
     createBranch,
+    resetToRev,
   };
 }
