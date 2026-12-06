@@ -2078,8 +2078,9 @@ class InkwashTransport:
         rw_cfg = self.cfg.get("rewrite_params", {})
         payload = {
             "items": items,
-            "temperature": float(level_cfg.get("surgical_temperature", 0.75)),
+            "temperature": float(level_cfg.get("surgical_temperature", 0.78)),
             "top_p": float(rw_cfg.get("top_p", 0.92)),
+            "min_p": float(rw_cfg.get("min_p", 0.01)),
             "repetition_penalty": float(rw_cfg.get("repetition_penalty", 1.04)),
             "best_of": int(level_cfg.get("surgical_best_of", 4)),
             "aggressive": aggressive,
@@ -2099,21 +2100,32 @@ class InkwashTransport:
         )
         return resp
 
-    def rewrite(self, text: str, *, prev_context: str = "") -> dict[str, Any]:
+    def rewrite(
+        self,
+        text: str,
+        *,
+        prev_context: str = "",
+        locked_facts: list[str] | None = None,
+        fidelity_mode: str | None = None,
+        lora2_gate_mode: str | None = None,
+    ) -> dict[str, Any]:
         timeout = float(self.timeouts.get("rewrite", 480))
         level_cfg = self.cfg.get("target_levels", {}).get(self.cfg.get("target_level", "balanced"), {})
         rw_cfg = self.cfg.get("rewrite_params", {})
-        payload = {
+        payload: dict[str, Any] = {
             "text": text,
             "prev_context": prev_context,
-            "chunk_chars": int(rw_cfg.get("chunk_chars", 750)),
-            "temperature": float(level_cfg.get("temperature", 0.72)),
+            "chunk_chars": int(rw_cfg.get("chunk_chars", 650)),
+            "temperature": float(level_cfg.get("temperature", 0.78)),
             "top_p": float(rw_cfg.get("top_p", 0.92)),
+            "min_p": float(rw_cfg.get("min_p", 0.01)),
             "repetition_penalty": float(rw_cfg.get("repetition_penalty", 1.04)),
+            "pass1_best_of": int(rw_cfg.get("pass1_best_of", 3)),
+            "pass2_mode": str(rw_cfg.get("pass2_mode", "sliding")),
             "surgical_second_pass": bool(rw_cfg.get("surgical_second_pass", True)),
             "surgical_sliding_window": bool(rw_cfg.get("surgical_sliding_window", True)),
             "surgical_threshold": float(level_cfg.get("surgical_threshold", 0.35)),
-            "surgical_temperature": float(level_cfg.get("surgical_temperature", 0.76)),
+            "surgical_temperature": float(level_cfg.get("surgical_temperature", 0.78)),
             "surgical_max_rounds": int(level_cfg.get("surgical_max_rounds", 4)),
             "surgical_best_of": int(level_cfg.get("surgical_best_of", 4)),
             "surgical_max_blocks": int(rw_cfg.get("surgical_max_blocks", 16)),
@@ -2122,6 +2134,16 @@ class InkwashTransport:
             "return_jev_scores": True,
             "preserve_frontmatter": False,
         }
+        eff_fidelity = fidelity_mode or rw_cfg.get("fidelity_mode")
+        if eff_fidelity in ("preserve", "reconstruct"):
+            payload["fidelity_mode"] = eff_fidelity
+        eff_lora2_gate = lora2_gate_mode or rw_cfg.get("lora2_gate_mode")
+        if eff_lora2_gate in ("audit_only", "soft", "hard"):
+            payload["lora2_gate_mode"] = eff_lora2_gate
+        if locked_facts:
+            clean_facts = [s.strip() for s in locked_facts if isinstance(s, str) and 2 <= len(s.strip()) <= 16]
+            if clean_facts:
+                payload["locked_facts"] = clean_facts[:32]
         if self.transport == "gateway":
             status, job = self._request_with_warmup_retry(
                 "POST", "/api/inkwash/jobs/rewrite", body=payload, timeout_sec=30.0, require_auth=False
@@ -2159,6 +2181,213 @@ class InkwashTransport:
 
 
 # ---------------------------------------------------------------------------
+# 5.5 Zero-Cost Physical Fingerprints & Bad-Draft Classification (2.4 Parity)
+# ---------------------------------------------------------------------------
+
+_PM_TEMP_TOUCH_RE = re.compile(r"(?:冰凉|微凉|温热|炙热|滚烫|寒意|凉意|暖意|潮湿|湿冷|干燥|发凉|发烫|刺骨|冰冷)")
+_PM_LIGHT_SCENE_RE = re.compile(
+    r"(?:阳光|月光|灯光|光影|阴影|余晖|暮色|夜色|晨雾|薄雾|雾气|风声|微风|冷风|空气中|空气里|空气仿佛|光线|昏黄|惨白|斑驳|洒在|笼罩|映出|拉长)"
+)
+_PM_MICRO_BODY_RE = re.compile(
+    r"(?:目光|眼神|眉头|嘴角|指尖|喉结|呼吸|心跳|瞳孔|眼底|眼眸|眉心|唇角|下颌|胸口|脊背|太阳穴|肩头)"
+)
+_PM_SMELL_RE = re.compile(
+    r"(?:味道|气息|气味|弥漫|扑鼻|飘着|带着一股|闻起来|闻到|铁锈味|血腥味|霉味|焦香|腥味|清香|余味|烟味|呛人|刺鼻)"
+)
+_PM_SPATIAL_CAMERA_RE = re.compile(r"(?:贴着|扫过|顺着|隔着|在半空|半空中|落在|停在)")
+_PM_JIANG_TRANS_RE = re.compile(r"将[^，。！？\n“”]{1,16}(?:了|着|过|住|掉|出|起|进|下|上|去|回|来|成|至|向|入|在)")
+_PM_NOT_BUT_RE = re.compile(r"(?:不是|并非|不再|没有)[^。！？\n]{2,22}[，,]\s*(?:而是|却|只是|反而)")
+_PM_PAUSE_BEAT_RE = re.compile(r"(?:顿了顿|顿了一下|停顿了|沉默了|静了一瞬|没有立刻|没有马上|没有接话|沉默不语)")
+_PM_COLLOQ_QUOTE_RE = re.compile(
+    r"(?:嘛|呗|啊|呀|呢|吧|咧|咋|啥|咱|甭|嘿|哼|切|喂|哎|哟|滚|屁|扯|行了|得了|拉倒|算了|别介|哪儿|这儿|玩意|劲儿)"
+)
+_PM_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_PM_QUOTE_RE = re.compile(r"“([^”]*)”|「([^」]*)」")
+_PM_RESTRAINED_CUES_RE = re.compile(
+    r"(?:陛下|殿下|大人|宗门|道友|掌柜|东家|洋行|巡捕|公署|战舰|轨道|阵列|灵气|真气|剑意|衙门|朝堂|长老|师尊|旧街|栈房)"
+)
+_PM_LIGHT_CUES_RE = re.compile(
+    r"(?:系统|面板|属性|叮咚|分期贷|外卖|社畜|打工|吐槽|离谱|好家伙|卧槽|氪金|签到|攻略|副本|魔导|弹幕)"
+)
+
+
+def _pm_mean(vals: list[int | float]) -> float:
+    return (sum(vals) / len(vals)) if vals else 0.0
+
+
+def _pm_median(vals: list[int | float]) -> float:
+    if not vals:
+        return 0.0
+    s = sorted(vals)
+    mid = len(s) // 2
+    return float(s[mid]) if len(s) % 2 == 1 else (s[mid - 1] + s[mid]) / 2.0
+
+
+def _pm_pstdev(vals: list[int | float]) -> float:
+    if len(vals) <= 1:
+        return 0.0
+    avg = _pm_mean(vals)
+    return math.sqrt(sum((v - avg) ** 2 for v in vals) / len(vals))
+
+
+def compute_physical_profile(text: str) -> dict[str, Any]:
+    """Compute zero-cost physical rhythm, sensory-camera, translationese, and dialogue metrics."""
+    raw = (text or "").strip()
+    n_chars = max(1, len(raw))
+    paras = [p.strip() for p in re.split(r"\n+", raw) if p.strip()]
+    sents = [s.strip() for s in re.split(r"[。！？!?]+", raw) if len(s.strip()) >= 2]
+    slens = [len(s) for s in sents] or [0]
+    plens = [len(p) for p in paras] or [0]
+
+    cjk_n = max(1, len(_PM_CJK_RE.findall(raw)))
+    sent_mean = _pm_mean(slens)
+    sent_std = _pm_pstdev(slens)
+    comma_per_sent = raw.count("，") / max(1, len(sents))
+    para_med = _pm_median(plens)
+    short_para_ratio = sum(1 for x in plens if x <= 28) / max(1, len(plens))
+
+    temp_n = len(_PM_TEMP_TOUCH_RE.findall(raw))
+    light_n = len(_PM_LIGHT_SCENE_RE.findall(raw))
+    body_n = len(_PM_MICRO_BODY_RE.findall(raw))
+    smell_n = len(_PM_SMELL_RE.findall(raw))
+    cam_n = len(_PM_SPATIAL_CAMERA_RE.findall(raw))
+    sensory_tot = temp_n + light_n + body_n + smell_n + cam_n
+
+    de_pct = raw.count("的") / cjk_n * 100.0
+    jiang_n = len(_PM_JIANG_TRANS_RE.findall(raw))
+    not_but_n = len(_PM_NOT_BUT_RE.findall(raw))
+    pause_n = len(_PM_PAUSE_BEAT_RE.findall(raw))
+
+    quotes: list[str] = []
+    pingpong_runs = 0
+    run = 0
+    for p in paras:
+        qs = [m.group(1) if m.group(1) is not None else (m.group(2) or "") for m in _PM_QUOTE_RE.finditer(p)]
+        if qs:
+            if len(p) <= 45:
+                run += 1
+                if run == 4:
+                    pingpong_runs += 1
+            else:
+                run = 0
+            for q in qs:
+                if len(q) >= 4:
+                    quotes.append(q)
+        else:
+            run = 0
+
+    q_chars = sum(len(q) for q in quotes)
+    qlens = [len(q) for q in quotes] or [0]
+    q_colloq = sum(len(_PM_COLLOQ_QUOTE_RE.findall(q)) for q in quotes)
+    scale_10k = 10000.0 / n_chars
+
+    return {
+        "chars": len(raw),
+        "paras": len(paras),
+        "sent_mean": round(sent_mean, 2),
+        "sent_std": round(sent_std, 2),
+        "comma_per_sent": round(comma_per_sent, 3),
+        "para_med": round(para_med, 1),
+        "short_para_ratio": round(short_para_ratio, 4),
+        "de_pct": round(de_pct, 3),
+        "jiang_1k": round(jiang_n / n_chars * 1000.0, 3),
+        "jiang_count": jiang_n,
+        "not_but_10k": round(not_but_n * scale_10k, 2),
+        "temp_touch_10k": round(temp_n * scale_10k, 2),
+        "light_scene_10k": round(light_n * scale_10k, 2),
+        "micro_body_10k": round(body_n * scale_10k, 2),
+        "smell_10k": round(smell_n * scale_10k, 2),
+        "spatial_camera_10k": round(cam_n * scale_10k, 2),
+        "sensory_camera_10k": round(sensory_tot * scale_10k, 2),
+        "pause_beat_10k": round(pause_n * scale_10k, 2),
+        "quote_count": len(quotes),
+        "quote_len_mean": round(_pm_mean(qlens), 2) if quotes else 0.0,
+        "quote_len_std": round(_pm_pstdev(qlens), 2) if len(quotes) > 1 else 0.0,
+        "pingpong_runs_10k": round(pingpong_runs * scale_10k, 2),
+        "quote_colloq_10k": round(q_colloq / q_chars * 10000.0, 1) if q_chars > 0 else 0.0,
+    }
+
+
+def detect_coarse_register(text: str) -> dict[str, Any]:
+    """Detect 3-tier coarse register guardrail: restrained | everyday | light."""
+    raw = (text or "").strip()
+    n = max(1, len(raw))
+    restrained_score = len(_PM_RESTRAINED_CUES_RE.findall(raw)) / n * 1000.0
+    light_score = len(_PM_LIGHT_CUES_RE.findall(raw)) / n * 1000.0
+
+    if restrained_score >= 1.2 and restrained_score > light_score * 1.4:
+        return {
+            "register": "restrained",
+            "label": "克制 / 严肃 / 古风民国",
+            "max_quote_colloq_10k": 110,
+            "guidance": "保持克制与年代/设定质感，压低油滑口语助词（嘛/呗/拉倒/玩意儿），避免洗成现代相声腔。",
+        }
+    if light_score >= 0.9 and light_score >= restrained_score:
+        return {
+            "register": "light",
+            "label": "轻快 / 爽文 / 吐槽",
+            "max_quote_colloq_10k": 185,
+            "guidance": "保持干脆利落与鲜活声口，允许自然口语与短促反问，但避免过度油滑和刻意玩梗。",
+        }
+    return {
+        "register": "everyday",
+        "label": "现代日常 / 都市叙事",
+        "max_quote_colloq_10k": 150,
+        "guidance": "自然平实、呼吸错落，口语贴合角色身份，去书面公文腔与翻译腔。",
+    }
+
+
+def classify_draft_condition(
+    text: str,
+    scan_summary: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Classify bad AI bloat drafts and flag JEV false-green risk using physical fingerprints."""
+    profile = compute_physical_profile(text)
+    coarse_register = detect_coarse_register(text)
+    signals: list[str] = []
+    severity = 0
+
+    if profile["sensory_camera_10k"] >= 55:
+        signals.append(f"五感/镜头介词打卡偏高 ({profile['sensory_camera_10k']}/万字)")
+        severity += 2 if profile["sensory_camera_10k"] >= 80 else 1
+    if profile["de_pct"] >= 4.0:
+        signals.append(f"“的”字修饰密度偏高 ({profile['de_pct']:.2f}%)")
+        severity += 1
+    if profile["jiang_1k"] >= 1.2:
+        signals.append(f"书面“将字句”翻译腔偏多 ({profile['jiang_1k']}/千字)")
+        severity += 1
+    if profile["pingpong_runs_10k"] >= 5.5:
+        signals.append(f"连续碎乒乓对白密集 ({profile['pingpong_runs_10k']}/万字)")
+        severity += 1
+    if profile["chars"] >= 400 and profile["sent_std"] <= 13.5 and profile["comma_per_sent"] <= 1.55:
+        signals.append(f"句长节拍器电报体 (std={profile['sent_std']}, 逗号/句={profile['comma_per_sent']})")
+        severity += 1
+    if profile["pause_beat_10k"] >= 3.0:
+        signals.append(f"微停顿报幕口癖偏多 ({profile['pause_beat_10k']}/万字)")
+        severity += 1
+
+    is_heavy = severity >= 2
+    seg_ai = scan_summary.get("segment_ai_prob") if isinstance(scan_summary, dict) else None
+    win_max = scan_summary.get("window_max_ai_prob") if isinstance(scan_summary, dict) else None
+    false_green_risk = (
+        is_heavy
+        and isinstance(seg_ai, (int, float))
+        and seg_ai < 0.25
+        and (win_max is None or (isinstance(win_max, (int, float)) and win_max < 0.35))
+    )
+
+    return {
+        "condition": "heavy_ai_bloat" if is_heavy else "clean_or_light",
+        "recommended_fidelity_mode": "reconstruct" if is_heavy else "preserve",
+        "recommended_workflow": "surgical_director_then_engine" if is_heavy else "engine_direct",
+        "coarse_register": coarse_register,
+        "profile": profile,
+        "signals": signals,
+        "false_green_risk": false_green_risk,
+    }
+
+
+# ---------------------------------------------------------------------------
 # 6. CLI Commands & Output Formatting
 # ---------------------------------------------------------------------------
 
@@ -2180,7 +2409,11 @@ def _emit_output(payload: dict[str, Any], summary_lines: list[str], *, as_json: 
         print(redact_secret("\n".join(summary_lines), secret))
 
 
-def _format_scan_summary(aligned: dict[str, Any], routing: dict[str, Any]) -> list[str]:
+def _format_scan_summary(
+    aligned: dict[str, Any],
+    routing: dict[str, Any],
+    draft_diagnosis: dict[str, Any] | None = None,
+) -> list[str]:
     s = aligned["summary"]
     pol = routing["policy"]
     pass_rate = s.get("window_pass_rate_lt05")
@@ -2197,6 +2430,17 @@ def _format_scan_summary(aligned: dict[str, Any], routing: dict[str, Any]) -> li
         lines.append(
             f"- 病灶分布：已评 {ds['evaluated_paragraphs']} 段，告警 {ds['flagged_paragraphs']} 段（结构注水 {ds['macro_bloat_paragraphs']} 段 / {ds['macro_bloat_ratio']*100:.1f}%）"
         )
+    if draft_diagnosis:
+        reg = draft_diagnosis["coarse_register"]
+        prof = draft_diagnosis["profile"]
+        cond_label = "重度 AI 注水/坏稿（建议先外科手术减法 + --fidelity-mode reconstruct）" if draft_diagnosis["condition"] == "heavy_ai_bloat" else "轻中度可直洗（默认 --fidelity-mode preserve）"
+        lines.append(
+            f"- 物理指纹：{cond_label}｜语域 `{reg['register']}`（{reg['label']}）｜五感镜头 {prof['sensory_camera_10k']}/万字｜的 {prof['de_pct']:.2f}%｜将 {prof['jiang_1k']}/千字｜句长std {prof['sent_std']}｜乒乓 {prof['pingpong_runs_10k']}/万字"
+        )
+        if draft_diagnosis["signals"]:
+            lines.append("- 物理告警：" + "；".join(draft_diagnosis["signals"]))
+        if draft_diagnosis["false_green_risk"]:
+            lines.append("- ⚠️ 漏绿风险：JEV 分数偏低但物理指纹明显 AI 化，建议勿直接放行，按硬事实账本执行外科手术改稿后再送洗味。")
     lines.append(
         f"- 路由建议：{'✅ 已达标' if routing['target_met'] else '❌ 未达标'} | `{routing['route']}`（{routing['label']}）"
     )
@@ -2269,8 +2513,14 @@ def cmd_scan(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, Any]
     raw = client.scan(body)
     aligned = align_scan_response(text, raw, cfg)
     routing = compute_routing(aligned, cfg, attempt=args.attempt)
-    payload = {"aligned": aligned, "routing": routing}
-    _emit_output(payload, _format_scan_summary(aligned, routing), as_json=args.json, secret=meta["_api_key_secret"])
+    draft_diagnosis = classify_draft_condition(body, scan_summary=aligned["summary"])
+    payload = {"aligned": aligned, "routing": routing, "draft_diagnosis": draft_diagnosis}
+    _emit_output(
+        payload,
+        _format_scan_summary(aligned, routing, draft_diagnosis),
+        as_json=args.json,
+        secret=meta["_api_key_secret"],
+    )
     return 0
 
 
@@ -2491,13 +2741,39 @@ def cmd_rewrite(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, A
     if args.prev_context:
         prev_ctx = _read_input_text(args.prev_context)[-300:]
 
+    entities = [e.strip() for e in (args.entities or "").split(",") if e.strip()]
     client = InkwashTransport(cfg, meta["_api_key_secret"])
-    rw = client.rewrite(body, prev_context=prev_ctx)
+    rw = client.rewrite(
+        body,
+        prev_context=prev_ctx,
+        locked_facts=entities,
+        fidelity_mode=getattr(args, "fidelity_mode", None),
+        lora2_gate_mode=getattr(args, "lora2_gate_mode", None),
+    )
     new_text = str(rw.get("rewritten_text", "")).strip()
 
-    entities = [e.strip() for e in (args.entities or "").split(",") if e.strip()]
     degen = detect_degeneration(body, new_text)
     fidelity = compute_fidelity_diff(body, new_text, entities)
+    fidelity_audit = rw.get("fidelity_audit")
+    if isinstance(fidelity_audit, dict) and isinstance(fidelity_audit.get("issues"), list):
+        fab_items = [i for i in fidelity_audit["issues"] if i.get("label") == "fabricated_or_flipped"]
+        alt_items = [i for i in fidelity_audit["issues"] if i.get("label") == "dropped_or_altered"]
+        if fab_items:
+            desc = "、".join(
+                f"[P{i['paragraph']}]「{str(i.get('sentence', ''))[:32]}」"
+                if i.get("paragraph")
+                else f"「{str(i.get('sentence', ''))[:32]}」"
+                for i in fab_items[:5]
+            )
+            fidelity["summary_lines"].insert(0, f"LoRA-2语义反转/杜撰预警（{len(fab_items)}处）：{desc}")
+        if alt_items:
+            desc = "、".join(
+                f"[P{i['paragraph']}]「{str(i.get('sentence', ''))[:28]}」"
+                if i.get("paragraph")
+                else f"「{str(i.get('sentence', ''))[:28]}」"
+                for i in alt_items[:4]
+            )
+            fidelity["summary_lines"].append(f"LoRA-2细节改动/遗漏提示（{len(alt_items)}处）：{desc}")
     similarity = rw.get("char_similarity")
     if similarity is None:
         similarity = compute_text_similarity(body, new_text)
@@ -2515,6 +2791,7 @@ def cmd_rewrite(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, A
             "blocked_reason": degen["issues"][0]["message"] if degen["severe"] else effectiveness["reason"],
             "degeneration": degen,
             "fidelity_diff": fidelity,
+            "fidelity_audit": fidelity_audit,
             "effectiveness": effectiveness,
             "jev_before": rw.get("jev_before"),
             "jev_after": rw.get("jev_after"),
@@ -2535,6 +2812,7 @@ def cmd_rewrite(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, A
         "similarity": similarity,
         "degeneration": degen,
         "fidelity_diff": fidelity,
+        "fidelity_audit": fidelity_audit,
         "effectiveness": effectiveness,
         "jev_before": rw.get("jev_before"),
         "jev_after": rw.get("jev_after"),
@@ -2564,15 +2842,19 @@ def cmd_audit(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, Any
     degen = detect_degeneration(orig, new)
     fidelity = compute_fidelity_diff(orig, new, entities)
     similarity = compute_text_similarity(orig, new)
+    phys_before = compute_physical_profile(orig)
+    phys_after = compute_physical_profile(new)
 
     aligned = None
     routing = None
     jev_after = None
+    draft_diagnosis = None
     if args.rescan:
         client = InkwashTransport(cfg, meta["_api_key_secret"])
         jev_after = client.scan(new.replace("\r\n", "\n").strip())
         aligned = align_scan_response(new, jev_after, cfg)
         routing = compute_routing(aligned, cfg, attempt=args.attempt)
+        draft_diagnosis = classify_draft_condition(new, scan_summary=aligned["summary"])
 
     effectiveness = evaluate_rewrite_effectiveness(
         jev_after=jev_after,
@@ -2585,18 +2867,20 @@ def cmd_audit(args: argparse.Namespace, cfg: dict[str, Any], meta: dict[str, Any
         "similarity": similarity,
         "degeneration": degen,
         "fidelity_diff": fidelity,
+        "physical_metrics": {"before": phys_before, "after": phys_after},
         "effectiveness": effectiveness,
-        **({"aligned": aligned, "routing": routing} if aligned else {}),
+        **({"aligned": aligned, "routing": routing, "draft_diagnosis": draft_diagnosis} if aligned else {}),
     }
     lines = [
         f"【保真与退化审计】结果：{'✅ 通过' if passed else '❌ 存在拦截级硬伤'}｜相似度 {similarity:.4f}｜评级 {effectiveness['grade']}",
         f"- 结论：{effectiveness['reason']}",
+        f"- 物理指标变化：五感镜头 {phys_before['sensory_camera_10k']}→{phys_after['sensory_camera_10k']}/万字｜的 {phys_before['de_pct']:.2f}%→{phys_after['de_pct']:.2f}%｜将 {phys_before['jiang_count']}→{phys_after['jiang_count']}处｜句长std {phys_before['sent_std']}→{phys_after['sent_std']}｜乒乓 {phys_before['pingpong_runs_10k']}→{phys_after['pingpong_runs_10k']}",
         *(["- 退化问题：" + "；".join(i["message"] for i in degen["issues"])] if degen["issues"] else []),
         *(["- 保真雷达：" + "；".join(fidelity["summary_lines"])] if fidelity["summary_lines"] else ["- 保真雷达：无硬伤异常。"]),
     ]
     if aligned and routing:
         lines.append("")
-        lines.extend(_format_scan_summary(aligned, routing))
+        lines.extend(_format_scan_summary(aligned, routing, draft_diagnosis))
     _emit_output(payload, lines, as_json=args.json, secret=meta["_api_key_secret"])
     return 0 if passed else 3
 
@@ -2686,6 +2970,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_rw.add_argument("--out", default=None, help="输出文件路径")
     p_rw.add_argument("--prev-context", default=None, help="前一章末尾衔接文本文件（可选）")
     p_rw.add_argument("--entities", default="", help="关键人物/专名清单（逗号分隔）")
+    p_rw.add_argument(
+        "--fidelity-mode",
+        choices=["preserve", "reconstruct"],
+        default=None,
+        help="保真模式：preserve（默认精细保真）或 reconstruct（重度注水/重构模式，仅锁硬锚点与核心段）",
+    )
+    p_rw.add_argument(
+        "--lora2-gate-mode",
+        choices=["audit_only", "soft", "hard"],
+        default=None,
+        help="LoRA-2 门禁模式：soft（默认，p_fab>=0.80 高置信杜撰软过滤）、audit_only（仅终审提示）或 hard（强门禁）",
+    )
     p_rw.add_argument("--force-engine", action="store_true", help="无视 llm-only 限制强制调引擎")
     p_rw.add_argument("--no-guard", action="store_true", help="不因本地保真拦截而中止输出")
     p_rw.set_defaults(func=cmd_rewrite)

@@ -91,6 +91,9 @@ export async function runRewriteAction(
   return ctx.track('rewrite', async () => {
     const { controller, release } = ctx.createManagedController(options?.signal);
     try {
+      const lockedFacts = [
+        ...new Set(knownEntities.map((e) => e.trim()).filter((e) => e.length >= 2 && e.length <= 16)),
+      ].slice(0, 32);
       const jobState = await ctx.runWithWarmupRetry(
         () =>
           runAndPollInkwashRewriteJob(
@@ -100,7 +103,13 @@ export async function runRewriteAction(
               chunk_chars: policy.chunkChars,
               temperature: policy.temperature,
               top_p: policy.topP,
+              min_p: policy.minP,
               repetition_penalty: policy.repetitionPenalty,
+              pass1_best_of: policy.pass1BestOf,
+              pass2_mode: 'sliding',
+              fidelity_mode: policy.fidelityMode ?? 'preserve',
+              lora2_gate_mode: policy.lora2GateMode ?? 'soft',
+              ...(lockedFacts.length ? { locked_facts: lockedFacts } : {}),
               surgical_second_pass: policy.surgicalSecondPass,
               surgical_threshold: policy.surgicalThreshold,
               surgical_temperature: policy.surgicalTemperature,
@@ -148,8 +157,15 @@ export async function runRewriteAction(
         rw.jev_before?.speaker_error_prob,
         rw.jev_after?.speaker_error_prob,
       );
-      // Always compute fidelity diff against full chapter so knownEntities coverage is complete.
-      const fidelityDiff = computeFidelityDiff(head.content, finalContent, knownEntities);
+      // Always compute fidelity diff against full chapter so knownEntities coverage is complete,
+      // and merge server-side LoRA-2 sentence fidelity audit issues when returned.
+      const fidelityDiff = computeFidelityDiff(
+        head.content,
+        finalContent,
+        knownEntities,
+        rw.fidelity_audit ?? null,
+        normalizedRange ? normalizedRange.from - 1 : 0,
+      );
       const effectiveness = evaluateRewriteEffectiveness({
         jevBefore: rw.jev_before ?? null,
         jevAfter: rw.jev_after ?? null,

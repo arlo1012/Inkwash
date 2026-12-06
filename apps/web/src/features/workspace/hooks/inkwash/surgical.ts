@@ -192,6 +192,7 @@ export async function runSurgicalPatchAction(
               items,
               temperature: Math.min(0.95, Math.max(0.75, policy.surgicalTemperature)),
               top_p: policy.topP,
+              min_p: policy.minP,
               repetition_penalty: policy.repetitionPenalty,
               best_of: options?.bestOf ?? policy.surgicalBestOf,
               aggressive: options?.aggressive ?? true,

@@ -60,9 +60,12 @@ export async function loadHiddenProjectConfig(
       const parsed = HiddenWorkspaceConfigSchema.safeParse(raw);
       if (parsed.success) {
         const migrated = migrateLegacyPolicyDefaults(parsed.data.defaultPolicy);
-        return migrated.changed
-          ? { ...parsed.data, defaultPolicy: migrated.policy }
-          : parsed.data;
+        if (migrated.changed) {
+          const updated: HiddenWorkspaceConfig = { ...parsed.data, defaultPolicy: migrated.policy };
+          await saveHiddenProjectConfig(rootDir, updated, candidate);
+          return updated;
+        }
+        return parsed.data;
       }
     } catch {
       // Try next candidate
@@ -105,7 +108,12 @@ export async function loadHiddenDocumentVcs(
         return null;
       }
       const migrated = migrateLegacyPolicyDefaults(parsed.data.policy);
-      return migrated.changed ? { ...parsed.data, policy: migrated.policy } : parsed.data;
+      if (migrated.changed) {
+        const updated: WorkspaceProject = { ...parsed.data, policy: migrated.policy };
+        await saveHiddenDocumentVcs(rootDir, relativePath, updated, candidate);
+        return updated;
+      }
+      return parsed.data;
     } catch {
       // Try next candidate
     }

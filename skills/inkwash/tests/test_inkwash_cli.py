@@ -626,6 +626,74 @@ class TransportMockTests(unittest.TestCase):
         v1_auth = [a for p, a, _ in seen_auth if p.startswith("/v1/")]
         self.assertTrue(v1_auth and all(a == "Bearer iw_live_testkey123" for a in v1_auth))
 
+    def test_v24_physical_profile_draft_diagnosis_and_rewrite_mode_forwarding(self) -> None:
+        ai_bloat = (
+            "冰凉的灯光洒在潮湿的地面上，空气中弥漫着铁锈味与寒意。\n\n"
+            "他贴着墙角，目光扫过昏黄的阴影，指尖微微发凉，将口中略显干涩的半块黑面包吞了下去。\n\n"
+            "她没有立刻说话，静了一瞬，嘴角勾起一抹微凉的弧度。\n\n"
+            "“你听到了吗？”他问。\n\n"
+            "“听到了。”她说。\n\n"
+            "“那现在怎么办？”他又问。\n\n"
+            "“先别动。”她答。\n"
+        )
+        diag = inkwash_cli.classify_draft_condition(
+            ai_bloat,
+            scan_summary={"segment_ai_prob": 0.12, "window_max_ai_prob": 0.21},
+        )
+        self.assertEqual(diag["condition"], "heavy_ai_bloat")
+        self.assertEqual(diag["recommended_fidelity_mode"], "reconstruct")
+        self.assertTrue(diag["false_green_risk"])
+        self.assertGreaterEqual(diag["profile"]["jiang_count"], 1)
+        self.assertGreater(diag["profile"]["sensory_camera_10k"], 55)
+        self.assertGreater(diag["profile"]["pingpong_runs_10k"], 0)
+
+        restrained = inkwash_cli.detect_coarse_register(
+            "陛下在朝堂上召见宗门长老与师尊，灵气在殿中翻涌，旧街洋行与衙门掌柜皆不敢作声。"
+        )
+        self.assertEqual(restrained["register"], "restrained")
+        light = inkwash_cli.detect_coarse_register(
+            "叮咚，系统面板弹出属性提示，打工社畜看着离谱的副本攻略忍不住疯狂吐槽好家伙。"
+        )
+        self.assertEqual(light["register"], "light")
+
+        captured: list[dict[str, object]] = []
+
+        class RewriteHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                captured.append(body)
+                resp = json.dumps({"rewritten_text": "改写完成的正文内容。"}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), RewriteHandler)
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            cfg = inkwash_cli.load_defaults()
+            cfg["transport"] = "direct"
+            cfg["base_url"] = f"http://127.0.0.1:{server.server_address[1]}"
+            client = inkwash_cli.InkwashTransport(cfg, "test-tok")
+            client.rewrite(
+                "一段用来测试保真模式与门禁参数透传的小说正文。",
+                fidelity_mode="reconstruct",
+                lora2_gate_mode="soft",
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0].get("fidelity_mode"), "reconstruct")
+        self.assertEqual(captured[0].get("lora2_gate_mode"), "soft")
+
 
 if __name__ == "__main__":
     unittest.main()

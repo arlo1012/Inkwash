@@ -160,11 +160,19 @@ export function evaluateRewriteEffectiveness(params: {
   const severeFirstPersonDrop = Boolean(fidelityDiff?.firstPersonDrop);
   const severeQuoteBreak = Boolean(fidelityDiff?.quoteStructureBreak);
   const severeCoarseContam = Boolean(fidelityDiff?.injectedCoarse.length);
+  const severeMarkdownBold = Boolean(fidelityDiff?.injectedMarkdownBold?.length);
+  const severeScriptDialogue = Boolean(fidelityDiff?.scriptDialogueInjected);
+  const modelFabCount =
+    fidelityDiff?.modelFidelityIssues?.filter((i) => i.label === 'fabricated_or_flipped').length ??
+    0;
 
   // Enumerated fidelity heuristics NEVER hard-reject a full-chapter rewrite: discarding a
   // multi-minute rewrite costs far more than committing it and fixing 1-2 flagged spots locally.
   // Surface every hit prominently as high-priority review warnings instead.
   const fidelityReasons: string[] = [];
+  if (modelFabCount > 0) {
+    fidelityReasons.push(`LoRA-2检出疑似语义反转/杜撰(${modelFabCount}处)`);
+  }
   if (severeQuoteBreak && fidelityDiff?.quoteStructureBreak) {
     fidelityReasons.push(`对白引号结构破损(${fidelityDiff.quoteStructureBreak.reason})`);
   }
@@ -178,6 +186,12 @@ export function evaluateRewriteEffectiveness(params: {
   }
   if (severeCoarseContam && fidelityDiff) {
     fidelityReasons.push(`文风窜入糙词[${fidelityDiff.injectedCoarse.join('、')}]`);
+  }
+  if (severeMarkdownBold) {
+    fidelityReasons.push(`注入Markdown粗体(${fidelityDiff?.injectedMarkdownBold?.length ?? 0}处)`);
+  }
+  if (severeScriptDialogue) {
+    fidelityReasons.push('注入剧本式对白格式');
   }
 
   if (speakerRegressed && fidelityReasons.length === 0) {

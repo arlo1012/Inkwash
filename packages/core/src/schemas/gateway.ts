@@ -7,7 +7,7 @@ import {
   PublicModelInfoSchema,
   TokenSourceSchema,
 } from './billing.js';
-import { RawScanResponseSchema } from './scan.js';
+import { RawFidelityAuditSchema, RawScanResponseSchema } from './scan.js';
 
 export const GatewayScanRequestSchema = z.object({
   text: z.string().min(10).max(30000),
@@ -23,10 +23,17 @@ export type GatewayScanRequest = z.infer<typeof GatewayScanRequestSchema>;
 export const GatewayRewriteJobRequestSchema = z.object({
   text: z.string().min(10).max(30000),
   prev_context: z.string().max(1000).default(''),
-  chunk_chars: z.number().int().min(400).max(2200).default(750),
+  chunk_chars: z.number().int().min(400).max(2200).default(650),
   temperature: z.number().min(0).max(1.2).default(0.78),
   top_p: z.number().min(0.1).max(1.0).default(0.92),
+  min_p: z.number().min(0).max(0.5).default(0.01),
   repetition_penalty: z.number().min(1.0).max(1.3).default(1.04),
+  pass1_best_of: z.number().int().min(1).max(4).default(3),
+  pass2_mode: z.enum(['sliding', 'prefix_lock']).default('sliding'),
+  fidelity_mode: z.enum(['preserve', 'reconstruct']).default('preserve'),
+  lora2_gate_mode: z.enum(['audit_only', 'soft', 'hard']).default('soft'),
+  locked_facts: z.array(z.string().min(1).max(32)).max(32).optional(),
+  register_hint: z.string().max(200).optional(),
   surgical_second_pass: z.boolean().default(true),
   surgical_threshold: z.number().min(0.05).max(0.95).default(0.35),
   surgical_temperature: z.number().min(0).max(1.2).default(0.78),
@@ -56,6 +63,7 @@ export const RawRewriteResponseSchema = z.object({
   elapsed_sec: z.number().optional(),
   jev_before: RawScanResponseSchema.nullable().optional(),
   jev_after: RawScanResponseSchema.nullable().optional(),
+  fidelity_audit: RawFidelityAuditSchema.nullable().optional(),
 });
 export type RawRewriteResponse = z.infer<typeof RawRewriteResponseSchema>;
 
@@ -67,6 +75,7 @@ export const GatewaySurgicalRequestSchema = z.object({
   source_reference: z.string().max(4000).optional(),
   temperature: z.number().min(0).max(1.2).default(0.78),
   top_p: z.number().min(0.1).max(1.0).default(0.92),
+  min_p: z.number().min(0).max(0.5).default(0.01),
   repetition_penalty: z.number().min(1.0).max(1.3).default(1.04),
   best_of: z.number().int().min(1).max(4).default(4),
   aggressive: z.boolean().default(true),
@@ -90,6 +99,7 @@ export const GatewaySurgicalBatchRequestSchema = z.object({
     .max(12),
   temperature: z.number().min(0).max(1.2).default(0.78),
   top_p: z.number().min(0.1).max(1.0).default(0.92),
+  min_p: z.number().min(0).max(0.5).default(0.01),
   repetition_penalty: z.number().min(1.0).max(1.3).default(1.04),
   best_of: z.number().int().min(1).max(4).default(4),
   aggressive: z.boolean().default(true),

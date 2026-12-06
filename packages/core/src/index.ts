@@ -11,6 +11,7 @@ export * from './inkwash/presets.js';
 export * from './inkwash/paragraphs.js';
 export * from './inkwash/alignment.js';
 export * from './inkwash/quality.js';
+export * from './inkwash/physical-metrics.js';
 export * from './inkwash/notes.js';
 export * from './inkwash/note-anchors.js';
 export * from './inkwash/tokens.js';

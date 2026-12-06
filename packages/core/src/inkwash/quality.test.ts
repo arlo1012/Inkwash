@@ -212,9 +212,10 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
     expect(rec.macroBloatParagraphs).toEqual([{ from: 2 }]);
   });
 
-  it('migrates legacy policy defaults to recommended sliding-window defaults while preserving user mode and custom configs', () => {
-    const legacy = {
+  it('force-migrates pre-v2.3 IndexedDB policies to v2.3 defaults once while preserving mode and post-v2.3 custom edits', () => {
+    const legacyV20 = {
       ...defaultInkwashPolicy('balanced', 'engine-auto'),
+      policyVersion: undefined,
       chunkChars: 1200,
       temperature: 0.62,
       surgicalThreshold: 0.28,
@@ -224,27 +225,93 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
       maxElapsedSec: 240,
       coalesceMicroParagraphs: true,
     };
-    const migrated = migrateLegacyPolicyDefaults(legacy);
-    expect(migrated.changed).toBe(true);
-    expect(migrated.policy.chunkChars).toBe(750);
-    expect(migrated.policy.coalesceMicroParagraphs).toBe(false);
-    expect(migrated.policy.temperature).toBe(0.78);
-    expect(migrated.policy.surgicalThreshold).toBe(0.35);
-    expect(migrated.policy.surgicalMaxRounds).toBe(4);
-    expect(migrated.policy.surgicalBestOf).toBe(4);
-    expect(migrated.policy.surgicalMaxBlocks).toBe(16);
-    expect(migrated.policy.maxElapsedSec).toBe(300);
-    expect(migrated.policy.inkwashMode).toBe('engine-auto');
+    const migratedV20 = migrateLegacyPolicyDefaults(legacyV20);
+    expect(migratedV20.changed).toBe(true);
+    expect(migratedV20.policy.policyVersion).toBe(3);
+    expect(migratedV20.policy.chunkChars).toBe(650);
+    expect(migratedV20.policy.coalesceMicroParagraphs).toBe(false);
+    expect(migratedV20.policy.temperature).toBe(0.78);
+    expect(migratedV20.policy.minP).toBe(0.01);
+    expect(migratedV20.policy.pass1BestOf).toBe(3);
+    expect(migratedV20.policy.surgicalThreshold).toBe(0.35);
+    expect(migratedV20.policy.surgicalMaxRounds).toBe(4);
+    expect(migratedV20.policy.surgicalBestOf).toBe(4);
+    expect(migratedV20.policy.surgicalMaxBlocks).toBe(16);
+    expect(migratedV20.policy.maxElapsedSec).toBe(300);
+    expect(migratedV20.policy.inkwashMode).toBe('engine-auto');
     // Running again is a no-op
-    expect(migrateLegacyPolicyDefaults(migrated.policy).changed).toBe(false);
+    expect(migrateLegacyPolicyDefaults(migratedV20.policy).changed).toBe(false);
 
-    // Explicitly customized policy is left untouched
-    const custom = { ...defaultInkwashPolicy('balanced', 'llm-first'), chunkChars: 900 };
-    expect(migrateLegacyPolicyDefaults(custom).changed).toBe(false);
+    // Pre-v2.3 v2.2 stored policy (chunkChars=750, temperature=0.72, no policyVersion) is also force-migrated
+    const legacyV22 = {
+      ...defaultInkwashPolicy('balanced', 'llm-first'),
+      policyVersion: undefined,
+      chunkChars: 750,
+      temperature: 0.72,
+      surgicalTemperature: 0.76,
+    };
+    const migratedV22 = migrateLegacyPolicyDefaults(legacyV22);
+    expect(migratedV22.changed).toBe(true);
+    expect(migratedV22.policy.policyVersion).toBe(3);
+    expect(migratedV22.policy.chunkChars).toBe(650);
+    expect(migratedV22.policy.temperature).toBe(0.78);
+    expect(migratedV22.policy.surgicalTemperature).toBe(0.78);
+    expect(migratedV22.policy.inkwashMode).toBe('llm-first');
 
-    const reset = resetPolicyToRecommended(custom);
-    expect(reset.chunkChars).toBe(750);
+    // Explicitly customized post-v2.3 policy (policyVersion === 3) is left untouched
+    const customV23 = { ...defaultInkwashPolicy('balanced', 'llm-first'), chunkChars: 900 };
+    expect(migrateLegacyPolicyDefaults(customV23).changed).toBe(false);
+
+    const reset = resetPolicyToRecommended(customV23);
+    expect(reset.chunkChars).toBe(650);
     expect(reset.inkwashMode).toBe('llm-first');
+  });
+
+  it('merges v2.3 server LoRA-2 fidelity_audit issues and catches injected markdown bold and script dialogue', () => {
+    const orig = '陆维站在铁棚下，今天中午十二点前未还清欠款就会被系统注销。\n\n“别碰那只裹尸袋。”身后有人冷冷开口。';
+    const out =
+      '陆维站在铁棚下，今天中午十二点前**还清欠款**就会被系统注销。\n\n陆维：“不会死。”\n少女：“别碰那只裹尸袋。”';
+    const fid = computeFidelityDiff(orig, out, ['陆维'], {
+      enabled: true,
+      checked_sentences: 2,
+      supported_rate: 0.5,
+      fabricated_count: 1,
+      altered_count: 0,
+      issues: [
+        {
+          label: 'fabricated_or_flipped',
+          paragraph: 1,
+          sentence: '陆维站在铁棚下，今天中午十二点前**还清欠款**就会被系统注销。',
+          p_fabricated_or_flipped: 0.94,
+          p_dropped_or_altered: 0.04,
+          p_supported: 0.02,
+        },
+      ],
+    });
+    expect(fid.injectedMarkdownBold?.length).toBeGreaterThan(0);
+    expect(fid.scriptDialogueInjected?.after).toBe(2);
+    expect(fid.modelFidelityIssues?.length).toBe(1);
+    expect(fid.modelFidelityIssues?.[0]?.paragraph).toBe(1);
+    expect(fid.summaryLines.some((l) => l.includes('LoRA-2语义反转/杜撰预警'))).toBe(true);
+    expect(fid.summaryLines.some((l) => l.includes('Markdown粗体注入'))).toBe(true);
+    expect(fid.summaryLines.some((l) => l.includes('剧本式对白注入'))).toBe(true);
+
+    const eff = evaluateRewriteEffectiveness({
+      jevBefore: {
+        chars: 120,
+        segment_ai_prob: 0.98,
+        window_265: { count: 1, avg_ai_prob: 0.98, max_ai_prob: 0.98, pass_rate_lt05: 0, windows: [] },
+      },
+      jevAfter: {
+        chars: 120,
+        segment_ai_prob: 0.02,
+        window_265: { count: 1, avg_ai_prob: 0.02, max_ai_prob: 0.02, pass_rate_lt05: 1, windows: [] },
+      },
+      similarity: 0.62,
+      fidelityDiff: fid,
+    });
+    expect(eff.effective).toBe(true);
+    expect(eff.grade).toBe('improved_with_fidelity_warnings');
   });
 
   it('detects degeneration, pronoun leak, time shift, coarse slang, missing entities, and shallow copy', () => {

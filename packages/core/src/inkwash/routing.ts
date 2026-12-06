@@ -133,11 +133,14 @@ export function computeRoutingRecommendation(params: {
     : (defaults.surgicalBestOf ?? 4);
 
   const surgicalMaxSegment = Math.max(0.4, skipSegment + 0.15);
-  const surgicalMaxWindows = 4;
+  const segProb = summary.segmentAiProb;
+  // On green-segment chapters (e.g. post-v2.3 rewrite with seg < 0.15), prefer targeted surgical
+  // cleanup for isolated strict-JEV windows rather than destructive full-chapter re-rewrite.
+  const surgicalMaxWindows =
+    segProb < 0.15 ? Math.max(4, Math.min(8, Math.ceil(windows.length * 0.35))) : 4;
   const macroBloatRatioThreshold = 0.3;
   const macroBloatMinParagraphs = 4;
 
-  const segProb = summary.segmentAiProb;
   const winMax = windows.reduce(
     (max, window) => Math.max(max, window.aiProb),
     summary.windowMaxAiProb ?? segProb,

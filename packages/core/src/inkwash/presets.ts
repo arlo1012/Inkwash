@@ -1,8 +1,9 @@
-import type {
-  InkwashMode,
-  InkwashPolicyConfig,
-  DefectCategory,
-  TargetLevel,
+import {
+  CURRENT_POLICY_VERSION,
+  type InkwashMode,
+  type InkwashPolicyConfig,
+  type DefectCategory,
+  type TargetLevel,
 } from '../schemas/inkwash.js';
 
 export interface TargetLevelPreset {
@@ -46,11 +47,11 @@ export const INKWASH_TARGET_LEVELS: Readonly<Record<TargetLevel, TargetLevelPres
       label: '均衡（推荐）',
       shortLabel: '均衡',
       description:
-        '整段异味指数 < 0.15、短窗过检率 >= 92% 且最高窗 < 0.28（推荐滑窗精修，兼顾效率与原味质感）',
+        '整段异味指数 < 0.15、265 字短窗过检率 >= 85% 且最高窗 < 0.35（适配 Inkwash 2.4 高保真滑窗，避免过度二次整洗）',
       thresholds: {
         skipThresholdSegment: 0.15,
-        skipThresholdWindowMax: 0.28,
-        targetWindowPassRate: 0.92,
+        skipThresholdWindowMax: 0.35,
+        targetWindowPassRate: 0.85,
         temperature: 0.78,
         surgicalThreshold: 0.35,
         surgicalTemperature: 0.78,
@@ -162,16 +163,21 @@ export function defaultInkwashPolicy(
 ): InkwashPolicyConfig {
   const preset = INKWASH_TARGET_LEVELS[targetLevel].thresholds;
   return {
+    policyVersion: CURRENT_POLICY_VERSION,
     targetLevel,
     inkwashMode,
     maxLlmAttempts: 2,
     skipThresholdSegment: preset.skipThresholdSegment,
     skipThresholdWindowMax: preset.skipThresholdWindowMax,
     targetWindowPassRate: preset.targetWindowPassRate,
-    chunkChars: 750,
+    chunkChars: 650,
     temperature: preset.temperature ?? 0.78,
     topP: 0.92,
+    minP: 0.01,
     repetitionPenalty: 1.04,
+    pass1BestOf: 3,
+    fidelityMode: 'preserve',
+    lora2GateMode: 'soft',
     surgicalSecondPass: true,
     surgicalThreshold: preset.surgicalThreshold ?? 0.35,
     surgicalTemperature: preset.surgicalTemperature ?? 0.78,
@@ -224,23 +230,18 @@ export function resetPolicyToRecommended(current: InkwashPolicyConfig): InkwashP
   };
 }
 
-const LEGACY_SURGICAL_THRESHOLDS = new Set([0.22, 0.28, 0.42]);
-const LEGACY_TEMPERATURES = new Set([0.58, 0.62, 0.65]);
-
 /**
- * Smoothly upgrades uncustomized legacy engine defaults stored in IndexedDB
- * (`chunkChars=1200, coalesceMicroParagraphs=true, surgicalMaxBlocks=12, surgicalMaxRounds<=2`)
- * to the current sliding-window recommended parameters, preserving user-chosen mode and gates.
+ * Force-upgrades any stored IndexedDB / workspace policy from pre-v2.3 epochs
+ * (`policyVersion < CURRENT_POLICY_VERSION`) to the Inkwash 2.3 engine defaults
+ * (`chunkChars=650, temp=0.78, minP=0.01, pass1BestOf=3, 4-round 280/140 sliding window`),
+ * while preserving user-chosen `inkwashMode`, `targetLevel`, and `maxLlmAttempts`.
+ * Once stamped with `policyVersion = CURRENT_POLICY_VERSION`, subsequent custom edits are preserved.
  */
 export function migrateLegacyPolicyDefaults(policy: InkwashPolicyConfig): {
   policy: InkwashPolicyConfig;
   changed: boolean;
 } {
-  const looksLikeLegacyDefaults =
-    policy.chunkChars === 1200 &&
-    policy.coalesceMicroParagraphs === true &&
-    policy.surgicalMaxBlocks === 12;
-  if (!looksLikeLegacyDefaults) {
+  if ((policy.policyVersion ?? 0) >= CURRENT_POLICY_VERSION) {
     return { policy, changed: false };
   }
   const preset = INKWASH_TARGET_LEVELS[policy.targetLevel].thresholds;
@@ -248,21 +249,24 @@ export function migrateLegacyPolicyDefaults(policy: InkwashPolicyConfig): {
     changed: true,
     policy: {
       ...policy,
-      chunkChars: 750,
-      coalesceMicroParagraphs: false,
-      surgicalMaxBlocks: 16,
-      maxElapsedSec: policy.maxElapsedSec === 240 ? 300 : policy.maxElapsedSec,
-      temperature: LEGACY_TEMPERATURES.has(policy.temperature)
-        ? (preset.temperature ?? 0.78)
-        : policy.temperature,
-      surgicalThreshold: LEGACY_SURGICAL_THRESHOLDS.has(policy.surgicalThreshold)
-        ? (preset.surgicalThreshold ?? 0.35)
-        : policy.surgicalThreshold,
+      policyVersion: CURRENT_POLICY_VERSION,
+      skipThresholdSegment: preset.skipThresholdSegment,
+      skipThresholdWindowMax: preset.skipThresholdWindowMax,
+      targetWindowPassRate: preset.targetWindowPassRate,
+      chunkChars: 650,
+      temperature: preset.temperature ?? 0.78,
+      topP: 0.92,
+      minP: 0.01,
+      repetitionPenalty: 1.04,
+      pass1BestOf: 3,
+      surgicalSecondPass: true,
+      surgicalThreshold: preset.surgicalThreshold ?? 0.35,
       surgicalTemperature: preset.surgicalTemperature ?? 0.78,
-      surgicalMaxRounds:
-        policy.surgicalMaxRounds <= 2 ? (preset.surgicalMaxRounds ?? 4) : policy.surgicalMaxRounds,
-      surgicalBestOf:
-        policy.surgicalBestOf <= 3 ? (preset.surgicalBestOf ?? 4) : policy.surgicalBestOf,
+      surgicalMaxRounds: preset.surgicalMaxRounds ?? 4,
+      surgicalBestOf: preset.surgicalBestOf ?? 4,
+      surgicalMaxBlocks: 16,
+      maxElapsedSec: 300,
+      coalesceMicroParagraphs: false,
     },
   };
 }

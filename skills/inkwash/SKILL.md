@@ -28,7 +28,10 @@ description: 中文小说去 AI 味诊断、局部精修与保真审计工具包
      - **主指标达标即停**：一旦 `scan` 显示 `targetMet=true` 且客观事实硬伤已清零，**直接收口交付**；除非用户明确点名要改某段，**严禁**为孤立单段的 `mechanical_pacing` 等次要病灶反复自改复扫；
      - **`engine-auto` 严禁连续手写红窗**：单次 `patch` 打不动某顽固红窗时，应扩大上下文至 450–1200 字连续区段改用区段 `rewrite` 或交由用户拍板，**严禁**在 `engine-auto` 模式下连续手写改写 3 轮以上与检测器打乒乓；
      - **严禁把「事实仍然写错的改残稿」直接丢给 `patch` 指望去味引擎自行推翻错稿**（必须先由助手把输入段落事实改对再送洗味）；若 `replace-snippets --orig` 给出大段回贴高 AI 味原稿的软提醒，请顺势走上面「修对事实 → 定点洗味」通道；单章引擎补充精修/洗味闭环累计**最多 2 轮**即停机，**严禁把全章或超过半数篇幅送进 `patch`**。
-     - **可选引擎事实/文风锚定（非强制）**：直调后端 `/v1/rewrite` 时，如已明确本章关键人名/金额/术语或题材语域，可按需透传可选字段 `locked_facts`（字符串列表）与 `register_hint`（简短语域提示）；不传时引擎依然完全独立可用。
+     - **可选引擎事实/文风/保真参数（非强制）**：直调 `/v1/rewrite` 或 CLI `rewrite` 时，可按需透传 `locked_facts`（关键人名/金额/术语）、`register_hint`（题材语域）、`--fidelity-mode preserve|reconstruct`（默认 `preserve`；当原稿为重度 AI 注水坏稿且需大删/重构时切 `reconstruct`，只锁数字/专名/硬事实与带锚点核心段，放行空镜与废话删减）及 `--lora2-gate-mode soft|audit_only|hard`（默认 `soft`，Pass-2 择优时过滤 `p_fab>=0.80` 极端杜撰，实测 `fab=29` 历史最低）。不传时引擎依然完全独立可用。
+   - **重度 AI 坏稿 / JEV 漏绿识别（`heavy_ai_bloat` 与 `false_green_risk`）**：
+     - `scan` 会同步输出零开销**物理指纹诊断**（`draft_diagnosis`：五感/镜头介词打卡、`的` 密度、书面 `将字句`、连续碎乒乓对白、句长节拍器、微停顿口癖、3 档粗语域 `restrained/everyday/light`）。
+     - 若物理指纹提示 `heavy_ai_bloat`（尤其是 `false_green_risk=true`：JEV 漏打了绿但物理指纹明显 AI 化），不要直接轻洗了事，也不必整章重写：先抽一份 **5–8 条硬事实账本**（人名/称谓/数字/地点/因果结局/关键台词立场），由主模型按「外科手术式导演改稿」精准动手——删五感空镜与冗余旁白、拆散乒乓对白、压公文腔（按作者需要选**精炼瘦身**或**保字数去水换实戏**），再送 9B 引擎以 `--fidelity-mode reconstruct` 洗去残留 AI 句法指纹，最后对照**硬事实账本**（而非废话原稿）完成 `audit`。
 
 ---
 
@@ -41,8 +44,8 @@ description: 中文小说去 AI 味诊断、局部精修与保真审计工具包
         ├─ route == engine_direct          # [默认大面积去味] rewrite <file> --out rw.txt
         ├─ route == surgical_only          # [默认少量红窗] patch <file> --paras 3,7-9 --out rw.txt
         ├─ route == llm_self_fix           # [llm-first/llm-only] 按 problem_spots 改红段后 audit --rescan
-        └─ route == llm_trim_then_engine   # 先删注水/解释，再 rewrite
-  └─▶ 2. audit --orig raw.txt --new rw.txt # 客观事实硬伤审计（不润色绿段）
+        └─ route == llm_trim_then_engine   # 重度注水/坏稿：先列硬事实账本 + 外科手术改稿，再 rewrite --fidelity-mode reconstruct
+  └─▶ 2. audit --orig raw.txt --new rw.txt # 客观事实硬伤审计（重度重构时对照硬事实账本；不润色绿段）
         ├─ 无硬伤                           # 直接交付
         ├─ 极小硬伤（2–8 字）               # replace-snippets 原地改完即收工，不再调引擎
         └─ 中/大硬伤（1–3 段缺失/因果反）    # 先放开修对这 1–3 段事实 → 仅对这 1–3 段跑 1 次 patch --lock-facts → 停机汇报
@@ -64,8 +67,9 @@ python3 scripts/inkwash_cli.py health
 # 3. 单章体检：定位红段病灶与路由建议（可选 --json 供外部引擎解析）
 python3 scripts/inkwash_cli.py scan chapter.txt --attempt 0
 
-# 4. 整章去味引擎（支持单次覆盖模式/档位）
+# 4. 整章去味引擎（支持单次覆盖模式/档位，坏稿/大删场景可加 --fidelity-mode reconstruct）
 python3 scripts/inkwash_cli.py rewrite chapter.txt --out chapter_rw.txt
+python3 scripts/inkwash_cli.py rewrite chapter.txt --fidelity-mode reconstruct --lora2-gate-mode audit_only --out chapter_rw.txt
 
 # 5. 本地保真核对 + 可选一键复检（改后必跑）
 python3 scripts/inkwash_cli.py audit --orig chapter.txt --new chapter_rw.txt --rescan --attempt 1
@@ -85,5 +89,6 @@ python3 scripts/inkwash_cli.py patch chapter_fixed.txt --paras 9-11 --source-ref
 
 - 切模式：`--mode engine-auto | llm-first | llm-only`（或在配置文件设置 `"inkwash_mode"`）
 - 切档位：`--target balanced | all-green | relaxed | off`（或在配置文件设置 `"target_level"`）
+- 切保真策略（`rewrite`）：`--fidelity-mode preserve | reconstruct`（默认 `preserve`，坏稿大删/重构用 `reconstruct`）；`--lora2-gate-mode soft | audit_only | hard`（默认 `soft`，`p_fab>=0.80` 软过滤）
 - 切通道：`--transport direct | gateway`（直接请求推理服务或 `/v1/*` 兼容接口，或走 `Inkwash` 网关 `/api/inkwash/*`；两种模式均支持通过 `INKWASH_API_KEY` / `api_key_file` 携带 `Authorization: Bearer <key>`，且遇到冷启动 `503 ENGINE_WARMING` 时会自动轮询健康状态并重试；可选设置 `INKWASH_MODEL_ID` 指定模型节点）
 - 机器消费：任何命令追加 `--json` 即可输出结构化 JSON。

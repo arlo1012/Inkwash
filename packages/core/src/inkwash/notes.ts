@@ -174,7 +174,7 @@ export function buildRewriteFeedbackNotes(params: {
     const advisoryLines: string[] = [];
     for (const line of fidelityDiff.summaryLines) {
       if (
-        /引号结构破损|第一人称视角丢失|人称串位|新增粗口|方位极性翻转|段落粘连糊墙|专名\/人物消失/u.test(
+        /引号结构破损|第一人称视角丢失|人称串位|新增粗口|方位极性翻转|段落粘连糊墙|专名\/人物消失|LoRA-2语义反转\/杜撰预警|Markdown粗体注入|剧本式对白注入/u.test(
           line,
         )
       ) {

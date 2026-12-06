@@ -226,6 +226,26 @@ export const ScanReportSchema = z.object({
 });
 export type ScanReport = z.infer<typeof ScanReportSchema>;
 
+export const RawFidelityAuditIssueSchema = z.object({
+  label: z.enum(['fabricated_or_flipped', 'dropped_or_altered']),
+  paragraph: z.number().int().min(1).optional(),
+  sentence: z.string(),
+  p_supported: z.number().optional(),
+  p_dropped_or_altered: z.number().optional(),
+  p_fabricated_or_flipped: z.number().optional(),
+});
+export type RawFidelityAuditIssue = z.infer<typeof RawFidelityAuditIssueSchema>;
+
+export const RawFidelityAuditSchema = z.object({
+  enabled: z.boolean().default(true),
+  checked_sentences: z.number().int().min(0).default(0),
+  supported_rate: z.number().min(0).max(1).default(1),
+  fabricated_count: z.number().int().min(0).default(0),
+  altered_count: z.number().int().min(0).default(0),
+  issues: z.array(RawFidelityAuditIssueSchema).default([]),
+});
+export type RawFidelityAudit = z.infer<typeof RawFidelityAuditSchema>;
+
 export const FidelityDiffSchema = z.object({
   missingEntities: z.array(
     z.object({
@@ -323,6 +343,28 @@ export const FidelityDiffSchema = z.object({
         after: z.string(),
         paragraph: z.number().int().optional(),
         snippet: z.string().optional(),
+      }),
+    )
+    .optional(),
+  injectedMarkdownBold: z
+    .array(z.object({ paragraph: z.number().int(), snippet: z.string() }))
+    .optional(),
+  scriptDialogueInjected: z
+    .object({
+      before: z.number().int(),
+      after: z.number().int(),
+      paragraphs: z.array(z.number().int()).optional(),
+    })
+    .nullable()
+    .optional(),
+  modelFidelityIssues: z
+    .array(
+      z.object({
+        label: z.enum(['fabricated_or_flipped', 'dropped_or_altered']),
+        paragraph: z.number().int().optional(),
+        sentence: z.string(),
+        pFabricated: z.number().optional(),
+        pAltered: z.number().optional(),
       }),
     )
     .optional(),

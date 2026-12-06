@@ -1,4 +1,4 @@
-import type { FidelityDiff } from '../schemas/inkwash.js';
+import type { FidelityDiff, RawFidelityAudit } from '../schemas/inkwash.js';
 import { parseParagraphs, type ParagraphBlock } from './paragraphs.js';
 
 export interface QuotePairingIssue {
@@ -400,16 +400,32 @@ function detectLocativeShift(
 }
 
 const COARSE_TERMS = ['扯淡', '卧槽', '我操', '他妈的', '妈的', '傻逼', '牛逼', '老子'];
+const SCRIPT_DIALOGUE_LINE_RE = /^\s*[\u4e00-\u9fff]{1,4}[：:]\s*[“「]/u;
+const MARKDOWN_BOLD_RE = /\*\*[^*\n]{1,120}\*\*/gu;
+
+function findSentenceParagraph(blocks: readonly ParagraphBlock[], sentence: string): number | undefined {
+  const probe = sentence.trim().slice(0, 18);
+  if (!probe) return undefined;
+  for (const b of blocks) {
+    if (b.text.includes(probe)) return b.number;
+  }
+  const compactProbe = probe.replace(/\s+/gu, '');
+  for (const b of blocks) {
+    if (b.text.replace(/\s+/gu, '').includes(compactProbe)) return b.number;
+  }
+  return undefined;
+}
 
 /**
- * Post-rewrite deterministic fidelity radar (runs purely client-side).
- * Locates issues directly with 1-based [Pn] coordinates and concise snippets so the assistant
- * can repair defects in 1 shot without re-reading the entire chapter.
+ * Post-rewrite fidelity radar (runs client-side deterministic checks and optionally merges
+ * server-side LoRA-2 sentence fidelity audit issues with 1-based [Pn] coordinates).
  */
 export function computeFidelityDiff(
   originalText: string,
   rewrittenText: string,
   knownEntities: string[] = [],
+  serverFidelityAudit?: RawFidelityAudit | null,
+  paragraphOffset = 0,
 ): FidelityDiff {
   const orig = (originalText ?? '').replace(/\r\n/g, '\n');
   const out = (rewrittenText ?? '').replace(/\r\n/g, '\n');
@@ -503,6 +519,58 @@ export function computeFidelityDiff(
     }
   }
 
+  const injectedMarkdownBold: Array<{ paragraph: number; snippet: string }> = [];
+  if (!orig.includes('**') && out.includes('**')) {
+    for (const block of outBlocks) {
+      for (const m of block.text.matchAll(MARKDOWN_BOLD_RE)) {
+        injectedMarkdownBold.push({ paragraph: block.number, snippet: m[0].slice(0, 40) });
+        if (injectedMarkdownBold.length >= 6) break;
+      }
+      if (injectedMarkdownBold.length >= 6) break;
+    }
+  }
+
+  const origScriptCount = orig
+    .split('\n')
+    .filter((ln) => SCRIPT_DIALOGUE_LINE_RE.test(ln)).length;
+  let outScriptCount = 0;
+  const outScriptParas: number[] = [];
+  for (const b of outBlocks) {
+    const hits = b.text.split('\n').filter((ln) => SCRIPT_DIALOGUE_LINE_RE.test(ln)).length;
+    if (hits > 0) {
+      outScriptCount += hits;
+      if (outScriptParas.length < 8) outScriptParas.push(b.number);
+    }
+  }
+  const scriptDialogueInjected =
+    outScriptCount > origScriptCount && outScriptCount >= 2
+      ? {
+          before: origScriptCount,
+          after: outScriptCount,
+          paragraphs: outScriptParas,
+        }
+      : null;
+
+  const modelFidelityIssues: NonNullable<FidelityDiff['modelFidelityIssues']> = [];
+  if (serverFidelityAudit?.issues?.length) {
+    for (const item of serverFidelityAudit.issues.slice(0, 12)) {
+      const alignedPara =
+        findSentenceParagraph(outBlocks, item.sentence) ??
+        (typeof item.paragraph === 'number' ? item.paragraph + paragraphOffset : undefined);
+      modelFidelityIssues.push({
+        label: item.label,
+        ...(alignedPara !== undefined ? { paragraph: alignedPara } : {}),
+        sentence: item.sentence.slice(0, 120),
+        ...(typeof item.p_fabricated_or_flipped === 'number'
+          ? { pFabricated: item.p_fabricated_or_flipped }
+          : {}),
+        ...(typeof item.p_dropped_or_altered === 'number'
+          ? { pAltered: item.p_dropped_or_altered }
+          : {}),
+      });
+    }
+  }
+
   const origLines = orig
     .split('\n')
     .map((l) => l.trim())
@@ -564,6 +632,40 @@ export function computeFidelityDiff(
       ? injectedCoarseLocations.map((l) => `[P${l.paragraph}]${l.term}「${l.snippet}」`).join('、')
       : injectedCoarse.join('、');
     summaryLines.push(`疑似文风窜味：原稿未出现却新增粗口/糙词[${locText}]`);
+  }
+  if (injectedMarkdownBold.length) {
+    summaryLines.push(
+      `Markdown粗体注入：${injectedMarkdownBold
+        .slice(0, 4)
+        .map((m) => `[P${m.paragraph}]「${m.snippet}」`)
+        .join('、')}`,
+    );
+  }
+  if (scriptDialogueInjected) {
+    const pList = scriptDialogueInjected.paragraphs.length
+      ? `（见 ${scriptDialogueInjected.paragraphs.map((n) => `P${n}`).join('/')}）`
+      : '';
+    summaryLines.push(
+      `剧本式对白注入：新增「名字：“……”」格式（${scriptDialogueInjected.before}→${scriptDialogueInjected.after}处${pList}）`,
+    );
+  }
+  const modelFabIssues = modelFidelityIssues.filter((i) => i.label === 'fabricated_or_flipped');
+  if (modelFabIssues.length) {
+    summaryLines.push(
+      `LoRA-2语义反转/杜撰预警（${modelFabIssues.length}处）：${modelFabIssues
+        .slice(0, 5)
+        .map((i) => `${i.paragraph ? `[P${i.paragraph}]` : ''}「${i.sentence.slice(0, 36)}」`)
+        .join('、')}`,
+    );
+  }
+  const modelAltIssues = modelFidelityIssues.filter((i) => i.label === 'dropped_or_altered');
+  if (modelAltIssues.length) {
+    summaryLines.push(
+      `LoRA-2细节改动/遗漏提示（${modelAltIssues.length}处）：${modelAltIssues
+        .slice(0, 4)
+        .map((i) => `${i.paragraph ? `[P${i.paragraph}]` : ''}「${i.sentence.slice(0, 32)}」`)
+        .join('、')}`,
+    );
   }
   if (locativeShift.length) {
     summaryLines.push(
@@ -645,6 +747,9 @@ export function computeFidelityDiff(
     quoteStructureBreak,
     pauseTicSpike,
     ...(locativeShift.length ? { locativeShift } : {}),
+    ...(injectedMarkdownBold.length ? { injectedMarkdownBold } : {}),
+    ...(scriptDialogueInjected ? { scriptDialogueInjected } : {}),
+    ...(modelFidelityIssues.length ? { modelFidelityIssues } : {}),
     summaryLines,
   };
 }

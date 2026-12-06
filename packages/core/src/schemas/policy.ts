@@ -40,6 +40,8 @@ export const ParagraphRangeSchema = z
   });
 export type ParagraphRange = z.infer<typeof ParagraphRangeSchema>;
 
+export const CURRENT_POLICY_VERSION = 3;
+
 export const InkwashPolicyConfigSchema = z.preprocess(
   (raw) => {
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
@@ -51,16 +53,21 @@ export const InkwashPolicyConfigSchema = z.preprocess(
     return raw;
   },
   z.object({
+    policyVersion: z.number().int().min(1).optional(),
     targetLevel: TargetLevelSchema.default('all-green'),
     inkwashMode: InkwashModeSchema.default('engine-auto'),
     maxLlmAttempts: z.number().int().min(1).max(5).default(2),
     skipThresholdSegment: z.number().min(0).max(1).default(0.08),
     skipThresholdWindowMax: z.number().min(0).max(1).default(0.18),
     targetWindowPassRate: z.number().min(0).max(1).default(1.0),
-    chunkChars: z.number().int().min(400).max(2200).default(750),
+    chunkChars: z.number().int().min(400).max(2200).default(650),
     temperature: z.number().min(0).max(1.2).default(0.78),
     topP: z.number().min(0.1).max(1.0).default(0.92),
+    minP: z.number().min(0).max(0.5).default(0.01),
     repetitionPenalty: z.number().min(1.0).max(1.3).default(1.04),
+    pass1BestOf: z.number().int().min(1).max(4).default(3),
+    fidelityMode: z.enum(['preserve', 'reconstruct']).default('preserve'),
+    lora2GateMode: z.enum(['audit_only', 'soft', 'hard']).default('soft'),
     surgicalSecondPass: z.boolean().default(true),
     surgicalThreshold: z.number().min(0.05).max(0.95).default(0.35),
     surgicalTemperature: z.number().min(0).max(1.2).default(0.78),

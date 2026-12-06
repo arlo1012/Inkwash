@@ -305,7 +305,32 @@ export function computeArticleDiff(
     else unchangedHunks += 1;
   }
 
-  const fidelityDiff = computeFidelityDiff(base.content, target.content, knownEntities);
+  const persistedModelAudit = target.fidelityDiff?.modelFidelityIssues?.length
+    ? {
+        enabled: true,
+        checked_sentences: target.fidelityDiff.modelFidelityIssues.length,
+        supported_rate: 0,
+        fabricated_count: target.fidelityDiff.modelFidelityIssues.filter(
+          (i) => i.label === 'fabricated_or_flipped',
+        ).length,
+        altered_count: target.fidelityDiff.modelFidelityIssues.filter(
+          (i) => i.label === 'dropped_or_altered',
+        ).length,
+        issues: target.fidelityDiff.modelFidelityIssues.map((i) => ({
+          label: i.label,
+          ...(i.paragraph !== undefined ? { paragraph: i.paragraph } : {}),
+          sentence: i.sentence,
+          ...(i.pFabricated !== undefined ? { p_fabricated_or_flipped: i.pFabricated } : {}),
+          ...(i.pAltered !== undefined ? { p_dropped_or_altered: i.pAltered } : {}),
+        })),
+      }
+    : null;
+  const fidelityDiff = computeFidelityDiff(
+    base.content,
+    target.content,
+    knownEntities,
+    persistedModelAudit,
+  );
 
   return {
     baseRevisionId: base.id,
