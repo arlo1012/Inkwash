@@ -107,6 +107,9 @@ export function InkwashModelSelector({
         title={`${activeProfile.name} · ${activeLabel}`}
       >
         <span className="iw-truncate">{activeLabel}</span>
+        {supportsEffort(activeProfile.wireFormat) && (
+          <span className="iw-model-effort-tag">{EFFORTS.find((e) => e.id === effort)?.label ?? '关'}</span>
+        )}
         <ChevronDownIcon className="iw-ico-xs" />
       </button>
       {open && (

@@ -1,12 +1,11 @@
 import { useState, type FC } from 'react';
 import {
   ArrowsRightLeftIcon,
-  CheckCircleIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  ClockIcon,
   ExclamationCircleIcon,
-  SparklesIcon,
+  LightBulbIcon,
 } from '@heroicons/react/24/outline';
 import {
   INKWASH_MODES,
@@ -20,8 +19,9 @@ import type { NativeThreadPart } from './useInkwashChatRuntime';
 function formatDuration(timing?: { startedAt: number; completedAt?: number }): string | null {
   if (!timing) return null;
   const end = timing.completedAt ?? Date.now();
-  const sec = Math.max(0.1, (end - timing.startedAt) / 1000);
-  return `${sec.toFixed(1)}s`;
+  const sec = (end - timing.startedAt) / 1000;
+  if (sec < 1) return '<1s';
+  return sec < 10 ? `${sec.toFixed(1)}s` : `${Math.round(sec)}s`;
 }
 
 export const ReasoningBlock: FC<{
@@ -30,15 +30,19 @@ export const ReasoningBlock: FC<{
   const isRunning = part.status?.type === 'running';
   const [open, setOpen] = useState(isRunning);
   const dur = formatDuration(part.timing);
+  const label = isRunning ? '思考中…' : dur ? `已思考 ${dur}` : '思考过程';
   return (
     <div className="iw-chat-fold" data-running={isRunning ? 'true' : 'false'}>
       <button type="button" className="iw-chat-fold-trigger" onClick={() => setOpen((v) => !v)}>
-        {open ? <ChevronDownIcon className="iw-ico-xs" /> : <ChevronRightIcon className="iw-ico-xs" />}
-        <SparklesIcon className="iw-ico-xs" />
-        <span>{isRunning ? '思考中…' : '思考过程'}</span>
-        {dur && <span className="iw-chat-muted">{dur}</span>}
+        <LightBulbIcon className="iw-ico-xs iw-chat-fold-ico" />
+        <span className="iw-chat-fold-label">{label}</span>
+        {open ? (
+          <ChevronDownIcon className="iw-ico-xxs iw-chat-chev" />
+        ) : (
+          <ChevronRightIcon className="iw-ico-xxs iw-chat-chev" />
+        )}
       </button>
-      {open && <pre className="iw-chat-reasoning-body">{part.text}</pre>}
+      {open && <div className="iw-chat-reasoning-body">{part.text}</div>}
     </div>
   );
 };
@@ -57,22 +61,26 @@ export const ToolCallBlock: FC<{
     <div className="iw-chat-tool" data-status={status}>
       <div className="iw-chat-tool-head">
         <button type="button" className="iw-chat-tool-trigger" onClick={() => setOpen((v) => !v)}>
-          {open ? <ChevronDownIcon className="iw-ico-xs" /> : <ChevronRightIcon className="iw-ico-xs" />}
           {status === 'succeeded' ? (
-            <CheckCircleIcon className="iw-ico-xs iw-status-ok" />
+            <CheckIcon className="iw-ico-xs iw-status-ok" />
           ) : status === 'failed' || status === 'rejected' ? (
             <ExclamationCircleIcon className="iw-ico-xs iw-status-err" />
           ) : (
-            <ClockIcon className="iw-ico-xs iw-status-run" />
+            <span className="inkwash-act-spin iw-status-run" aria-hidden />
           )}
           <span className="iw-chat-tool-name">{label}</span>
           {record?.summary && <span className="iw-chat-tool-summary iw-truncate">{record.summary}</span>}
           {dur && <span className="iw-chat-muted">{dur}</span>}
+          {open ? (
+            <ChevronDownIcon className="iw-ico-xxs iw-chat-chev" />
+          ) : (
+            <ChevronRightIcon className="iw-ico-xxs iw-chat-chev" />
+          )}
         </button>
         {record?.createdRevisionId && (
           <button
             type="button"
-            className="iw-chat-ghost-btn"
+            className="iw-chat-diff-link"
             onClick={() => onInspectRevisionDiff(record.createdRevisionId!)}
           >
             <ArrowsRightLeftIcon className="iw-ico-xs" />
@@ -89,6 +97,57 @@ export const ToolCallBlock: FC<{
             </details>
           )}
           {part.result && <pre className="iw-chat-tool-res">{part.result}</pre>}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const ToolCallGroup: FC<{
+  parts: Array<Extract<NativeThreadPart, { type: 'tool-call' }>>;
+  toolsById: Map<string, ToolCallRecord>;
+  onInspectRevisionDiff: (revisionId: string) => void;
+}> = ({ parts, toolsById, onInspectRevisionDiff }) => {
+  const hasRunning = parts.some((p) => {
+    const rec = toolsById.get(p.toolCallId);
+    const st = rec?.status ?? (p.result !== undefined ? (p.isError ? 'failed' : 'succeeded') : 'running');
+    return st === 'running' || st === 'awaiting_approval';
+  });
+  const [open, setOpen] = useState(hasRunning);
+
+  if (parts.length === 1) {
+    const p = parts[0]!;
+    return (
+      <ToolCallBlock
+        part={p}
+        record={toolsById.get(p.toolCallId)}
+        onInspectRevisionDiff={onInspectRevisionDiff}
+      />
+    );
+  }
+
+  return (
+    <div className="iw-chat-tool-group">
+      <button type="button" className="iw-chat-fold-trigger" onClick={() => setOpen((v) => !v)}>
+        <span className="iw-chat-fold-label">
+          {hasRunning ? `正在执行 ${parts.length} 项操作` : `已执行 ${parts.length} 项操作`}
+        </span>
+        {open ? (
+          <ChevronDownIcon className="iw-ico-xxs iw-chat-chev" />
+        ) : (
+          <ChevronRightIcon className="iw-ico-xxs iw-chat-chev" />
+        )}
+      </button>
+      {open && (
+        <div className="iw-chat-tool-group-list">
+          {parts.map((p) => (
+            <ToolCallBlock
+              key={p.toolCallId}
+              part={p}
+              record={toolsById.get(p.toolCallId)}
+              onInspectRevisionDiff={onInspectRevisionDiff}
+            />
+          ))}
         </div>
       )}
     </div>

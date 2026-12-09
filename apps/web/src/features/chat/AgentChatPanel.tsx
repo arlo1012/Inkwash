@@ -2,6 +2,8 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowPathIcon,
   ArrowUpIcon,
+  Bars3Icon,
+  BoltIcon,
   CheckIcon,
   ClipboardDocumentIcon,
   ListBulletIcon,
@@ -24,10 +26,11 @@ import {
   type ToolCallRecord,
 } from '@inkwash/core';
 import { ApprovalCard } from './ApprovalCard';
-import { InkwashWelcome, ReasoningBlock, ToolCallBlock } from './AssistantParts';
+import { InkwashWelcome, ReasoningBlock, ToolCallGroup } from './AssistantParts';
 import { sortedThreads, type ChatBook } from './chatThreads';
 import { InkwashModelSelector } from './InkwashModelSelector';
-import { toThreadMessage } from './useInkwashChatRuntime';
+import { SimpleMarkdown } from './SimpleMarkdown';
+import { toThreadMessage, type NativeThreadPart } from './useInkwashChatRuntime';
 import { useStableCallbacks } from '../../lib/useStableCallbacks';
 import './AgentChatPanel.css';
 
@@ -168,12 +171,12 @@ const AgentChatPanelInner = memo(function AgentChatPanelInner(props: AgentChatPa
     : [
         {
           label: '检测',
-          icon: SparklesIcon,
+          icon: BoltIcon,
           prompt: '请先调用 scan_article 对当前正文做完整检测，并按当前模式给我下一步建议。',
         },
         {
           label: '自动处理',
-          icon: ArrowPathIcon,
+          icon: SparklesIcon,
           prompt: `请严格按照当前模式（${policy.inkwashMode}）与档位（${policy.targetLevel}）执行多轮检测与优化，每轮反馈结果并复检直到达标。`,
         },
         {
@@ -285,27 +288,44 @@ const AgentChatPanelInner = memo(function AgentChatPanelInner(props: AgentChatPa
             }
             const parts = Array.isArray(msg.content) ? msg.content : [];
             const prevUser = idx > 0 && turns[idx - 1]?.role === 'user' ? turns[idx - 1] : null;
+            const grouped: Array<
+              | { kind: 'single'; part: NativeThreadPart; key: string }
+              | { kind: 'tools'; parts: Array<Extract<NativeThreadPart, { type: 'tool-call' }>>; key: string }
+            > = [];
+            for (let pIdx = 0; pIdx < parts.length; pIdx += 1) {
+              const part = parts[pIdx]!;
+              if (part.type === 'tool-call') {
+                const prev = grouped.at(-1);
+                if (prev?.kind === 'tools') {
+                  prev.parts.push(part);
+                } else {
+                  grouped.push({ kind: 'tools', parts: [part], key: `tg_${part.toolCallId}` });
+                }
+              } else {
+                grouped.push({ kind: 'single', part, key: part.id ?? `${part.type}_${pIdx}` });
+              }
+            }
             return (
               <div key={turn.id} className="iw-msg iw-msg-assistant">
-                {parts.map((part, pIdx) => {
-                  if (part.type === 'reasoning') {
-                    return <ReasoningBlock key={part.id ?? `r_${pIdx}`} part={part} />;
-                  }
-                  if (part.type === 'tool-call') {
+                {grouped.map((entry) => {
+                  if (entry.kind === 'tools') {
                     return (
-                      <ToolCallBlock
-                        key={part.toolCallId}
-                        part={part}
-                        record={toolsById.get(part.toolCallId)}
+                      <ToolCallGroup
+                        key={entry.key}
+                        parts={entry.parts}
+                        toolsById={toolsById}
                         onInspectRevisionDiff={onInspectRevisionDiff}
                       />
                     );
                   }
-                  return (
-                    <div key={part.id ?? `t_${pIdx}`} className="iw-msg-text">
-                      {part.text}
-                    </div>
-                  );
+                  const { part } = entry;
+                  if (part.type === 'reasoning') {
+                    return <ReasoningBlock key={entry.key} part={part} />;
+                  }
+                  if (part.type === 'text') {
+                    return <SimpleMarkdown key={entry.key} text={part.text} />;
+                  }
+                  return null;
                 })}
                 {turn.error && <div className="iw-msg-error">{turn.error}</div>}
                 {turn.linkedRevisionIds.length > 0 && (
@@ -408,7 +428,7 @@ const AgentChatPanelInner = memo(function AgentChatPanelInner(props: AgentChatPa
                   ? `针对 ${contextLabel} 输入要求…`
                   : isBusy && !isRunning
                     ? '引擎任务进行中…'
-                    : '输入优化要求…（Enter 发送，Shift+Enter 换行）'
+                    : '输入优化要求…'
             }
             onChange={(e) => onDraftChange(e.target.value)}
             onKeyDown={(e) => {
@@ -437,7 +457,7 @@ const AgentChatPanelInner = memo(function AgentChatPanelInner(props: AgentChatPa
                 }
                 onClick={() => onToggleExecutionMode(executionMode === 'auto' ? 'step' : 'auto')}
               >
-                <ListBulletIcon className="iw-ico-xs" />
+                <Bars3Icon className="iw-ico-xs" />
                 {executionMode === 'auto' ? '自动执行' : '逐步审批'}
               </button>
             </div>
