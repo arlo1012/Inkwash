@@ -1,25 +1,30 @@
 import { Fragment, memo, type ReactNode } from 'react';
 
-const INLINE_RE =
-  /(`[^`\n]+`|\*\*[^*\n]+?\*\*|~~[^~\n]+?~~|\*[^*\n]+?\*|\[[^\]]+\]\((https?:\/\/[^\s)]+)\))/g;
+const INLINE_SRC =
+  '(`[^`\\n]+`|\\*\\*[^*\\n]+?\\*\\*|~~[^~\\n]+?~~|\\*[^*\\n]+?\\*|\\[[^\\]]+\\]\\((https?:\\/\\/[^\\s)]+)\\))';
 
-function renderInline(text: string): ReactNode[] {
+function renderInline(text: string, depth = 0): ReactNode[] {
+  if (!text || depth > 4) return [text];
   const out: ReactNode[] = [];
   let last = 0;
   let k = 0;
-  INLINE_RE.lastIndex = 0;
+  const re = new RegExp(INLINE_SRC, 'g');
   let m: RegExpExecArray | null;
-  while ((m = INLINE_RE.exec(text)) !== null) {
+  while ((m = re.exec(text)) !== null) {
+    if (m[0].length === 0) {
+      re.lastIndex += 1;
+      continue;
+    }
     if (m.index > last) out.push(text.slice(last, m.index));
     const tok = m[0];
     if (tok.startsWith('`')) {
       out.push(<code key={k++} className="iw-md-code">{tok.slice(1, -1)}</code>);
     } else if (tok.startsWith('**')) {
-      out.push(<strong key={k++}>{renderInline(tok.slice(2, -2))}</strong>);
+      out.push(<strong key={k++}>{renderInline(tok.slice(2, -2), depth + 1)}</strong>);
     } else if (tok.startsWith('~~')) {
-      out.push(<del key={k++}>{renderInline(tok.slice(2, -2))}</del>);
+      out.push(<del key={k++}>{renderInline(tok.slice(2, -2), depth + 1)}</del>);
     } else if (tok.startsWith('*')) {
-      out.push(<em key={k++}>{renderInline(tok.slice(1, -1))}</em>);
+      out.push(<em key={k++}>{renderInline(tok.slice(1, -1), depth + 1)}</em>);
     } else if (tok.startsWith('[') && m[2]) {
       const label = tok.slice(1, tok.indexOf(']('));
       out.push(
@@ -53,6 +58,7 @@ export const SimpleMarkdown = memo(function SimpleMarkdown({ text }: { text: str
   let bk = 0;
 
   while (i < lines.length) {
+    const startI = i;
     const raw = lines[i]!;
     const trimmed = raw.trim();
 
@@ -96,7 +102,7 @@ export const SimpleMarkdown = memo(function SimpleMarkdown({ text }: { text: str
     const hMatch = trimmed.match(/^(#{1,6})\s+(.+?)\s*#*$/);
     if (hMatch) {
       const lvl = hMatch[1]!.length;
-      const Tag = (`h${Math.min(6, Math.max(1, lvl))}`) as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
+      const Tag = `h${Math.min(6, Math.max(1, lvl))}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
       blocks.push(
         <Tag key={bk++} className={`iw-md-h iw-md-h${lvl}`}>
           {renderInline(hMatch[2]!)}
@@ -194,26 +200,28 @@ export const SimpleMarkdown = memo(function SimpleMarkdown({ text }: { text: str
       continue;
     }
 
-    // Paragraph (collect contiguous plain lines)
+    // Paragraph (always consumes at least 1 line to guarantee termination)
     const pLines: string[] = [];
     while (i < lines.length) {
       const cur = lines[i]!;
       const t = cur.trim();
       if (
-        !t ||
-        /^(`{3,}|~{3,})/.test(t) ||
-        /^#{1,6}\s+/.test(t) ||
-        /^(?:[-*_]\s*){3,}$/.test(t) ||
-        t.startsWith('>') ||
-        /^\s*[-*•]\s+/.test(cur) ||
-        /^\s*\d+\.\s+/.test(cur) ||
-        (isTableRow(t) && i + 1 < lines.length && isTableSep(lines[i + 1]!))
+        pLines.length > 0 &&
+        (!t ||
+          /^(`{3,}|~{3,})/.test(t) ||
+          /^(#{1,6})\s+\S/.test(t) ||
+          /^(?:[-*_]\s*){3,}$/.test(t) ||
+          t.startsWith('>') ||
+          /^\s*[-*•]\s+/.test(cur) ||
+          /^\s*\d+\.\s+/.test(cur) ||
+          (isTableRow(t) && i + 1 < lines.length && isTableSep(lines[i + 1]!)))
       ) {
         break;
       }
       pLines.push(cur);
       i += 1;
     }
+    if (i === startI) i += 1;
     blocks.push(
       <p key={bk++} className="iw-md-p">
         {pLines.map((pl, pi) => (
