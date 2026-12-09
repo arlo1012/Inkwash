@@ -1,15 +1,12 @@
 import {
   computeFidelityDiff,
-  computeTextSimilarity,
-  detectDegeneration,
+  evaluateSurgicalBatchResults,
   formatParagraphRanges,
   getHeadRevision,
-  normalizeNonOverlappingRanges,
+  mergeAdjacentSurgicalRanges,
   parseParagraphs,
   spliceParagraphPatches,
-  type ParagraphBlock,
   type RevisionActor,
-  type SurgicalProbeScores,
 } from '@inkwash/core';
 import { requestInkwashSurgicalBatch } from '../../../../infra/api/gateway';
 import {
@@ -28,92 +25,7 @@ export interface SurgicalPatchOptions {
   actor?: RevisionActor;
 }
 
-const ADJACENT_AUTO_MERGE_MAX_CHARS = 440;
 const CONTEXT_PROBE_CHARS = 300;
-
-interface MergedSurgicalRange {
-  from: number;
-  to: number;
-  repairNotes?: string;
-  sourceReference?: string;
-}
-
-/**
- * Normalizes non-overlapping ranges and auto-merges directly adjacent ranges (prev.to + 1 === curr.from)
- * when their combined text stays within the 440-char surgical training sweet spot, preserving
- * both `repairNotes` and `sourceReference` metadata without dropping anything.
- */
-function mergeAdjacentSurgicalRanges(
-  ranges: EnginePatchSegment[],
-  blocks: readonly ParagraphBlock[],
-): MergedSurgicalRange[] {
-  const metaByKey = new Map<string, { repairNotes?: string; sourceReference?: string }>();
-  for (const r of ranges) {
-    const key = `${r.from}:${r.to ?? r.from}`;
-    if (!metaByKey.has(key)) {
-      metaByKey.set(key, {
-        ...(r.repairNotes?.trim() ? { repairNotes: r.repairNotes.trim() } : {}),
-        ...(r.sourceReference?.trim() ? { sourceReference: r.sourceReference.trim() } : {}),
-      });
-    }
-  }
-  const normalized = normalizeNonOverlappingRanges(ranges, blocks.length);
-  const merged: MergedSurgicalRange[] = [];
-  for (const range of normalized) {
-    const meta = metaByKey.get(`${range.from}:${range.to}`);
-    const prev = merged[merged.length - 1];
-    if (prev && prev.to + 1 === range.from) {
-      const combinedText = blocks
-        .slice(prev.from - 1, range.to)
-        .map((b) => b.text)
-        .join('\n\n');
-      const bothHaveSourceRef = Boolean(prev.sourceReference && meta?.sourceReference);
-      const neitherHasSourceRef = !prev.sourceReference && !meta?.sourceReference;
-      if (
-        combinedText.length <= ADJACENT_AUTO_MERGE_MAX_CHARS &&
-        (bothHaveSourceRef || neitherHasSourceRef)
-      ) {
-        prev.to = range.to;
-        if (meta?.repairNotes) {
-          prev.repairNotes = prev.repairNotes
-            ? `${prev.repairNotes}；${meta.repairNotes}`.slice(0, 800)
-            : meta.repairNotes;
-        }
-        if (bothHaveSourceRef && prev.sourceReference && meta?.sourceReference) {
-          prev.sourceReference = `${prev.sourceReference}\n\n${meta.sourceReference}`.slice(
-            0,
-            4000,
-          );
-        }
-        continue;
-      }
-    }
-    merged.push({
-      from: range.from,
-      to: range.to,
-      ...(meta?.repairNotes ? { repairNotes: meta.repairNotes } : {}),
-      ...(meta?.sourceReference ? { sourceReference: meta.sourceReference } : {}),
-    });
-  }
-  return merged;
-}
-
-function formatProbeSummary(
-  before?: SurgicalProbeScores | null,
-  after?: SurgicalProbeScores | null,
-): string {
-  if (!before || !after || typeof before.core !== 'number' || typeof after.core !== 'number') {
-    return '';
-  }
-  const parts = [`core ${before.core.toFixed(2)}→${after.core.toFixed(2)}`];
-  if (typeof before.front === 'number' && typeof after.front === 'number') {
-    parts.push(`front ${before.front.toFixed(2)}→${after.front.toFixed(2)}`);
-  }
-  if (typeof before.back === 'number' && typeof after.back === 'number') {
-    parts.push(`back ${before.back.toFixed(2)}→${after.back.toFixed(2)}`);
-  }
-  return parts.join(', ');
-}
 
 export async function runSurgicalPatchAction(
   ctx: EngineActionContext,
@@ -204,100 +116,12 @@ export async function runSurgicalPatchAction(
         controller.signal,
       );
 
-      // Pair results by their declared index, never by array position.
-      const byIndex = new Map<
-        number,
-        {
-          text: string;
-          sim?: number | null;
-          beforeAi?: number | null;
-          afterAi?: number | null;
-          probeBefore?: SurgicalProbeScores | null;
-          probeAfter?: SurgicalProbeScores | null;
-          probeDecision?: string | null;
-          changed?: boolean;
-        }
-      >();
-      for (const r of res.data.results) {
-        if (
-          Number.isInteger(r.index) &&
-          r.index >= 0 &&
-          r.index < items.length &&
-          !byIndex.has(r.index)
-        ) {
-          byIndex.set(r.index, {
-            text: r.rewritten_text,
-            sim: r.char_similarity,
-            beforeAi: r.jev_before_ai,
-            afterAi: r.jev_after_ai,
-            probeBefore: r.probe_before,
-            probeAfter: r.probe_after,
-            probeDecision: r.probe_decision,
-            changed: r.changed,
-          });
-        }
-      }
-
-      const patches: Array<{ from: number; to: number; newText: string }> = [];
-      const skippedReasons: string[] = [];
-      const stalledRanges: string[] = [];
-      const regressedRanges: string[] = [];
-      const probeNotes: string[] = [];
-
-      mergedRanges.forEach((range, i) => {
-        const origSeg = items[i]!.text.trim();
-        const entry = byIndex.get(i);
-        const candText = entry?.text?.trim() ?? '';
-        const label =
-          range.to !== range.from ? `第${range.from}-${range.to}段` : `第${range.from}段`;
-        const degen = detectDegeneration(origSeg, candText);
-        if (!candText || degen.severe) {
-          skippedReasons.push(
-            `${label}(${degen.issues.map((x) => x.message).join('；') || '无结果'})`,
-          );
-          return;
-        }
-
-        const hasProbeVerdict = Boolean(entry?.probeDecision);
-        const probeSummary = formatProbeSummary(entry?.probeBefore, entry?.probeAfter);
-        const beforeAi = entry?.beforeAi;
-        const afterAi = entry?.afterAi;
-
-        // Version-aware guard: trust the new 3-probe contextual verdict when the engine reports it;
-        // retain the legacy isolated +0.03 guard only when talking to an older engine build.
-        if (!hasProbeVerdict) {
-          const legacyRegressed =
-            typeof beforeAi === 'number' &&
-            typeof afterAi === 'number' &&
-            ((beforeAi < 0.2 && afterAi >= 0.25) || (afterAi > beforeAi + 0.03 && afterAi >= 0.2));
-          if (legacyRegressed) {
-            regressedRanges.push(`${label}(${beforeAi.toFixed(2)}→${afterAi.toFixed(2)})`);
-            return;
-          }
-        }
-
-        const sim = entry?.sim ?? computeTextSimilarity(origSeg, candText);
-        const unchanged =
-          entry?.changed === false ||
-          candText.replace(/\s+/gu, '') === origSeg.replace(/\s+/gu, '') ||
-          (!hasProbeVerdict &&
-            sim >= 0.97 &&
-            typeof beforeAi === 'number' &&
-            typeof afterAi === 'number' &&
-            afterAi >= beforeAi - 0.02);
-        if (unchanged) {
-          const reasonTag =
-            entry?.probeDecision && entry.probeDecision !== 'accepted'
-              ? `[${entry.probeDecision}${probeSummary ? `: ${probeSummary}` : ''}]`
-              : '';
-          stalledRanges.push(`${label}${reasonTag}`);
-          return;
-        }
-        if (probeSummary) {
-          probeNotes.push(`${label}(${probeSummary})`);
-        }
-        patches.push({ from: range.from, to: range.to, newText: candText });
-      });
+      const { patches, skippedReasons, stalledRanges, regressedRanges, probeNotes } =
+        evaluateSurgicalBatchResults({
+          ranges: mergedRanges,
+          sourceTexts: items.map((it) => it.text),
+          results: res.data.results,
+        });
 
       const rangeText = formatParagraphRanges(mergedRanges);
       if (patches.length === 0) {

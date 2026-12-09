@@ -27,6 +27,16 @@ importers:
         specifier: ^4.0.14
         version: 4.1.12(@types/node@24.19.4)(vite@7.3.8(@types/node@24.19.4)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15))
 
+  apps/cli:
+    dependencies:
+      '@inkwash/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.1
+        version: 24.19.4
+
   apps/gateway:
     dependencies:
       '@fastify/cookie':

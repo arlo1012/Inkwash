@@ -9,6 +9,7 @@ export default defineConfig(
       '**/node_modules/**',
       '**/.vite/**',
       '**/coverage/**',
+      'skills/inkwash/scripts/inkwash_cli.mjs',
       'apps/web/src/themes/**',
       // Vendored shadcn / assistant-ui registry code (managed with `npx shadcn add`).
       'apps/web/src/components/ui/**',

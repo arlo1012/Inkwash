@@ -26,8 +26,9 @@ description: 中文小说去 AI 味诊断、局部精修与保真审计工具包
      - **中/大硬伤（缺失整句剧情、因果颠倒、多句语义崩坏，需较大改写）**：① 先由助手放开把这 **1～3 个问题段** 的事实彻底改对（允许这 1～3 段暂时带 AI 味，不设死板字数限制）；② 随后**仅针对这 1～3 个刚大改过事实的段号**调用 **1 次** `patch <edited.txt> --paras <段号> --lock-facts --out <washed.txt>`（自动把刚修对事实的段落作为 `source_reference` 透传给后端锁死保真并洗回全绿），完成后直接停机向用户汇报；
    - **关键禁令与防死循环熔断（P0 止损纪律）**：
      - **主指标达标即停**：一旦 `scan` 显示 `targetMet=true` 且客观事实硬伤已清零，**直接收口交付**；除非用户明确点名要改某段，**严禁**为孤立单段的 `mechanical_pacing` 等次要病灶反复自改复扫；
-     - **`engine-auto` 严禁连续手写红窗**：单次 `patch` 打不动某顽固红窗时，应扩大上下文至 450–1200 字连续区段改用区段 `rewrite` 或交由用户拍板，**严禁**在 `engine-auto` 模式下连续手写改写 3 轮以上与检测器打乒乓；
-     - **严禁把「事实仍然写错的改残稿」直接丢给 `patch` 指望去味引擎自行推翻错稿**（必须先由助手把输入段落事实改对再送洗味）；若 `replace-snippets --orig` 给出大段回贴高 AI 味原稿的软提醒，请顺势走上面「修对事实 → 定点洗味」通道；单章引擎补充精修/洗味闭环累计**最多 2 轮**即停机，**严禁把全章或超过半数篇幅送进 `patch`**。
+     - **三阶去味升级阶梯（`engine-auto` 严禁连续手写红窗或手工切 `/tmp` 碎片）**：① 孤立窄红窗用 `patch --paras`（自动合并 ≤440 字相邻区间并启用三探针上下文评分；若未推进/反升会返回非 0 退出码 `4` 拦截写入，**切勿重复盲抽**）；② 连续红区 ≥380 字或 `patch` 打不动时，直接升级调用 **`rewrite <file> --paras <from>-<to>` 执行区段整洗**（自动补 `prev_context` 并原位拼回，区间外绿段逐字不动）；③ 大面积高异味走整章 `rewrite`（自动对齐 `jev_after` 给出残余红窗与补刀段号）；
+     - **绿段退化自动预警与一键复原**：若复扫报出 `【⚠️ 绿段 AI 味严重退化告警】`，属误改/顺手润色时立刻运行 `revert-paras <cur> --from <base> --paras <段号>` 字节级复原，再改用 `replace-snippets` 最小修词；
+     - **严禁把「事实仍然写错的改残稿」直接丢给 `patch` 指望去味引擎自行推翻错稿**（必须先由助手把输入段落事实改对再送洗味）；若 `replace-snippets --orig` 给出大段回贴高 AI 味原稿的软提醒，请顺势走上面「修对事实 → 定点洗味」通道；单章引擎补充精修/洗味闭环累计**最多 2 轮**即停机（`ink wash` 运行时硬熔断，且自动拦截相同正文指纹的重复抽奖），**严禁把全章或超过半数篇幅送进 `patch --lock-facts`**。
      - **可选引擎事实/文风/保真参数（非强制）**：直调 `/v1/rewrite` 或 CLI `rewrite` 时，可按需透传 `locked_facts`（关键人名/金额/术语）、`register_hint`（题材语域）、`--fidelity-mode preserve|reconstruct`（默认 `preserve`；当原稿为重度 AI 注水坏稿且需大删/重构时切 `reconstruct`，只锁数字/专名/硬事实与带锚点核心段，放行空镜与废话删减）及 `--lora2-gate-mode soft|audit_only|hard`（默认 `soft`，Pass-2 择优时过滤 `p_fab>=0.80` 极端杜撰，实测 `fab=29` 历史最低）。不传时引擎依然完全独立可用。
    - **重度 AI 坏稿 / JEV 漏绿识别（`heavy_ai_bloat` 与 `false_green_risk`）**：
      - `scan` 会同步输出零开销**物理指纹诊断**（`draft_diagnosis`：五感/镜头介词打卡、`的` 密度、书面 `将字句`、连续碎乒乓对白、句长节拍器、微停顿口癖、3 档粗语域 `restrained/everyday/light`）。
@@ -55,34 +56,40 @@ description: 中文小说去 AI 味诊断、局部精修与保真审计工具包
 
 ## 三、常用最小命令（无需长参数）
 
-所有脚本命令默认从配置读取地址、密钥、模式和档位；脚本位于 `scripts/inkwash_cli.py`：
+所有脚本命令默认从配置读取地址、密钥、模式和档位；独立零依赖脚本位于 `scripts/inkwash_cli.mjs`（由 `@inkwash/core` + `@inkwash/cli` 单一事实源打包，兼容 `python3 scripts/inkwash_cli.py` 转发）：
 
 ```bash
 # 1. 查看生效配置与鉴权状态（不回显密钥）
-python3 scripts/inkwash_cli.py config
+node scripts/inkwash_cli.mjs config
 
 # 2. 探测远端服务与当前在线模型版本（冷启动可能需 ~120s）
-python3 scripts/inkwash_cli.py health
+node scripts/inkwash_cli.mjs health
 
 # 3. 单章体检：定位红段病灶与路由建议（可选 --json 供外部引擎解析）
-python3 scripts/inkwash_cli.py scan chapter.txt --attempt 0
+node scripts/inkwash_cli.mjs scan chapter.txt --attempt 0
 
-# 4. 整章去味引擎（支持单次覆盖模式/档位，坏稿/大删场景可加 --fidelity-mode reconstruct）
-python3 scripts/inkwash_cli.py rewrite chapter.txt --out chapter_rw.txt
-python3 scripts/inkwash_cli.py rewrite chapter.txt --fidelity-mode reconstruct --lora2-gate-mode audit_only --out chapter_rw.txt
+# 4. 整章去味 / 区段整洗（--paras 仅洗连续红区，自动补上下文，绿段逐字不动）
+node scripts/inkwash_cli.mjs rewrite chapter.txt --out chapter_rw.txt
+node scripts/inkwash_cli.mjs rewrite chapter_rw.txt --paras 34-52 --out chapter_sec.txt
+node scripts/inkwash_cli.mjs rewrite chapter.txt --fidelity-mode reconstruct --lora2-gate-mode audit_only --out chapter_rw.txt
 
-# 5. 本地保真核对 + 可选一键复检（改后必跑）
-python3 scripts/inkwash_cli.py audit --orig chapter.txt --new chapter_rw.txt --rescan --attempt 1
+# 5. 本地保真核对 + 可选一键复检（改后必跑；支持 --prev-scan-json 抓绿段退化）
+node scripts/inkwash_cli.mjs audit --orig chapter.txt --new chapter_rw.txt --rescan --attempt 1
 
 # 6. 极小硬伤原地精准替换（不设死字数限制，其余字符字节级不动；传 --orig 开启回贴软提醒）
-python3 scripts/inkwash_cli.py replace-snippets chapter_rw.txt \
+node scripts/inkwash_cli.mjs replace-snippets chapter_rw.txt \
   --edits '[{"paragraph":33,"oldText":"他也不想要命了","newText":"他不想死"}]' \
   --orig chapter.txt --out chapter_fixed.txt
 
-# 7. 定点局部精修 / 助手修对 1–3 段事实后锁真洗味（其余绿段字节级不变）
-python3 scripts/inkwash_cli.py patch chapter_fixed.txt --paras 9-11 --lock-facts --out chapter_washed.txt
+# 7. 定点局部精修 / 助手修对 1–3 段事实后锁真洗味（三探针守卫，未推进返回码 4 拒绝假成功）
+node scripts/inkwash_cli.mjs patch chapter_fixed.txt --paras 9-11 --lock-facts --out chapter_washed.txt
 # 或显式指定参考真值文件：
-python3 scripts/inkwash_cli.py patch chapter_fixed.txt --paras 9-11 --source-ref chapter_fact_ok.txt --out chapter_washed.txt
+node scripts/inkwash_cli.mjs patch chapter_fixed.txt --paras 9-11 --source-ref chapter_fact_ok.txt --out chapter_washed.txt
+
+# 8. 按需读取编号段落/关键词/长章目录 & 绿段退化一键复原
+node scripts/inkwash_cli.mjs inspect chapter_rw.txt --paras 30-40
+node scripts/inkwash_cli.mjs inspect chapter_rw.txt --query "旧气象站" --context 1
+node scripts/inkwash_cli.mjs revert-paras chapter_edited.txt --from chapter_rw.txt --paras 12,18 --out chapter_reverted.txt
 ```
 
 ### 覆盖策略的最小开关（可选）

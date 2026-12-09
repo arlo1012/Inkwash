@@ -16,11 +16,12 @@
     "docker:prod:up": "docker compose up -d --build",
     "docker:dev:up": "docker compose -f compose.dev.yaml up -d --build",
     "docker:dev:down": "docker compose -f compose.dev.yaml down",
-    "build": "pnpm --filter @inkwash/core build && pnpm --filter @inkwash/gateway build && pnpm --filter @inkwash/web build",
+    "build": "pnpm --filter @inkwash/core build && pnpm --filter @inkwash/cli build && pnpm --filter @inkwash/gateway build && pnpm --filter @inkwash/web build",
+    "build:cli": "pnpm --filter @inkwash/cli build",
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
     "format:check": "prettier --check .",
-    "test": "pnpm --filter @inkwash/core test && pnpm --filter @inkwash/gateway test && vitest run apps/web && python3 -m unittest discover -s skills/inkwash/tests -p 'test_*.py'"
+    "test": "pnpm --filter @inkwash/core test && pnpm --filter @inkwash/cli test && pnpm --filter @inkwash/gateway test && vitest run apps/web"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.2",
