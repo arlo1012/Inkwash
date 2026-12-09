@@ -5,18 +5,10 @@ import type {
   ProjectSourceType,
   RevisionNode,
 } from '../schemas/vcs.js';
+import { fnv1aHex } from '../inkwash/guardrails.js';
 import { parseParagraphs } from '../inkwash/paragraphs.js';
 import { defaultInkwashPolicy } from '../inkwash/presets.js';
 import { createId } from './dag.js';
-
-function fnv1aHex(input: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < input.length; i += 1) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return (h >>> 0).toString(16).padStart(8, '0');
-}
 
 /**
  * Normalizes text line endings and computes a fast deterministic fingerprint

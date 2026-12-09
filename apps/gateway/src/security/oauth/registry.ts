@@ -1,9 +1,7 @@
 import type { OAuthProviderDescriptor } from '@inkwash/core';
 import type { GatewayConfig } from '../../config.js';
 import type { OAuthProviderStrategy } from './types.js';
-import { GoogleOAuthProvider } from './providers/google.js';
-import { LinuxdoOAuthProvider } from './providers/linuxdo.js';
-import { GitHubOAuthProvider } from './providers/github.js';
+import { GoogleOAuthProvider, LinuxdoOAuthProvider, GitHubOAuthProvider } from './providers/builtins.js';
 import { GenericOAuth2Provider } from './providers/generic-oauth2.js';
 
 /**

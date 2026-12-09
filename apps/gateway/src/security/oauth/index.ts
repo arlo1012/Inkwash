@@ -11,7 +11,12 @@ export {
 } from './types.js';
 export { BaseOAuth2Provider, type BaseOAuth2Config } from './base-oauth2.js';
 export { OAuthProviderRegistry, createDefaultOAuthRegistry } from './registry.js';
-export { GoogleOAuthProvider, type GoogleOAuthOptions } from './providers/google.js';
-export { LinuxdoOAuthProvider, type LinuxdoOAuthOptions } from './providers/linuxdo.js';
-export { GitHubOAuthProvider, type GitHubOAuthOptions } from './providers/github.js';
+export {
+  GoogleOAuthProvider,
+  LinuxdoOAuthProvider,
+  GitHubOAuthProvider,
+  type GoogleOAuthOptions,
+  type LinuxdoOAuthOptions,
+  type GitHubOAuthOptions,
+} from './providers/builtins.js';
 export { GenericOAuth2Provider } from './providers/generic-oauth2.js';

@@ -1,17 +1,12 @@
 import type { InkwashPolicyConfig, FidelityDiff, ScanReport } from '../schemas/inkwash.js';
 import type { RevisionActor, RevisionNode, WorkspaceProject } from '../schemas/vcs.js';
+import { fnv1aHex } from '../inkwash/guardrails.js';
 import { parseParagraphs } from '../inkwash/paragraphs.js';
 import { defaultInkwashPolicy } from '../inkwash/presets.js';
 import { computeTextSimilarity } from '../inkwash/quality.js';
 
 function shortHashFromSeed(seed: string): string {
-  // Deterministic 7-char hex hash (FNV-1a 32-bit) suitable for compact Git-like commit IDs
-  let h = 0x811c9dc5;
-  for (let i = 0; i < seed.length; i += 1) {
-    h ^= seed.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return (h >>> 0).toString(16).padStart(8, '0').slice(0, 7);
+  return fnv1aHex(seed).slice(0, 7);
 }
 
 export function createId(prefix: string): string {
