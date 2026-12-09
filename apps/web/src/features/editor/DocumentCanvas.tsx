@@ -14,6 +14,7 @@ import {
   ChatBubbleLeftEllipsisIcon,
   ClipboardDocumentIcon,
   CursorArrowRaysIcon,
+  PencilSquareIcon,
   SparklesIcon,
 } from '@heroicons/react/24/outline';
 import { ChatBubbleLeftEllipsisIcon as ChatSolidIcon } from '@heroicons/react/16/solid';
@@ -392,7 +393,7 @@ export function DocumentCanvas({
       to: Math.max(a, b),
       quote,
       top: topInView + scroller.scrollTop,
-      left: Math.min(Math.max(148, relX), Math.max(148, scroller.clientWidth - 148)),
+      left: Math.min(Math.max(180, relX), Math.max(180, scroller.clientWidth - 180)),
     });
   };
 
@@ -719,6 +720,19 @@ export function DocumentCanvas({
           >
             <Icon icon={CursorArrowRaysIcon} size="sm" />
             选中{tip.from === tip.to ? `第 ${tip.from} 段` : ` ${tip.to - tip.from + 1} 段`}
+          </button>
+          <button
+            type="button"
+            disabled={review.isLocked}
+            title={review.isLocked ? '处理中，暂不可编辑' : `编辑${tip.from === tip.to ? `第 ${tip.from} 段` : `第 ${tip.from}–${tip.to} 段`}`}
+            onClick={() => {
+              review.startEdit(tip.from, tip.to);
+              window.getSelection()?.removeAllRanges();
+              setTip(null);
+            }}
+          >
+            <Icon icon={PencilSquareIcon} size="sm" />
+            编辑
           </button>
           <button
             type="button"

@@ -147,7 +147,7 @@ export function SelectionActionDock({
               <button
                 type="button"
                 className="inkwash-act"
-                disabled={!isContiguous || isBusy || selectedNums.length > 20}
+                disabled={!isContiguous || isBusy}
                 title={isContiguous ? '一起编辑所选段落' : '编辑需要连续段落'}
                 onClick={() => {
                   const r = selectedRanges[0]!;
