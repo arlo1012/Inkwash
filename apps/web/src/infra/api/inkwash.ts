@@ -29,6 +29,7 @@ export function fetchInkwashHealth(
   const qs = params.toString();
   return requestGateway(`/api/inkwash/health${qs ? `?${qs}` : ''}`, GatewayHealthResponseSchema, {
     signal,
+    timeoutMs: asyncPrewarm ? 15_000 : 30_000,
   });
 }
 
@@ -95,6 +96,7 @@ export function startInkwashRewriteJob(
     method: 'POST',
     body: payload,
     signal,
+    timeoutMs: 30_000,
     ...(clientOpId ? { headers: { 'X-Client-Op-Id': clientOpId } } : {}),
   });
 }
@@ -105,6 +107,7 @@ export function getInkwashRewriteJob(
 ): Promise<RewriteJobState> {
   return requestGateway(`/api/inkwash/jobs/${encodeURIComponent(jobId)}`, RewriteJobStateSchema, {
     signal,
+    timeoutMs: 15_000,
   });
 }
 
@@ -112,7 +115,7 @@ export function cancelInkwashRewriteJobByOp(clientOpId: string): Promise<{ ok: b
   return requestGateway(
     `/api/inkwash/jobs/by-op/${encodeURIComponent(clientOpId)}`,
     z.object({ ok: z.boolean() }),
-    { method: 'DELETE' },
+    { method: 'DELETE', timeoutMs: 15_000 },
   );
 }
 
@@ -120,7 +123,7 @@ export function cancelInkwashRewriteJob(jobId: string): Promise<{ ok: boolean }>
   return requestGateway(
     `/api/inkwash/jobs/${encodeURIComponent(jobId)}`,
     z.object({ ok: z.boolean() }),
-    { method: 'DELETE' },
+    { method: 'DELETE', timeoutMs: 15_000 },
   );
 }
 

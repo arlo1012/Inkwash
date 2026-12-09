@@ -26,6 +26,8 @@ export interface RequestGatewayOptions {
   body?: unknown;
   signal?: AbortSignal;
   headers?: Record<string, string>;
+  /** Optional per-request timeout covering both connection and response body read. */
+  timeoutMs?: number;
 }
 
 export async function requestGateway<T>(
@@ -42,23 +44,63 @@ export async function requestGateway<T>(
     headers['Content-Type'] = 'application/json';
   }
 
+  const callerSignal = options?.signal;
+  const timeoutMs = options?.timeoutMs;
+  let controller: AbortController | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let timedOut = false;
+  let onCallerAbort: (() => void) | null = null;
+  let fetchSignal: AbortSignal | undefined = callerSignal;
+
+  if (typeof timeoutMs === 'number' && timeoutMs > 0) {
+    controller = new AbortController();
+    fetchSignal = controller.signal;
+    if (callerSignal?.aborted) {
+      controller.abort();
+    } else if (callerSignal) {
+      onCallerAbort = () => controller?.abort();
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller?.abort();
+    }, timeoutMs);
+  }
+
+  const cleanup = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (callerSignal && onCallerAbort) {
+      callerSignal.removeEventListener('abort', onCallerAbort);
+      onCallerAbort = null;
+    }
+  };
+
   let res: Response;
+  let rawText = '';
   try {
     res = await fetch(path, {
       method: options?.method ?? 'GET',
       credentials: 'include',
       headers,
       ...(options?.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-      signal: options?.signal,
+      signal: fetchSignal,
     });
+    rawText = await res.text();
   } catch {
-    if (options?.signal?.aborted) {
+    if (callerSignal?.aborted) {
       throw new GatewayApiError('请求已取消', 499, 'ABORTED');
     }
+    if (timedOut) {
+      throw new GatewayApiError('请求超时，请检查网络或稍后重试', 504, 'REQUEST_TIMEOUT');
+    }
     throw new GatewayApiError('无法连接服务，请检查网络或稍后重试', 503, 'SERVICE_UNREACHABLE');
+  } finally {
+    cleanup();
   }
 
-  const rawText = await res.text().catch(() => '');
   let parsedJson: unknown = null;
   try {
     parsedJson = rawText ? JSON.parse(rawText) : null;
