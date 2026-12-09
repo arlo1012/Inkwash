@@ -1,168 +1,116 @@
-import { useState, type FC } from 'react';
-import {
-  ArrowsRightLeftIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  ExclamationCircleIcon,
-  LightBulbIcon,
-} from '@heroicons/react/24/outline';
+import { createContext, useContext, type FC } from 'react';
+import { useAuiState, type ToolCallMessagePartComponent } from '@assistant-ui/react';
+import { GitCompareArrowsIcon } from 'lucide-react';
 import {
   INKWASH_MODES,
   INKWASH_TARGET_LEVELS,
+  type ChatTurn,
   type InkwashPolicyConfig,
   type ToolCallRecord,
 } from '@inkwash/core';
+import { ToolFallback } from '@/components/assistant-ui/elements/tool-fallback.aui';
+import { Button } from '@/components/ui/button';
 import { TOOL_LABELS } from './toolLabels';
-import type { NativeThreadPart } from './useInkwashChatRuntime';
 
-function formatDuration(timing?: { startedAt: number; completedAt?: number }): string | null {
-  if (!timing) return null;
-  const end = timing.completedAt ?? Date.now();
-  const sec = (end - timing.startedAt) / 1000;
-  if (sec < 1) return '<1s';
-  return sec < 10 ? `${sec.toFixed(1)}s` : `${Math.round(sec)}s`;
+/** Gives the official components access to our records (tool results, linked versions). */
+export interface ChatTurnLookup {
+  turnsById: ReadonlyMap<string, ChatTurn>;
+  toolsById: ReadonlyMap<string, ToolCallRecord>;
+  policy: InkwashPolicyConfig;
+  onInspectRevisionDiff: (revisionId: string) => void;
+  onOpenPolicySettings: () => void;
 }
 
-export const ReasoningBlock: FC<{
-  part: Extract<NativeThreadPart, { type: 'reasoning' }>;
-}> = ({ part }) => {
-  const isRunning = part.status?.type === 'running';
-  const [open, setOpen] = useState(isRunning);
-  const dur = formatDuration(part.timing);
-  const label = isRunning ? '思考中…' : dur ? `已思考 ${dur}` : '思考过程';
-  return (
-    <div className="iw-chat-fold" data-running={isRunning ? 'true' : 'false'}>
-      <button type="button" className="iw-chat-fold-trigger" onClick={() => setOpen((v) => !v)}>
-        <LightBulbIcon className="iw-ico-xs iw-chat-fold-ico" />
-        <span className="iw-chat-fold-label">{label}</span>
-        {open ? (
-          <ChevronDownIcon className="iw-ico-xxs iw-chat-chev" />
-        ) : (
-          <ChevronRightIcon className="iw-ico-xxs iw-chat-chev" />
-        )}
-      </button>
-      {open && <div className="iw-chat-reasoning-body">{part.text}</div>}
-    </div>
-  );
-};
+export const ChatTurnLookupContext = createContext<ChatTurnLookup | null>(null);
 
-export const ToolCallBlock: FC<{
-  part: Extract<NativeThreadPart, { type: 'tool-call' }>;
-  record?: ToolCallRecord;
-  onInspectRevisionDiff: (revisionId: string) => void;
-}> = ({ part, record, onInspectRevisionDiff }) => {
-  const [open, setOpen] = useState(false);
-  const label = TOOL_LABELS[part.toolName] ?? part.toolName;
-  const status = record?.status ?? (part.result !== undefined ? (part.isError ? 'failed' : 'succeeded') : 'running');
-  const dur = formatDuration(part.timing);
+function useLookup(): ChatTurnLookup {
+  const ctx = useContext(ChatTurnLookupContext);
+  if (!ctx) throw new Error('ChatTurnLookupContext missing');
+  return ctx;
+}
+
+/** Official ToolFallback primitives with concise Chinese labels, status, and inline revision jump. */
+export const InkwashToolFallback: ToolCallMessagePartComponent = (props) => {
+  const { toolsById, onInspectRevisionDiff } = useLookup();
+  const record = toolsById.get(props.toolCallId);
+  const label = TOOL_LABELS[props.toolName as ToolCallRecord['name']] ?? props.toolName;
+  const statusOverride =
+    record?.status === 'awaiting_approval'
+      ? ('awaiting_approval' as const)
+      : record?.status === 'rejected'
+        ? ('rejected' as const)
+        : undefined;
 
   return (
-    <div className="iw-chat-tool" data-status={status}>
-      <div className="iw-chat-tool-head">
-        <button type="button" className="iw-chat-tool-trigger" onClick={() => setOpen((v) => !v)}>
-          {status === 'succeeded' ? (
-            <CheckIcon className="iw-ico-xs iw-status-ok" />
-          ) : status === 'failed' || status === 'rejected' ? (
-            <ExclamationCircleIcon className="iw-ico-xs iw-status-err" />
-          ) : (
-            <span className="inkwash-act-spin iw-status-run" aria-hidden />
-          )}
-          <span className="iw-chat-tool-name">{label}</span>
-          {record?.summary && <span className="iw-chat-tool-summary iw-truncate">{record.summary}</span>}
-          {dur && <span className="iw-chat-muted">{dur}</span>}
-          {open ? (
-            <ChevronDownIcon className="iw-ico-xxs iw-chat-chev" />
-          ) : (
-            <ChevronRightIcon className="iw-ico-xxs iw-chat-chev" />
-          )}
-        </button>
+    <ToolFallback.Root>
+      <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-1.5">
+        <ToolFallback.Trigger
+          toolName={label}
+          summary={record?.summary}
+          status={props.status}
+          statusOverride={statusOverride}
+          isError={props.isError}
+          responseDeliveryStatus={props.responseDeliveryStatus}
+          className="tw:flex-1"
+        />
         {record?.createdRevisionId && (
-          <button
+          <Button
             type="button"
-            className="iw-chat-diff-link"
+            variant="ghost"
+            size="xs"
+            className="tw:text-muted-foreground tw:hover:text-foreground tw:h-6 tw:shrink-0 tw:whitespace-nowrap tw:px-1.5 tw:text-xs"
             onClick={() => onInspectRevisionDiff(record.createdRevisionId!)}
           >
-            <ArrowsRightLeftIcon className="iw-ico-xs" />
+            <GitCompareArrowsIcon className="tw:size-3" />
             查看对比
-          </button>
+          </Button>
         )}
       </div>
-      {open && (
-        <div className="iw-chat-tool-body">
-          {part.argsText && part.argsText !== '{}' && (
-            <details>
-              <summary>参数</summary>
-              <pre>{part.argsText}</pre>
-            </details>
-          )}
-          {part.result && <pre className="iw-chat-tool-res">{part.result}</pre>}
-        </div>
-      )}
-    </div>
+      <ToolFallback.Content>
+        <ToolFallback.Error status={props.status} />
+        <ToolFallback.Args argsText={props.argsText} />
+        <ToolFallback.Result result={props.result as unknown} />
+      </ToolFallback.Content>
+    </ToolFallback.Root>
   );
 };
 
-export const ToolCallGroup: FC<{
-  parts: Array<Extract<NativeThreadPart, { type: 'tool-call' }>>;
-  toolsById: Map<string, ToolCallRecord>;
-  onInspectRevisionDiff: (revisionId: string) => void;
-}> = ({ parts, toolsById, onInspectRevisionDiff }) => {
-  const hasRunning = parts.some((p) => {
-    const rec = toolsById.get(p.toolCallId);
-    const st = rec?.status ?? (p.result !== undefined ? (p.isError ? 'failed' : 'succeeded') : 'running');
-    return st === 'running' || st === 'awaiting_approval';
-  });
-  const [open, setOpen] = useState(hasRunning);
-
-  if (parts.length === 1) {
-    const p = parts[0]!;
-    return (
-      <ToolCallBlock
-        part={p}
-        record={toolsById.get(p.toolCallId)}
-        onInspectRevisionDiff={onInspectRevisionDiff}
-      />
-    );
-  }
-
+/** Under each assistant message: the versions this turn created. */
+export const AssistantMessageFooter: FC = () => {
+  const id = useAuiState((s) => s.message.id);
+  const { turnsById, onInspectRevisionDiff } = useLookup();
+  const ids = turnsById.get(id)?.linkedRevisionIds ?? [];
+  if (ids.length === 0) return null;
   return (
-    <div className="iw-chat-tool-group">
-      <button type="button" className="iw-chat-fold-trigger" onClick={() => setOpen((v) => !v)}>
-        <span className="iw-chat-fold-label">
-          {hasRunning ? `正在执行 ${parts.length} 项操作` : `已执行 ${parts.length} 项操作`}
-        </span>
-        {open ? (
-          <ChevronDownIcon className="iw-ico-xxs iw-chat-chev" />
-        ) : (
-          <ChevronRightIcon className="iw-ico-xxs iw-chat-chev" />
-        )}
-      </button>
-      {open && (
-        <div className="iw-chat-tool-group-list">
-          {parts.map((p) => (
-            <ToolCallBlock
-              key={p.toolCallId}
-              part={p}
-              record={toolsById.get(p.toolCallId)}
-              onInspectRevisionDiff={onInspectRevisionDiff}
-            />
-          ))}
-        </div>
-      )}
+    <div className="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-1 tw:text-xs">
+      <span className="tw:text-muted-foreground">本轮产生 {ids.length} 个新版本：</span>
+      {ids.map((rid, i) => (
+        <Button key={rid} variant="outline" size="xs" onClick={() => onInspectRevisionDiff(rid)}>
+          {ids.length > 1 ? `查看改动 ${i + 1}` : '查看改动'}
+        </Button>
+      ))}
     </div>
   );
 };
 
-export const InkwashWelcome: FC<{
-  policy: InkwashPolicyConfig;
-  onOpenPolicySettings: () => void;
-}> = ({ policy, onOpenPolicySettings }) => (
-  <div className="iw-chat-welcome">
-    <p className="iw-chat-welcome-title">文稿助手</p>
-    <p className="iw-chat-welcome-sub">选中段落可定向修改，或直接发送指令。</p>
-    <button type="button" className="iw-chat-link-btn" onClick={onOpenPolicySettings} title="点击调整策略">
-      {INKWASH_MODES[policy.inkwashMode].shortLabel} · {INKWASH_TARGET_LEVELS[policy.targetLevel].shortLabel}
-    </button>
-  </div>
-);
+export const InkwashWelcome: FC = () => {
+  const { policy, onOpenPolicySettings } = useLookup();
+  return (
+    <div className="tw:mb-4 tw:flex tw:flex-col tw:gap-1.5 tw:px-2">
+      <p className="tw:text-foreground tw:text-base tw:font-semibold">文稿助手</p>
+      <p className="tw:text-muted-foreground tw:text-xs tw:leading-relaxed">
+        选中段落可定向修改，或直接发送指令。
+      </p>
+      <Button
+        variant="link"
+        size="sm"
+        title="点击调整策略"
+        className="tw:text-muted-foreground tw:h-auto tw:self-start tw:px-0 tw:text-xs"
+        onClick={onOpenPolicySettings}
+      >
+        {INKWASH_MODES[policy.inkwashMode].shortLabel} ·{' '}
+        {INKWASH_TARGET_LEVELS[policy.targetLevel].shortLabel}
+      </Button>
+    </div>
+  );
+};
