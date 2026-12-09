@@ -130,9 +130,11 @@ export class InkwashTransport {
     this.isModalHost = hostLower.endsWith('.modal.run') || hostLower.endsWith('.modal.direct');
     this.modalProxyKey = String(cfg.modal_proxy_key || '').trim();
     this.modalProxySecret = String(cfg.modal_proxy_secret || '').trim();
+    // Do not serialize independent books/chapters behind a global file lock unless explicitly opted in.
+    const explicitLock = String(cfg.lock_file || '').trim();
     this.lockPath =
-      this.transport === 'direct'
-        ? expandHome(String(cfg.lock_file || DEFAULT_LOCK_FILE))
+      this.transport === 'direct' && explicitLock && explicitLock !== DEFAULT_LOCK_FILE
+        ? expandHome(explicitLock)
         : null;
   }
 
@@ -563,6 +565,7 @@ export class InkwashTransport {
       }
       const safeJobId = encodeURIComponent(jobId);
       const deadline = Date.now() + timeoutSec * 1000;
+      let pollDelayMs = 400;
       while (Date.now() < deadline) {
         const { data: polled } = await this.requestJson('GET', `/api/inkwash/jobs/${safeJobId}`, {
           timeoutSec: 30,
@@ -574,7 +577,8 @@ export class InkwashTransport {
         if (polled.status === 'failed' || polled.status === 'cancelled') {
           throw new Error(`Gateway 改写任务失败: ${asText(polled.error)}`);
         }
-        await sleep(2000);
+        await sleep(pollDelayMs);
+        pollDelayMs = Math.min(1500, Math.round(pollDelayMs * 1.35));
       }
       throw new Error('Gateway 整章改写轮询超时');
     }

@@ -6,6 +6,7 @@ import {
   GatewaySurgicalBatchRequestSchema,
   GatewaySurgicalRequestSchema,
   ModelIdSchema,
+  type EngineOperation,
 } from '@inkwash/core';
 import type { GatewayRepository } from '../db/repository.js';
 import {
@@ -14,8 +15,9 @@ import {
   resolveHealthAccess,
   runSyncEngineOperation,
   type EngineExecutionContext,
+  type PreparedTextEnvelope,
 } from '../inkwash/execution.js';
-import type { ModelRouter } from '../inkwash/model-router.js';
+import type { ModelRouter, ResolvedModelRunner } from '../inkwash/model-router.js';
 import type { RuntimeConfigManager } from '../runtime-config.js';
 import {
   enforceRateLimit,
@@ -36,8 +38,7 @@ function resolveRequestedModelId(
     (typeof queryRaw === 'string' ? queryRaw.trim() : undefined);
   if (!candidate) return { ok: true, modelId: undefined };
   const parsed = ModelIdSchema.safeParse(candidate);
-  if (!parsed.success) return { ok: false };
-  return { ok: true, modelId: parsed.data };
+  return parsed.success ? { ok: true, modelId: parsed.data } : { ok: false };
 }
 
 export function registerV1Routes(
@@ -56,6 +57,53 @@ export function registerV1Routes(
     sensitiveWordCache,
   };
 
+  function registerSyncV1Route<TPayload extends { modelId?: string }, TRes extends object>(spec: {
+    path: string;
+    rateBucket: 'scan' | 'rewrite';
+    rateMultiplier?: number;
+    operation: EngineOperation;
+    taskPrefix: string;
+    schema: { safeParse: (b: unknown) => { success: true; data: TPayload } | { success: false } };
+    invalidError: string;
+    buildEnvelope: (payload: Omit<TPayload, 'modelId'>) => PreparedTextEnvelope;
+    execute: (
+      payload: Omit<TPayload, 'modelId'>,
+      args: { runner: ResolvedModelRunner; signal: AbortSignal; actorId: string; taskId: string },
+    ) => Promise<{ data: TRes; elapsedMs: number; queueWaitMs: number; upstreamUsage?: { inputTokens: number; outputTokens: number } }>;
+    extractOutputText: (data: TRes) => string;
+  }): void {
+    app.post(spec.path, async (req, reply) => {
+      const config = runtimeConfig.current();
+      const baseRate = spec.rateBucket === 'scan' ? config.rateLimits.scanPerMin : config.rateLimits.rewritePerMin;
+      if (!enforceRateLimit(limiter, req, reply, spec.rateBucket, baseRate * (spec.rateMultiplier ?? 1))) return;
+      if (!requireInkwashSession(config, req, reply)) return;
+
+      const parsed = spec.schema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: spec.invalidError, code: 'VALIDATION_ERROR' });
+      }
+      const { modelId: bodyModelId, ...upstreamPayload } = parsed.data;
+      const resolvedModel = resolveRequestedModelId(req, bodyModelId);
+      if (!resolvedModel.ok) {
+        return reply.code(400).send({ error: '模型 ID 无效', code: 'VALIDATION_ERROR' });
+      }
+
+      const taskId = `${spec.taskPrefix}_${randomUUID()}`;
+      return runSyncEngineOperation(ctx, req, reply, {
+        operation: spec.operation,
+        taskId,
+        requestedModelId: resolvedModel.modelId,
+        envelope: spec.buildEnvelope(upstreamPayload),
+        execute: ({ runner, signal, actorId }) => spec.execute(upstreamPayload, { runner, signal, actorId, taskId }),
+        extractOutputText: spec.extractOutputText,
+        formatResponse: (res, billing) => ({
+          ...res.data,
+          usage: { prompt_tokens: billing.inputTokens, completion_tokens: billing.outputTokens },
+        }),
+      });
+    });
+  }
+
   app.get('/v1/health', async (req, reply) => {
     const config = runtimeConfig.current();
     if (!enforceRateLimit(limiter, req, reply, 'scan', config.rateLimits.scanPerMin)) return;
@@ -69,12 +117,8 @@ export function registerV1Routes(
     try {
       const access = await resolveHealthAccess(ctx, req, reply);
       if (!access) return;
-      const runner = await modelRouter.resolve(resolvedModel.modelId, {
-        allowDisabled: access.isAdmin,
-      });
-      const res = await modelRouter.healthCoordinator.checkHealth(runner.model, runner.client, {
-        asyncTrigger,
-      });
+      const runner = await modelRouter.resolve(resolvedModel.modelId, { allowDisabled: access.isAdmin });
+      const res = await modelRouter.healthCoordinator.checkHealth(runner.model, runner.client, { asyncTrigger });
       return {
         status: res.status === 'ready' ? 'ok' : res.status,
         ok: res.ok,
@@ -93,156 +137,59 @@ export function registerV1Routes(
     }
   });
 
-  app.post('/v1/jev/scan', async (req, reply) => {
-    const config = runtimeConfig.current();
-    if (!enforceRateLimit(limiter, req, reply, 'scan', config.rateLimits.scanPerMin)) return;
-    if (!requireInkwashSession(config, req, reply)) return;
-
-    const parsed = GatewayScanRequestSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({
-        error: '正文长度须在 10 到 30000 字之间',
-        code: 'VALIDATION_ERROR',
-      });
-    }
-    const { modelId: bodyModelId, ...upstreamPayload } = parsed.data;
-    const resolvedModel = resolveRequestedModelId(req, bodyModelId);
-    if (!resolvedModel.ok) {
-      return reply.code(400).send({ error: '模型 ID 无效', code: 'VALIDATION_ERROR' });
-    }
-
-    const taskId = `v1_scan_${randomUUID()}`;
-    return runSyncEngineOperation(ctx, req, reply, {
-      operation: 'scan',
-      taskId,
-      requestedModelId: resolvedModel.modelId,
-      envelope: buildTextEnvelope([upstreamPayload.text]),
-      execute: ({ runner, signal, actorId }) =>
-        runner.client.scan(taskId, upstreamPayload, signal, { actorId }),
-      extractOutputText: () => '',
-      formatResponse: (res, billing) => ({
-        ...res.data,
-        usage: { prompt_tokens: billing.inputTokens, completion_tokens: billing.outputTokens },
-      }),
-    });
+  registerSyncV1Route({
+    path: '/v1/jev/scan',
+    rateBucket: 'scan',
+    operation: 'scan',
+    taskPrefix: 'v1_scan',
+    schema: GatewayScanRequestSchema,
+    invalidError: '正文长度须在 10 到 30000 字之间',
+    buildEnvelope: (p) => buildTextEnvelope([p.text]),
+    execute: (p, { runner, signal, actorId, taskId }) => runner.client.scan(taskId, p, signal, { actorId }),
+    extractOutputText: () => '',
   });
 
-  app.post('/v1/rewrite', async (req, reply) => {
-    const config = runtimeConfig.current();
-    if (!enforceRateLimit(limiter, req, reply, 'rewrite', config.rateLimits.rewritePerMin)) return;
-    if (!requireInkwashSession(config, req, reply)) return;
-
-    const parsed = GatewayRewriteJobRequestSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: '整章精修请求参数无效', code: 'VALIDATION_ERROR' });
-    }
-    const { modelId: bodyModelId, ...upstreamPayload } = parsed.data;
-    const resolvedModel = resolveRequestedModelId(req, bodyModelId);
-    if (!resolvedModel.ok) {
-      return reply.code(400).send({ error: '模型 ID 无效', code: 'VALIDATION_ERROR' });
-    }
-
-    const taskId = `v1_rewrite_${randomUUID()}`;
-    return runSyncEngineOperation(ctx, req, reply, {
-      operation: 'rewrite',
-      taskId,
-      requestedModelId: resolvedModel.modelId,
-      envelope: buildTextEnvelope([upstreamPayload.text], [upstreamPayload.prev_context]),
-      execute: ({ runner, signal, actorId }) =>
-        runner.client.rewrite(taskId, upstreamPayload, signal, { actorId }),
-      extractOutputText: (data) => data.rewritten_text,
-      formatResponse: (res, billing) => ({
-        ...res.data,
-        usage: { prompt_tokens: billing.inputTokens, completion_tokens: billing.outputTokens },
-      }),
-    });
+  registerSyncV1Route({
+    path: '/v1/rewrite',
+    rateBucket: 'rewrite',
+    operation: 'rewrite',
+    taskPrefix: 'v1_rewrite',
+    schema: GatewayRewriteJobRequestSchema,
+    invalidError: '整章精修请求参数无效',
+    buildEnvelope: (p) => buildTextEnvelope([p.text], [p.prev_context]),
+    execute: (p, { runner, signal, actorId, taskId }) => runner.client.rewrite(taskId, p, signal, { actorId }),
+    extractOutputText: (data) => data.rewritten_text,
   });
 
-  app.post('/v1/rewrite/surgical', async (req, reply) => {
-    const config = runtimeConfig.current();
-    if (!enforceRateLimit(limiter, req, reply, 'rewrite', config.rateLimits.rewritePerMin * 2)) {
-      return;
-    }
-    if (!requireInkwashSession(config, req, reply)) return;
+  registerSyncV1Route({
+    path: '/v1/rewrite/surgical',
+    rateBucket: 'rewrite',
+    rateMultiplier: 2,
+    operation: 'surgical',
+    taskPrefix: 'v1_surg',
+    schema: GatewaySurgicalRequestSchema,
+    invalidError: '局部精修正文长度须在 10 到 4000 字之间',
+    buildEnvelope: (p) =>
+      buildTextEnvelope([p.text], [p.prev_context], [p.next_context ?? '', p.source_reference ?? '', p.repair_notes ?? '']),
+    execute: (p, { runner, signal, actorId, taskId }) => runner.client.surgical(taskId, p, signal, { actorId }),
+    extractOutputText: (data) => data.rewritten_text,
+  });
 
-    const parsed = GatewaySurgicalRequestSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({
-        error: '局部精修正文长度须在 10 到 4000 字之间',
-        code: 'VALIDATION_ERROR',
-      });
-    }
-    const { modelId: bodyModelId, ...upstreamPayload } = parsed.data;
-    const resolvedModel = resolveRequestedModelId(req, bodyModelId);
-    if (!resolvedModel.ok) {
-      return reply.code(400).send({ error: '模型 ID 无效', code: 'VALIDATION_ERROR' });
-    }
-
-    const taskId = `v1_surg_${randomUUID()}`;
-    return runSyncEngineOperation(ctx, req, reply, {
-      operation: 'surgical',
-      taskId,
-      requestedModelId: resolvedModel.modelId,
-      envelope: buildTextEnvelope(
-        [upstreamPayload.text],
-        [upstreamPayload.prev_context],
-        [
-          upstreamPayload.next_context ?? '',
-          upstreamPayload.source_reference ?? '',
-          upstreamPayload.repair_notes ?? '',
-        ],
+  registerSyncV1Route({
+    path: '/v1/rewrite/surgical-batch',
+    rateBucket: 'rewrite',
+    rateMultiplier: 2,
+    operation: 'surgical-batch',
+    taskPrefix: 'v1_batch',
+    schema: GatewaySurgicalBatchRequestSchema,
+    invalidError: '批量精修仅支持 1 到 12 段，每段 10 到 4000 字',
+    buildEnvelope: (p) =>
+      buildTextEnvelope(
+        p.items.map((i) => i.text),
+        p.items.map((i) => i.prev_context),
+        p.items.flatMap((i) => [i.next_context ?? '', i.source_reference ?? '', i.repair_notes ?? '']),
       ),
-      execute: ({ runner, signal, actorId }) =>
-        runner.client.surgical(taskId, upstreamPayload, signal, { actorId }),
-      extractOutputText: (data) => data.rewritten_text,
-      formatResponse: (res, billing) => ({
-        ...res.data,
-        usage: { prompt_tokens: billing.inputTokens, completion_tokens: billing.outputTokens },
-      }),
-    });
-  });
-
-  app.post('/v1/rewrite/surgical-batch', async (req, reply) => {
-    const config = runtimeConfig.current();
-    if (!enforceRateLimit(limiter, req, reply, 'rewrite', config.rateLimits.rewritePerMin * 2)) {
-      return;
-    }
-    if (!requireInkwashSession(config, req, reply)) return;
-
-    const parsed = GatewaySurgicalBatchRequestSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({
-        error: '批量精修仅支持 1 到 12 段，每段 10 到 4000 字',
-        code: 'VALIDATION_ERROR',
-      });
-    }
-    const { modelId: bodyModelId, ...upstreamPayload } = parsed.data;
-    const resolvedModel = resolveRequestedModelId(req, bodyModelId);
-    if (!resolvedModel.ok) {
-      return reply.code(400).send({ error: '模型 ID 无效', code: 'VALIDATION_ERROR' });
-    }
-
-    const taskId = `v1_batch_${randomUUID()}`;
-    return runSyncEngineOperation(ctx, req, reply, {
-      operation: 'surgical-batch',
-      taskId,
-      requestedModelId: resolvedModel.modelId,
-      envelope: buildTextEnvelope(
-        upstreamPayload.items.map((item) => item.text),
-        upstreamPayload.items.map((item) => item.prev_context),
-        upstreamPayload.items.flatMap((item) => [
-          item.next_context ?? '',
-          item.source_reference ?? '',
-          item.repair_notes ?? '',
-        ]),
-      ),
-      execute: ({ runner, signal, actorId }) =>
-        runner.client.surgicalBatch(taskId, upstreamPayload, signal, { actorId }),
-      extractOutputText: (data) => data.results.map((r) => r.rewritten_text).join('\n\n'),
-      formatResponse: (res, billing) => ({
-        ...res.data,
-        usage: { prompt_tokens: billing.inputTokens, completion_tokens: billing.outputTokens },
-      }),
-    });
+    execute: (p, { runner, signal, actorId, taskId }) => runner.client.surgicalBatch(taskId, p, signal, { actorId }),
+    extractOutputText: (data) => data.results.map((r) => r.rewritten_text).join('\n\n'),
   });
 }

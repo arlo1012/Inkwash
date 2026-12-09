@@ -43,6 +43,8 @@
 .inkwash-rp {
   position: relative;
   margin: 0 0 var(--reader-gap);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
 } /* State tint is a flat band that also covers half of the paragraph gap on each side,
    so consecutive highlighted paragraphs read as one continuous block (no per-line or
    per-paragraph rounded patches). */

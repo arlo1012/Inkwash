@@ -1,9 +1,9 @@
 import { openAiParameters } from '../parameters.js';
+import { openSseStream } from '../transport.js';
 import { iterateSseFrames } from '../sse.js';
 import {
   applyCustomHeaders,
   collectProfileSecrets,
-  mapHttpError,
   normalizeBaseUrl,
   ProviderError,
   redactSecret,
@@ -141,39 +141,23 @@ export async function* streamOpenAiResponses(
     body.tools = formattedTools;
   }
 
-  let response: Response;
-  try {
-    response = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal,
-    });
-  } catch (err) {
-    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
-      throw new ProviderError('请求已取消', 'ABORTED');
-    }
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new ProviderError(
-      `无法连接 Responses API 端点（请检查网络与 CORS 配置）：${redactSecret(msg, profile.apiKey, extraSecrets)}`,
-      'CORS_OR_NETWORK',
-    );
-  }
-
-  if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw mapHttpError(response.status, errText, profile.apiKey, extraSecrets);
-  }
-  if (!response.body) {
-    throw new ProviderError('Responses API 响应体为空', 'INVALID_RESPONSE');
-  }
+  const streamBody = await openSseStream({
+    endpoint,
+    headers,
+    body,
+    profile,
+    extraSecrets,
+    signal,
+    networkErrorPrefix: '无法连接 Responses API 端点（请检查网络与 CORS 配置）',
+    emptyBodyMessage: 'Responses API 响应体为空',
+  });
 
   const pendingCalls = new Map<string, { callId: string; name: string; args: string }>();
   const emittedCallIds = new Set<string>();
   const completedCalls: Array<{ id: string; name: string; argumentsJson: string }> = [];
   let completed = false;
 
-  for await (const frame of iterateSseFrames(response.body, signal)) {
+  for await (const frame of iterateSseFrames(streamBody, signal)) {
     if (frame.data === '[DONE]') break;
     let payload: ResponsesEventPayload;
     try {

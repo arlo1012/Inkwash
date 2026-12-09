@@ -22,7 +22,7 @@ import { Theme } from '@astryxdesign/core/theme';
 import { stoneTheme } from '@astryxdesign/theme-stone/built';
 import type { ParagraphBlock, ScanReport } from '@inkwash/core';
 import { readerCssVars, type ReaderSettings } from '../reader/readerSettings';
-import { paintParagraph } from './highlight';
+import { getScanParagraphIndex, paintParagraph } from './highlight';
 import { describeAiItem, formatShortRange, type ReviewItem } from './annotations';
 import { MarginBalloons, type MarginEntry, type MarginMode } from './MarginBalloons';
 import { NoteEditorBox } from './NoteEditorBox';
@@ -540,9 +540,10 @@ export function DocumentCanvas({
     return list;
   }, [compose, hoverItem, marginItems, review]);
 
-  const layoutKey = `${settings.fontSize}|${settings.lineHeight}|${settings.paragraphGap}|${settings.contentWidth}|${settings.font}|${settings.indent}|${editing ? `${editing.from}-${editing.to}-${editing.draft.length}` : ''}|${paragraphs.length}|${marginMode}|${marginWidth}`;
+  // Avoid full-page ResizeObserver/getBoundingClientRect thrashing on every single inline keystroke.
+  const layoutKey = `${settings.fontSize}|${settings.lineHeight}|${settings.paragraphGap}|${settings.contentWidth}|${settings.font}|${settings.indent}|${editing ? `${editing.from}-${editing.to}` : ''}|${paragraphs.length}|${marginMode}|${marginWidth}`;
 
-  const heatWindows = scan?.windows ?? null;
+  const scanIndex = useMemo(() => getScanParagraphIndex(scan), [scan]);
 
   const margin = (
     <MarginBalloons
@@ -622,7 +623,7 @@ export function DocumentCanvas({
         text={blk.text}
         start={blk.start}
         leadingWs={review.leadingWs}
-        heatWindows={showHeat ? heatWindows : null}
+        heatWindows={showHeat ? (scanIndex?.windowsByPara.get(n) ?? null) : null}
         windowThreshold={windowThreshold}
         quotes={quotesByPara.get(n) ?? EMPTY_QUOTES}
         isSelected={review.isSelected(n)}

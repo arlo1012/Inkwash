@@ -314,21 +314,19 @@ export async function saveDocumentVcsChecked(
   doc: WorkspaceProject,
   expectedUpdatedAt: string | null,
 ): Promise<SaveDocumentResult> {
-  const validated = WorkspaceProjectSchema.parse(doc);
   const db = await getDb();
   const tx = db.transaction('projects', 'readwrite');
   const store = tx.objectStore('projects');
-  const currentRaw = (await store.get(validated.id)) as unknown;
-  let toWrite = validated;
+  const currentRaw = (await store.get(doc.id)) as WorkspaceProject | undefined;
+  let toWrite = doc;
   let merged = false;
-  if (currentRaw && expectedUpdatedAt !== null) {
-    const current = WorkspaceProjectSchema.safeParse(currentRaw);
-    if (current.success && current.data.updatedAt !== expectedUpdatedAt) {
+  if (currentRaw && expectedUpdatedAt !== null && typeof currentRaw.updatedAt === 'string') {
+    if (currentRaw.updatedAt !== expectedUpdatedAt && currentRaw.revisions && Array.isArray(currentRaw.notes)) {
       const hasForeign =
-        Object.keys(current.data.revisions).some((id) => !validated.revisions[id]) ||
-        current.data.notes.some((n) => !validated.notes.some((m) => m.id === n.id));
+        Object.keys(currentRaw.revisions).some((id) => !doc.revisions[id]) ||
+        currentRaw.notes.some((n) => !doc.notes.some((m) => m.id === n.id));
       if (hasForeign) {
-        toWrite = mergeConcurrentDocs(current.data, validated);
+        toWrite = mergeConcurrentDocs(currentRaw, doc);
         merged = true;
       }
     }
@@ -339,22 +337,25 @@ export async function saveDocumentVcsChecked(
 }
 
 export async function saveDocumentVcs(doc: WorkspaceProject): Promise<void> {
-  const validated = WorkspaceProjectSchema.parse(doc);
   const db = await getDb();
-  await db.put('projects', validated);
+  await db.put('projects', doc);
 }
 
 export async function listAllDocumentsForProject(projectId: string): Promise<WorkspaceProject[]> {
   const db = await getDb();
-  const all = await db.getAll('projects');
   const prefix = `${projectId}::`;
   const result: WorkspaceProject[] = [];
-  for (const item of all) {
-    if (item.id.includes('::__invalid-backup-')) continue;
-    if (item.id === projectId || item.id.startsWith(prefix) || item.projectId === projectId) {
-      const parsed = WorkspaceProjectSchema.safeParse(item);
-      if (parsed.success) result.push(parsed.data);
-    }
+  const seen = new Set<string>();
+  const single = await db.get('projects', projectId);
+  if (single && !single.id.includes('::__invalid-backup-')) {
+    seen.add(single.id);
+    result.push(single);
+  }
+  const ranged = await db.getAll('projects', IDBKeyRange.bound(prefix, `${prefix}\uffff`));
+  for (const item of ranged) {
+    if (item.id.includes('::__invalid-backup-') || seen.has(item.id)) continue;
+    seen.add(item.id);
+    result.push(item);
   }
   return result;
 }

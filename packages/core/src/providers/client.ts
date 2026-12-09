@@ -20,22 +20,36 @@ async function* rejectedStream(err: ProviderError): AsyncGenerator<LlmStreamEven
   yield* [];
 }
 
+export type WireAdapterFn = (req: LlmStreamRequest) => AsyncGenerator<LlmStreamEvent>;
+
+const wireAdapters = new Map<string, WireAdapterFn>([
+  ['openai-chat', streamOpenAiChat],
+  ['openai-responses', streamOpenAiResponses],
+  ['anthropic-messages', streamAnthropicMessages],
+  ['google-gemini', streamGoogleGemini],
+  ['prompt-fallback', streamPromptFallback],
+]);
+
+/** Register or override a wire-format adapter horizontally without modifying core client code. */
+export function registerWireAdapter(wireFormat: string, adapter: WireAdapterFn): void {
+  wireAdapters.set(wireFormat, adapter);
+}
+
+export function getWireAdapter(wireFormat: string): WireAdapterFn | undefined {
+  return wireAdapters.get(wireFormat);
+}
+
 export function streamLlmCompletion(req: LlmStreamRequest): AsyncGenerator<LlmStreamEvent> {
   if (!req.profile.model.trim()) {
     return rejectedStream(new ProviderError('请先填写模型名称', 'BAD_REQUEST'));
   }
-  switch (req.profile.wireFormat) {
-    case 'openai-chat':
-      return streamOpenAiChat(req);
-    case 'openai-responses':
-      return streamOpenAiResponses(req);
-    case 'anthropic-messages':
-      return streamAnthropicMessages(req);
-    case 'google-gemini':
-      return streamGoogleGemini(req);
-    case 'prompt-fallback':
-      return streamPromptFallback(req);
+  const adapter = wireAdapters.get(req.profile.wireFormat);
+  if (!adapter) {
+    return rejectedStream(
+      new ProviderError(`不支持的协议格式：${req.profile.wireFormat}`, 'BAD_REQUEST'),
+    );
   }
+  return adapter(req);
 }
 
 interface RawModelsListResponse {

@@ -4,6 +4,7 @@ import type {
   RawScanResponse,
   RewriteEffectiveness,
 } from '../schemas/inkwash.js';
+import { paragraphBigramSimilarity } from './paragraphs.js';
 
 /**
  * Deterministic safety checks for neural rewrites.
@@ -92,26 +93,7 @@ export function detectDegeneration(originalText: string, outputText: string): De
  * Fast bigram Sørensen-Dice similarity (ignoring whitespace) for shallow-copy detection.
  */
 export function computeTextSimilarity(originalText: string, rewrittenText: string): number {
-  const a = (originalText ?? '').replace(/\s+/gu, '');
-  const b = (rewrittenText ?? '').replace(/\s+/gu, '');
-  if (!a || !b) return 0;
-  if (a === b) return 1;
-  if (a.length < 2 || b.length < 2) return a === b ? 1 : 0;
-  const counts = new Map<string, number>();
-  for (let i = 0; i < a.length - 1; i += 1) {
-    const bg = a.slice(i, i + 2);
-    counts.set(bg, (counts.get(bg) ?? 0) + 1);
-  }
-  let overlap = 0;
-  for (let i = 0; i < b.length - 1; i += 1) {
-    const bg = b.slice(i, i + 2);
-    const n = counts.get(bg) ?? 0;
-    if (n > 0) {
-      overlap += 1;
-      counts.set(bg, n - 1);
-    }
-  }
-  return Math.round(((2 * overlap) / (a.length + b.length - 2)) * 10000) / 10000;
+  return Math.round(paragraphBigramSimilarity(originalText ?? '', rewrittenText ?? '') * 10000) / 10000;
 }
 
 export function hasSpeakerRegression(

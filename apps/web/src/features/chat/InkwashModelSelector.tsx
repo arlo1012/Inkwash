@@ -1,36 +1,17 @@
-import { useMemo } from 'react';
-import { Button } from '@/components/ui/button';
-import { Settings2Icon } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AdjustmentsHorizontalIcon, ChevronDownIcon } from '@heroicons/react/24/outline';
 import { MAX_TOKENS_LIMIT, type ProviderProfile, type WireFormat } from '@inkwash/core';
-import {
-  ModelSelector,
-  type ModelOption,
-  type ModelSelectorEffortOption,
-} from '@/components/assistant-ui/elements/model-selector.aui';
-
-/**
- * Official assistant-ui ModelSelector, controlled by the provider profiles:
- * the value is `profileId::modelId`, and the effort row writes the profile's
- * own reasoning parameter for its wire format.
- */
 
 type EffortId = 'none' | 'low' | 'medium' | 'high';
-
-const EFFORTS: readonly ModelSelectorEffortOption[] = [
-  { id: 'none', name: '关' },
-  { id: 'low', name: '低' },
-  { id: 'medium', name: '中' },
-  { id: 'high', name: '高' },
+const EFFORTS: ReadonlyArray<{ id: EffortId; label: string }> = [
+  { id: 'none', label: '关' },
+  { id: 'low', label: '低' },
+  { id: 'medium', label: '中' },
+  { id: 'high', label: '高' },
 ];
-
-/** Thinking budgets (tokens) used for formats that take a budget instead of an effort level. */
 const BUDGETS: Record<EffortId, number> = { none: 0, low: 2048, medium: 8192, high: 16384 };
-
 const usesBudget = (wf: WireFormat) => wf === 'anthropic-messages' || wf === 'google-gemini';
 const supportsEffort = (wf: WireFormat) => wf !== 'prompt-fallback';
-
-const SEP = '::';
-const optionId = (profileId: string, modelId: string) => `${profileId}${SEP}${modelId}`;
 
 function currentEffort(profile: ProviderProfile): EffortId {
   if (usesBudget(profile.wireFormat)) {
@@ -43,7 +24,6 @@ function currentEffort(profile: ProviderProfile): EffortId {
   return profile.parameters.reasoningEffort ?? 'none';
 }
 
-/** Parameter patch that applies an effort level to a profile. */
 export function effortPatch(
   profile: ProviderProfile,
   effort: EffortId,
@@ -51,7 +31,6 @@ export function effortPatch(
   const params = profile.parameters;
   if (!usesBudget(profile.wireFormat)) return { ...params, reasoningEffort: effort };
   const thinkingBudget = BUDGETS[effort];
-  // Claude rejects a budget >= max output tokens: leave room for the answer itself.
   const maxTokens =
     profile.wireFormat === 'anthropic-messages' && thinkingBudget > 0
       ? Math.min(MAX_TOKENS_LIMIT, Math.max(params.maxTokens, thinkingBudget + 4096))
@@ -74,75 +53,131 @@ export function InkwashModelSelector({
   onChangeEffort,
   onManageProviders,
 }: InkwashModelSelectorProps) {
-  const groups = useMemo(
-    () =>
-      profiles.map((p) => {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const groups = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return profiles
+      .map((p) => {
         const ids = new Set<string>();
-        const models: ModelOption[] = [];
+        const models: Array<{ id: string; label: string }> = [];
         const push = (id: string, label: string) => {
           if (!id || ids.has(id)) return;
           ids.add(id);
-          models.push({
-            id: optionId(p.id, id),
-            name: label,
-            description: p.name,
-            keywords: [p.name, id],
-            ...(supportsEffort(p.wireFormat) ? { efforts: EFFORTS } : {}),
-          });
+          if (!q || id.toLowerCase().includes(q) || label.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)) {
+            models.push({ id, label });
+          }
         };
         push(p.model, p.availableModels.find((m) => m.id === p.model)?.label ?? p.model);
         for (const m of p.availableModels) push(m.id, m.label);
         return { profile: p, models };
-      }),
-    [profiles],
-  );
-  const visibleGroups = useMemo(() => groups.filter((g) => g.models.length > 0), [groups]);
-  const allModels = useMemo(() => visibleGroups.flatMap((g) => g.models), [visibleGroups]);
+      })
+      .filter((g) => g.models.length > 0);
+  }, [profiles, query]);
+
+  const activeLabel =
+    activeProfile.availableModels.find((m) => m.id === activeProfile.model)?.label ??
+    (activeProfile.model || '选择模型');
+  const effort = currentEffort(activeProfile);
 
   return (
-    <ModelSelector.Root
-      models={allModels}
-      value={activeProfile.model ? optionId(activeProfile.id, activeProfile.model) : undefined}
-      onValueChange={(v) => {
-        const i = v.indexOf(SEP);
-        if (i > 0) onSelect(v.slice(0, i), v.slice(i + SEP.length));
-      }}
-      effort={supportsEffort(activeProfile.wireFormat) ? currentEffort(activeProfile) : undefined}
-      onEffortChange={(e) => {
-        if (e === 'none' || e === 'low' || e === 'medium' || e === 'high') {
-          onChangeEffort(activeProfile.id, effortPatch(activeProfile, e));
-        }
-      }}
-    >
-      <ModelSelector.Trigger variant="ghost" size="xs" className="tw:max-w-[14rem]" />
-      <ModelSelector.Content side="top" className="tw:w-72">
-        <ModelSelector.Search />
-        <ModelSelector.List>
-          <ModelSelector.Empty />
-          {visibleGroups.map(({ profile, models }, gi) => (
-            <div key={profile.id}>
-              {gi > 0 && <ModelSelector.Separator />}
-              <ModelSelector.Group heading={profile.name}>
-                {models.map((m) => (
-                  <ModelSelector.Item key={m.id} model={m} />
+    <div ref={wrapRef} className="iw-model-sel">
+      <button
+        type="button"
+        className="iw-chat-ghost-btn iw-model-trigger"
+        onClick={() => setOpen((v) => !v)}
+        title={`${activeProfile.name} · ${activeLabel}`}
+      >
+        <span className="iw-truncate">{activeLabel}</span>
+        <ChevronDownIcon className="iw-ico-xs" />
+      </button>
+      {open && (
+        <div className="iw-model-pop" role="dialog" aria-label="模型选择">
+          <input
+            type="text"
+            className="iw-model-search"
+            placeholder="搜索模型…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            autoFocus
+          />
+          <div className="iw-model-list">
+            {groups.length === 0 ? (
+              <div className="iw-model-empty">无匹配模型</div>
+            ) : (
+              groups.map(({ profile, models }) => (
+                <div key={profile.id} className="iw-model-group">
+                  <div className="iw-model-group-title">{profile.name}</div>
+                  {models.map((m) => {
+                    const selected = profile.id === activeProfile.id && m.id === activeProfile.model;
+                    return (
+                      <button
+                        key={`${profile.id}::${m.id}`}
+                        type="button"
+                        className="iw-model-item"
+                        data-active={selected ? 'true' : 'false'}
+                        onClick={() => {
+                          onSelect(profile.id, m.id);
+                          setOpen(false);
+                        }}
+                      >
+                        <span className="iw-truncate">{m.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))
+            )}
+          </div>
+          {supportsEffort(activeProfile.wireFormat) && (
+            <div className="iw-effort-row">
+              <span>{usesBudget(activeProfile.wireFormat) ? '思考预算' : '推理强度'}</span>
+              <div className="iw-effort-pills">
+                {EFFORTS.map((e) => (
+                  <button
+                    key={e.id}
+                    type="button"
+                    className="iw-effort-pill"
+                    data-active={effort === e.id ? 'true' : 'false'}
+                    onClick={() => onChangeEffort(activeProfile.id, effortPatch(activeProfile, e.id))}
+                  >
+                    {e.label}
+                  </button>
                 ))}
-              </ModelSelector.Group>
+              </div>
             </div>
-          ))}
-        </ModelSelector.List>
-        <ModelSelector.Effort
-          label={usesBudget(activeProfile.wireFormat) ? '思考预算' : '推理强度'}
-        />
-        <Button
-          variant="ghost"
-          size="xs"
-          className="tw:text-muted-foreground tw:w-full tw:justify-start tw:rounded-none tw:border-t tw:text-xs"
-          onClick={onManageProviders}
-        >
-          <Settings2Icon className="tw:size-3" />
-          管理供应商（{profiles.length}）
-        </Button>
-      </ModelSelector.Content>
-    </ModelSelector.Root>
+          )}
+          <button
+            type="button"
+            className="iw-model-manage-btn"
+            onClick={() => {
+              setOpen(false);
+              onManageProviders();
+            }}
+          >
+            <AdjustmentsHorizontalIcon className="iw-ico-xs" />
+            管理供应商（{profiles.length}）
+          </button>
+        </div>
+      )}
+    </div>
   );
 }

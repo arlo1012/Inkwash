@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   alignScanResponse,
   applySnippetEdits,
+  autoFixMechanicalFidelity,
+  checkGreenParagraphsGuard,
+  classifyDraftCondition,
   computeFidelityDiff,
   computeRoutingRecommendation,
   computeTextSimilarity,
@@ -15,6 +18,7 @@ import {
   GatewaySurgicalRequestSchema,
   hasSpeakerRegression,
   migrateLegacyPolicyDefaults,
+  registerFidelityRule,
   resetPolicyToRecommended,
   resolveSnippetEditLocations,
   searchParagraphs,
@@ -673,5 +677,74 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
     expect(discrete.formatted).toContain('[P1]');
     expect(discrete.formatted).toContain('[P4]');
     expect(discrete.formatted).not.toContain('[P2]');
+  });
+
+  it('wires falseGreenRisk into llm_trim_then_engine, closes fidelity blind spots, supports plugins, and enforces green guard', () => {
+    const heavyBloat =
+      '冰凉的微风贴着指尖扫过，月光洒在潮湿的铁锈味空气中，他的目光落在眉心，呼吸顿了顿，将文件放在桌上。'.repeat(12);
+    const diag = classifyDraftCondition(heavyBloat, { segmentAiProb: 0.04, windowMaxAiProb: 0.12 });
+    expect(diag.falseGreenRisk).toBe(true);
+    const route = computeRoutingRecommendation({
+      summary: {
+        chars: heavyBloat.length,
+        segmentAiProb: 0.04,
+        segmentAiMax: 0.06,
+        speakerErrorProb: 0.05,
+        sentLenMedian: 14,
+        sentLenStd: 6,
+        windowCount: 2,
+        windowAvgAiProb: 0.08,
+        windowMaxAiProb: 0.12,
+        windowPassRateLt05: 1,
+      },
+      policy: defaultInkwashPolicy('all-green', 'engine-auto'),
+      attempt: 0,
+      draftDiagnosis: diag,
+    });
+    expect(route.route).toBe('llm_trim_then_engine');
+    expect(route.targetMet).toBe(false);
+
+    // Within-group time synonym 清晨→清早 should NOT false-positive, while 【】 unclosed + negation flip DO trigger
+    const fid = computeFidelityDiff(
+      '清晨林晚舟没有推开木门，桌上有【档案袋】。',
+      '清早林晚舟推开木门，桌上有【档案袋。',
+    );
+    expect(fid.timeShift).toBeNull();
+    expect(fid.quoteStructureBreak?.reason).toContain('方头括号');
+    expect(fid.negationFlips?.length).toBe(1);
+    expect(fid.issues?.some((i) => i.code === 'negation_flip' && i.severity === 'hard')).toBe(true);
+
+    // Deterministic auto-fix for mechanical defects
+    const repaired = autoFixMechanicalFidelity(
+      '林晚舟轻声道：“走吧。”\n\n周掌柜点点头。',
+      '林晚舟：“走吧。”\n\n周掌柜：“**快点**。”',
+    );
+    expect(repaired.content).not.toContain('**');
+    expect(repaired.fixes.length).toBeGreaterThanOrEqual(2);
+
+    // Extensible custom fidelity rule plugin
+    const unregister = registerFidelityRule({
+      id: 'test-custom',
+      run: (ctx) =>
+        ctx.out.includes('禁词')
+          ? [{ code: 'custom_forbidden', severity: 'hard', message: '命中自定义禁词' }]
+          : [],
+    });
+    try {
+      const customFid = computeFidelityDiff('正常段落。', '出现禁词段落。');
+      expect(customFid.issues?.some((i) => i.code === 'custom_forbidden')).toBe(true);
+    } finally {
+      unregister();
+    }
+
+    // Shared green-paragraph guard
+    const guard = checkGreenParagraphsGuard({
+      beforeContent: '第一段绿段。\n\n第二段红段。',
+      afterContent: '第一段被误改。\n\n第二段已改。',
+      windows: [{ index: 0, chars: 10, aiProb: 0.88, aligned: true, paragraphs: [2], range: { from: 2 }, preview: '' }],
+      windowThreshold: 0.35,
+    });
+    expect(guard.ok).toBe(false);
+    expect(guard.violatedParagraphs).toEqual([1]);
   });
 });

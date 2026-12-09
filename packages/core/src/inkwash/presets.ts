@@ -1,9 +1,9 @@
-import {
-  CURRENT_POLICY_VERSION,
-  type InkwashMode,
-  type InkwashPolicyConfig,
-  type DefectCategory,
-  type TargetLevel,
+import { CURRENT_POLICY_VERSION } from './constants.js';
+import type {
+  InkwashMode,
+  InkwashPolicyConfig,
+  DefectCategory,
+  TargetLevel,
 } from '../schemas/inkwash.js';
 
 export interface TargetLevelPreset {

@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useMemo, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState, type CSSProperties } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import { FolderOpenIcon } from '@heroicons/react/24/outline';
 import { AppShell } from '@astryxdesign/core/AppShell';
@@ -14,23 +14,40 @@ import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden';
 import { getRootRevision } from '@inkwash/core';
 import { useAppSession } from '../AppSessionContext';
 import { ArticleWorkspace } from '../../features/editor/ArticleWorkspace';
-import { DiffViewer } from '../../features/diff/DiffViewer';
-import { CommitGraphPanel } from '../../features/history/CommitGraphPanel';
-import { DiagnosticsDashboard } from '../../features/history/DiagnosticsDashboard';
 import { formatVersionTag } from '../../features/history/versionLabels';
-import { AgentChatPanel } from '../../features/chat/AgentChatPanel';
 import { splitScopedUserText } from '../../features/chat/chatThreads';
 import { FolderFileTreePanel } from '../../features/file-tree/FolderFileTreePanel';
 import { MobileBottomNav } from '../../features/workspace/components/MobileBottomNav';
 import { RightInspectorPane } from '../../features/workspace/components/RightInspectorPane';
-import { UploadTraceDialog } from '../../features/workspace/components/UploadTraceDialog';
 import { WorkspaceTopbar } from '../../features/workspace/components/WorkspaceTopbar';
 import type { PersonalConsoleView } from '../../features/admin/UserConsoleSections';
 import { WorkspaceSideNav, type SidebarActiveView } from './WorkspaceSideNav';
-import { WorkspaceModals } from './WorkspaceModals';
 import { DiskSyncBanner, DiskSyncControl, hasInlineDiskSyncControl } from './DiskSyncBar';
 import { useWorkspaceController } from './useWorkspaceController';
 import './page.css';
+
+const DiffViewer = lazy(() =>
+  import('../../features/diff/DiffViewer').then((m) => ({ default: m.DiffViewer })),
+);
+const CommitGraphPanel = lazy(() =>
+  import('../../features/history/CommitGraphPanel').then((m) => ({ default: m.CommitGraphPanel })),
+);
+const DiagnosticsDashboard = lazy(() =>
+  import('../../features/history/DiagnosticsDashboard').then((m) => ({
+    default: m.DiagnosticsDashboard,
+  })),
+);
+const AgentChatPanel = lazy(() =>
+  import('../../features/chat/AgentChatPanel').then((m) => ({ default: m.AgentChatPanel })),
+);
+const UploadTraceDialog = lazy(() =>
+  import('../../features/workspace/components/UploadTraceDialog').then((m) => ({
+    default: m.UploadTraceDialog,
+  })),
+);
+const WorkspaceModals = lazy(() =>
+  import('./WorkspaceModals').then((m) => ({ default: m.WorkspaceModals })),
+);
 
 const inspectorWidthVar = (size: number): CSSProperties =>
   ({ '--inkwash-inspector-width': `${size}px` }) as CSSProperties;
@@ -214,7 +231,8 @@ function WorkspaceLayoutInner({
   const diskSyncBanner = <DiskSyncBanner {...diskSyncProps} />;
 
   const chatPanelNode = (
-    <AgentChatPanel
+    <Suspense fallback={null}>
+      <AgentChatPanel
       turns={store.turns}
       book={store.chatBook}
       hasActiveDocument={Boolean(activeDoc)}
@@ -276,6 +294,7 @@ function WorkspaceLayoutInner({
       }}
       onResolveApproval={agent.resolveApproval}
     />
+    </Suspense>
   );
 
   return (
@@ -482,7 +501,7 @@ function WorkspaceLayoutInner({
                           />
                         </div>
                       ) : (
-                        <>
+                        <Suspense fallback={null}>
                           {ctrl.section === 'diff' && (
                             <DiffViewer
                               project={activeDoc}
@@ -586,7 +605,7 @@ function WorkspaceLayoutInner({
                               onUpdateEntities={store.updateKnownEntities}
                             />
                           )}
-                        </>
+                        </Suspense>
                       )}
                     </>
                   )}
@@ -650,7 +669,8 @@ function WorkspaceLayoutInner({
         </div>
       </AppShell>
 
-      <WorkspaceModals
+      <Suspense fallback={null}>
+        <WorkspaceModals
         isFolderProject={isFolderProject}
         isTreeDrawerOpen={ctrl.isTreeDrawerOpen}
         onTreeDrawerOpenChange={ctrl.setIsTreeDrawerOpen}
@@ -762,6 +782,7 @@ function WorkspaceLayoutInner({
           }}
         />
       )}
+      </Suspense>
 
       {confirmDialog.element}
       </div>

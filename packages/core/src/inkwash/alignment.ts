@@ -16,16 +16,22 @@ export interface SpanAlignment {
   range: ParagraphRange | null;
 }
 
-function buildCodePointToUtf16Table(body: string): Uint32Array {
-  const codePoints = Array.from(body);
-  const offsets = new Uint32Array(codePoints.length + 1);
+const SURROGATE_RE = /[\uD800-\uDFFF]/;
+
+function buildCodePointToUtf16Table(body: string): Uint32Array | null {
+  // Fast path: >99.9% of Chinese manuscripts are pure BMP (code-point offset === UTF-16 offset).
+  if (!SURROGATE_RE.test(body)) return null;
+  const offsets = new Uint32Array(body.length + 1);
+  let cpIdx = 0;
   let utf16Pos = 0;
-  for (let i = 0; i < codePoints.length; i += 1) {
-    offsets[i] = utf16Pos;
-    utf16Pos += codePoints[i]!.length;
+  while (utf16Pos < body.length) {
+    offsets[cpIdx] = utf16Pos;
+    const code = body.charCodeAt(utf16Pos);
+    utf16Pos += code >= 0xd800 && code <= 0xdbff && utf16Pos + 1 < body.length ? 2 : 1;
+    cpIdx += 1;
   }
-  offsets[codePoints.length] = utf16Pos;
-  return offsets;
+  offsets[cpIdx] = utf16Pos;
+  return offsets.subarray(0, cpIdx + 1);
 }
 
 /**
@@ -40,11 +46,11 @@ export function alignSpanToParagraphs(
   startChar: number | undefined,
   endChar: number | undefined,
 ): SpanAlignment {
-  const normalized = content.replace(/\r\n/g, '\n');
+  const normalized = content.includes('\r') ? content.replace(/\r\n/g, '\n') : content;
   const cpOffsets = buildCodePointToUtf16Table(body);
   return alignIndexedSpan(
     {
-      codePointLength: cpOffsets.length - 1,
+      codePointLength: cpOffsets ? cpOffsets.length - 1 : body.length,
       cpOffsets,
       leadingWs: normalized.length - normalized.trimStart().length,
       blocks: parseParagraphs(normalized),
@@ -56,7 +62,7 @@ export function alignSpanToParagraphs(
 
 interface ParagraphSpanIndex {
   codePointLength: number;
-  cpOffsets: Uint32Array;
+  cpOffsets: Uint32Array | null;
   leadingWs: number;
   blocks: ParagraphBlock[];
 }
@@ -78,8 +84,8 @@ function alignIndexedSpan(
     return { aligned: false, paragraphs: [], range: null };
   }
 
-  const absStart = index.leadingWs + index.cpOffsets[startChar]!;
-  const absEnd = index.leadingWs + index.cpOffsets[endChar]!;
+  const absStart = index.leadingWs + (index.cpOffsets ? index.cpOffsets[startChar]! : startChar);
+  const absEnd = index.leadingWs + (index.cpOffsets ? index.cpOffsets[endChar]! : endChar);
   let lo = 0;
   let hi = index.blocks.length;
   while (lo < hi) {
@@ -111,13 +117,13 @@ export interface AlignedScanData {
 }
 
 export function alignScanResponse(content: string, raw: RawScanResponse): AlignedScanData {
-  const normalized = content.replace(/\r\n/g, '\n');
+  const normalized = content.includes('\r') ? content.replace(/\r\n/g, '\n') : content;
   const body = normalized.trim();
   const blocks = parseParagraphs(normalized);
   const totalParagraphs = blocks.length;
   const cpOffsets = buildCodePointToUtf16Table(body);
   const index: ParagraphSpanIndex = {
-    codePointLength: cpOffsets.length - 1,
+    codePointLength: cpOffsets ? cpOffsets.length - 1 : body.length,
     cpOffsets,
     leadingWs: normalized.length - normalized.trimStart().length,
     blocks,

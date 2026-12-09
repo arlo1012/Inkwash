@@ -14,7 +14,6 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import {
   applyHunkRevert,
-  computeArticleDiff,
   createVirtualDiskRevision,
   DISK_VIRTUAL_REVISION_ID,
   findRegressedDiffHunks,
@@ -23,6 +22,7 @@ import {
   type RevisionNode,
   type WorkspaceProject,
 } from '@inkwash/core';
+import { useAsyncArticleDiff } from './useAsyncArticleDiff';
 import {
   buildVersionNumberMap,
   formatRevisionOptionLabel,
@@ -93,10 +93,7 @@ export function DiffViewer({
     return list;
   }, [allRevs, diskRev, versionMap]);
 
-  const diff = useMemo(() => {
-    if (!baseRev || !targetRev) return null;
-    return computeArticleDiff(baseRev, targetRev, project.knownEntities);
-  }, [baseRev, targetRev, project.knownEntities]);
+  const diff = useAsyncArticleDiff(baseRev, targetRev, project.knownEntities);
 
   const regressedHunks = useMemo(() => (diff ? findRegressedDiffHunks(diff) : []), [diff]);
 

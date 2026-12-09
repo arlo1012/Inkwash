@@ -1,8 +1,8 @@
+import { openSseStream } from '../transport.js';
 import { iterateSseFrames } from '../sse.js';
 import {
   applyCustomHeaders,
   collectProfileSecrets,
-  mapHttpError,
   normalizeBaseUrl,
   ProviderError,
   redactSecret,
@@ -193,32 +193,16 @@ export async function* streamGoogleGemini(req: LlmStreamRequest): AsyncGenerator
     body.tools = formattedTools;
   }
 
-  let response: Response;
-  try {
-    response = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal,
-    });
-  } catch (err) {
-    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
-      throw new ProviderError('请求已取消', 'ABORTED');
-    }
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new ProviderError(
-      `无法连接 Gemini API 端点（请检查网络与 CORS 配置）：${redactSecret(msg, profile.apiKey, extraSecrets)}`,
-      'CORS_OR_NETWORK',
-    );
-  }
-
-  if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw mapHttpError(response.status, errText, profile.apiKey, extraSecrets);
-  }
-  if (!response.body) {
-    throw new ProviderError('Gemini 响应体为空', 'INVALID_RESPONSE');
-  }
+  const streamBody = await openSseStream({
+    endpoint,
+    headers,
+    body,
+    profile,
+    extraSecrets,
+    signal,
+    networkErrorPrefix: '无法连接 Gemini API 端点（请检查网络与 CORS 配置）',
+    emptyBodyMessage: 'Gemini 响应体为空',
+  });
 
   let callSeq = 0;
   const pendingCalls: Array<{ id: string; name: string; argumentsJson: string }> = [];
@@ -226,7 +210,7 @@ export async function* streamGoogleGemini(req: LlmStreamRequest): AsyncGenerator
   let hasOpaqueParts = false;
   let finishReason: string | undefined;
 
-  for await (const frame of iterateSseFrames(response.body, signal)) {
+  for await (const frame of iterateSseFrames(streamBody, signal)) {
     let chunk: GeminiStreamChunk;
     try {
       chunk = JSON.parse(frame.data) as GeminiStreamChunk;

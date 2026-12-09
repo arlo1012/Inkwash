@@ -35,16 +35,18 @@ await esbuild.build({
   entryPoints: [entry],
   outfile,
   bundle: true,
+  minify: true,
+  treeShaking: true,
   platform: 'node',
   target: 'node20',
   format: 'esm',
   charset: 'utf8',
   legalComments: 'none',
   banner: {
-    js: '#!/usr/bin/env node\n// Generated from @inkwash/cli + @inkwash/core (single source of truth). Run `pnpm --filter @inkwash/cli build` to rebuild.',
+    js: '#!/usr/bin/env node\n// Generated from @inkwash/cli + @inkwash/core/engine (single source of truth). Run `pnpm --filter @inkwash/cli build` to rebuild.',
   },
   alias: {
-    '@inkwash/core': resolve(repoRoot, 'packages/core/src/index.ts'),
+    '@inkwash/core': resolve(repoRoot, 'packages/core/src/engine.ts'),
   },
 });
 

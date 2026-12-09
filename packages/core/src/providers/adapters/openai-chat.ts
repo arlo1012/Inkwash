@@ -1,9 +1,9 @@
 import { openAiParameters } from '../parameters.js';
+import { openSseStream } from '../transport.js';
 import { iterateSseFrames } from '../sse.js';
 import {
   applyCustomHeaders,
   collectProfileSecrets,
-  mapHttpError,
   normalizeBaseUrl,
   ProviderError,
   redactSecret,
@@ -131,38 +131,22 @@ export async function* streamOpenAiChat(req: LlmStreamRequest): AsyncGenerator<L
     body.tool_choice = 'auto';
   }
 
-  let response: Response;
-  try {
-    response = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal,
-    });
-  } catch (err) {
-    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
-      throw new ProviderError('请求已取消', 'ABORTED');
-    }
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new ProviderError(
-      `无法连接模型端点（可能是网络不通或目标接口未开启浏览器 CORS）：${redactSecret(msg, profile.apiKey, extraSecrets)}`,
-      'CORS_OR_NETWORK',
-    );
-  }
-
-  if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw mapHttpError(response.status, errText, profile.apiKey, extraSecrets);
-  }
-  if (!response.body) {
-    throw new ProviderError('模型响应体为空', 'INVALID_RESPONSE');
-  }
+  const streamBody = await openSseStream({
+    endpoint,
+    headers,
+    body,
+    profile,
+    extraSecrets,
+    signal,
+    networkErrorPrefix: '无法连接模型端点（可能是网络不通或目标接口未开启浏览器 CORS）',
+    emptyBodyMessage: '模型响应体为空',
+  });
 
   const pendingCalls = new Map<number, { id: string; name: string; args: string }>();
   let finishReason: string | undefined;
   let receivedDoneMarker = false;
 
-  for await (const frame of iterateSseFrames(response.body, signal)) {
+  for await (const frame of iterateSseFrames(streamBody, signal)) {
     if (frame.data === '[DONE]') {
       receivedDoneMarker = true;
       break;

@@ -42,29 +42,29 @@ export class SlidingWindowLimiter {
   check(key: string, maxPerMinute: number): { allowed: boolean; retryAfterSec: number } {
     const now = Date.now();
     const cutoff = now - 60_000;
-    const existing = this.hits.get(key);
-    const prev = (existing ?? []).filter((ts) => ts > cutoff);
-    if (prev.length >= maxPerMinute) {
-      const oldest = prev[0] ?? now;
-      const retryAfterSec = Math.max(1, Math.ceil((oldest + 60_000 - now) / 1000));
-      this.hits.set(key, prev);
-      return { allowed: false, retryAfterSec };
-    }
-    if (existing === undefined && this.hits.size >= this.maxKeys) {
-      const oldestKey = this.hits.keys().next().value;
-      if (oldestKey !== undefined) {
-        this.hits.delete(oldestKey);
+    let list = this.hits.get(key);
+    if (list) {
+      let drop = 0;
+      while (drop < list.length && list[drop]! <= cutoff) drop += 1;
+      if (drop > 0) list.splice(0, drop);
+    } else {
+      if (this.hits.size >= this.maxKeys) {
+        const oldestKey = this.hits.keys().next().value;
+        if (oldestKey !== undefined) this.hits.delete(oldestKey);
       }
+      list = [];
+      this.hits.set(key, list);
     }
-    prev.push(now);
-    this.hits.set(key, prev);
+    if (list.length >= maxPerMinute) {
+      const oldest = list[0] ?? now;
+      return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((oldest + 60_000 - now) / 1000)) };
+    }
+    list.push(now);
 
     if (this.hits.size > 5000 && now >= this.nextCleanupAt) {
       this.nextCleanupAt = now + 60_000;
-      for (const [k, list] of this.hits) {
-        if (!list.length || (list[list.length - 1] ?? 0) <= cutoff) {
-          this.hits.delete(k);
-        }
+      for (const [k, ts] of this.hits) {
+        if (!ts.length || (ts[ts.length - 1] ?? 0) <= cutoff) this.hits.delete(k);
       }
     }
     return { allowed: true, retryAfterSec: 0 };
@@ -165,6 +165,8 @@ export function registerSecurityHooks(
     return payload;
   });
 
+  const apiKeyLastTouchAt = new Map<string, number>();
+
   // 2. Dynamic Origin CORS allowlist (never wildcard '*' with credentials) + Fetch Metadata + Bearer API Key auth
   app.addHook('onRequest', async (req: FastifyRequest, reply: FastifyReply) => {
     const config = getConfig();
@@ -230,7 +232,13 @@ export function registerSecurityHooks(
       };
       req.authMethod = 'api_key';
       req.apiKeyId = matched.apiKeyId;
-      void repository.touchApiKeyLastUsed(matched.apiKeyId).catch(() => undefined);
+      const nowMs = Date.now();
+      const lastTouched = apiKeyLastTouchAt.get(matched.apiKeyId) ?? 0;
+      if (nowMs - lastTouched >= 60_000) {
+        if (apiKeyLastTouchAt.size >= 4096) apiKeyLastTouchAt.clear();
+        apiKeyLastTouchAt.set(matched.apiKeyId, nowMs);
+        void repository.touchApiKeyLastUsed(matched.apiKeyId).catch(() => undefined);
+      }
       return;
     }
 

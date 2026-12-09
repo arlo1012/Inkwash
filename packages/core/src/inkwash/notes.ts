@@ -172,15 +172,22 @@ export function buildRewriteFeedbackNotes(params: {
   if (fidelityDiff?.summaryLines.length) {
     const priorityLines: string[] = [];
     const advisoryLines: string[] = [];
-    for (const line of fidelityDiff.summaryLines) {
-      if (
-        /引号结构破损|第一人称视角丢失|人称串位|新增粗口|方位极性翻转|段落粘连糊墙|专名\/人物消失|LoRA-2语义反转\/杜撰预警|Markdown粗体注入|剧本式对白注入/u.test(
-          line,
-        )
-      ) {
-        priorityLines.push(line);
-      } else {
-        advisoryLines.push(line);
+    if (fidelityDiff.issues?.length) {
+      for (const issue of fidelityDiff.issues) {
+        if (issue.severity === 'hard') priorityLines.push(issue.message);
+        else advisoryLines.push(issue.message);
+      }
+    } else {
+      for (const line of fidelityDiff.summaryLines) {
+        if (
+          /引号结构破损|第一人称视角丢失|人称串位|新增粗口|方位极性翻转|肯定否定极性|段落粘连糊墙|专名\/人物消失|LoRA-2语义反转\/杜撰预警|Markdown粗体注入|剧本式对白注入/u.test(
+            line,
+          )
+        ) {
+          priorityLines.push(line);
+        } else {
+          advisoryLines.push(line);
+        }
       }
     }
     if (priorityLines.length) {

@@ -115,6 +115,12 @@ function buildCharTokens(before: string, after: string): InlineDiffToken[] {
   }));
 }
 
+export interface ComputeArticleDiffOptions {
+  includeInlineDiff?: boolean;
+  includeFidelity?: boolean;
+  includeSimilarity?: boolean;
+}
+
 /**
  * Computes a paragraph-aligned + Chinese character-level Git diff between any two revisions,
  * overlaying per-paragraph AI scores and deterministic fidelity radar warnings.
@@ -123,7 +129,11 @@ export function computeArticleDiff(
   base: RevisionNode,
   target: RevisionNode,
   knownEntities: string[] = [],
+  options: ComputeArticleDiffOptions = {},
 ): ArticleDiffResult {
+  const includeInlineDiff = options.includeInlineDiff ?? true;
+  const includeFidelity = options.includeFidelity ?? true;
+  const includeSimilarity = options.includeSimilarity ?? true;
   const baseParas = parseParagraphs(base.content);
   const targetParas = parseParagraphs(target.content);
 
@@ -168,8 +178,13 @@ export function computeArticleDiff(
           targetParagraphNumber: tNum,
           baseText: bText,
           targetText: tText,
-          inlineTokens: buildCharTokens(bText, tText),
-          similarity: computeTextSimilarity(bText, tText),
+          inlineTokens: includeInlineDiff
+            ? buildCharTokens(bText, tText)
+            : [
+                { kind: 'delete', value: bText },
+                { kind: 'insert', value: tText },
+              ],
+          similarity: includeSimilarity ? computeTextSimilarity(bText, tText) : 0,
           aiProbBefore: bScore?.aiProb ?? null,
           aiProbAfter: tScore?.aiProb ?? null,
           categoriesBefore: bScore?.categories ?? [],
@@ -325,12 +340,19 @@ export function computeArticleDiff(
         })),
       }
     : null;
-  const fidelityDiff = computeFidelityDiff(
-    base.content,
-    target.content,
-    knownEntities,
-    persistedModelAudit,
-  );
+  const fidelityDiff: FidelityDiff = includeFidelity
+    ? computeFidelityDiff(base.content, target.content, knownEntities, persistedModelAudit)
+    : {
+        missingEntities: [],
+        droppedEntities: [],
+        missingNumbers: [],
+        timeShift: null,
+        pronounLeak: null,
+        injectedCoarse: [],
+        paragraphCollapse: null,
+        dialogueShift: null,
+        summaryLines: [],
+      };
 
   return {
     baseRevisionId: base.id,
@@ -348,7 +370,7 @@ export function computeArticleDiff(
       baseChars: base.content.length,
       targetChars: target.content.length,
       charDelta: target.content.length - base.content.length,
-      overallSimilarity: computeTextSimilarity(base.content, target.content),
+      overallSimilarity: includeSimilarity ? computeTextSimilarity(base.content, target.content) : 0,
       segAiBefore: base.scanReport?.summary.segmentAiProb ?? null,
       segAiAfter: target.scanReport?.summary.segmentAiProb ?? null,
       winMaxBefore: base.scanReport?.summary.windowMaxAiProb ?? null,
@@ -480,7 +502,11 @@ export function revertParagraphsFromRevision(
   if (targetSet.size === 0) {
     return { content: target.content, revertedNumbers: [], matchedHunkIds: [] };
   }
-  const diff = computeArticleDiff(base, target);
+  const diff = computeArticleDiff(base, target, [], {
+    includeInlineDiff: false,
+    includeFidelity: false,
+    includeSimilarity: false,
+  });
   const matchedHunkIds: string[] = [];
   const revertedNumbers: number[] = [];
   for (const hunk of diff.hunks) {

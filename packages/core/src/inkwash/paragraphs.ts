@@ -176,8 +176,9 @@ export function normalizeNonOverlappingRanges(
 export function spliceParagraphPatches(
   originalContent: string,
   patches: ParagraphPatchItem[],
+  preParsedBlocks?: readonly ParagraphBlock[],
 ): { content: string; patchedRanges: Array<{ from: number; to: number }> } {
-  const blocks = parseParagraphs(originalContent);
+  const blocks = preParsedBlocks ?? parseParagraphs(originalContent);
   if (!blocks.length) {
     throw new Error('原文为空，无法执行按段局部修改');
   }
@@ -225,7 +226,13 @@ export function spliceParagraphPatches(
     const previousNewline = originalContent.lastIndexOf('\n', start - 1);
     const precedingEnding =
       previousNewline > 0 && originalContent[previousNewline - 1] === '\r' ? '\r\n' : '\n';
-    const lineEnding = originalContent.slice(start).match(/\r\n|\n/u)?.[0] ?? precedingEnding;
+    const nextLf = originalContent.indexOf('\n', start);
+    const lineEnding =
+      nextLf === -1
+        ? precedingEnding
+        : nextLf > 0 && originalContent.charCodeAt(nextLf - 1) === 13
+          ? '\r\n'
+          : '\n';
     let replacement = patch.newText.replace(/\r\n|\n/gu, lineEnding);
     if (start < textStart && !/^\s/u.test(replacement)) {
       replacement = indent + replacement;
@@ -342,9 +349,9 @@ function findBestFuzzySnippet(paraText: string, query: string): { score: number;
 export function resolveSnippetEditLocations(
   originalContent: string,
   edits: readonly SnippetEditItem[],
-  options: SnippetEditOptions = {},
+  options: SnippetEditOptions & { preParsedBlocks?: readonly ParagraphBlock[] } = {},
 ): ResolveSnippetEditsResult {
-  const blocks = parseParagraphs(originalContent);
+  const blocks = options.preParsedBlocks ?? parseParagraphs(originalContent);
   if (!blocks.length) {
     return {
       ok: false,
@@ -600,12 +607,15 @@ export function applySnippetEdits(
   edits: SnippetEditItem[],
   options: SnippetEditOptions = {},
 ): SnippetEditResult {
-  const resolution = resolveSnippetEditLocations(originalContent, edits, options);
+  const blocks = parseParagraphs(originalContent);
+  const resolution = resolveSnippetEditLocations(originalContent, edits, {
+    ...options,
+    preParsedBlocks: blocks,
+  });
   if (!resolution.ok) {
     throw new Error(resolution.errorMessage ?? '局部子串替换定位失败');
   }
 
-  const blocks = parseParagraphs(originalContent);
   const byPara = new Map<number, ResolvedSnippetEdit[]>();
   for (const item of resolution.resolved) {
     const list = byPara.get(item.paragraph) ?? [];
@@ -636,7 +646,7 @@ export function applySnippetEdits(
     if (ratio > maxParagraphChangeRatio) maxParagraphChangeRatio = ratio;
   }
 
-  const spliced = spliceParagraphPatches(originalContent, patches);
+  const spliced = spliceParagraphPatches(originalContent, patches, blocks);
   return {
     content: spliced.content,
     touchedParagraphs,
@@ -683,18 +693,41 @@ export function detectAiOriginalRevert(params: {
   const nextBlocks = parseParagraphs(nextContent);
   const revertedParagraphs: number[] = [];
 
+  // Build O(N) shingle sets once when checking multiple/long touched paragraphs to avoid O(touched * doc).
+  let totalCandidateShingles = 0;
+  const paraNorms: Array<{ pNum: number; norm: string }> = [];
   for (const pNum of touchedParagraphs) {
     const nextNorm = (nextBlocks[pNum - 1]?.text ?? '').replace(/\s+/gu, '');
     if (nextNorm.length < minSpanChars) continue;
+    paraNorms.push({ pNum, norm: nextNorm });
+    totalCandidateShingles += Math.floor((nextNorm.length - minSpanChars) / 2) + 1;
+  }
 
-    // Slide minSpanChars shingles over nextNorm; flag if present verbatim in pre-engine AI orig
-    // AND absent from the post-engine draft we started from.
+  const useSet = totalCandidateShingles > 16;
+  let origShingles: Set<string> | null = null;
+  let curShingles: Set<string> | null = null;
+  if (useSet) {
+    origShingles = new Set<string>();
+    for (let i = 0; i <= origNorm.length - minSpanChars; i += 1) {
+      origShingles.add(origNorm.slice(i, i + minSpanChars));
+    }
+    curShingles = new Set<string>();
+    for (let i = 0; i <= curDocNorm.length - minSpanChars; i += 1) {
+      curShingles.add(curDocNorm.slice(i, i + minSpanChars));
+    }
+  }
+
+  for (const { pNum, norm: nextNorm } of paraNorms) {
     let found = false;
     for (let i = 0; i <= nextNorm.length - minSpanChars; i += 2) {
       const span = nextNorm.slice(i, i + minSpanChars);
-      if (origNorm.includes(span) && !curDocNorm.includes(span)) {
-        found = true;
-        break;
+      const inOrig = origShingles ? origShingles.has(span) : origNorm.includes(span);
+      if (inOrig) {
+        const inCur = curShingles ? curShingles.has(span) : curDocNorm.includes(span);
+        if (!inCur) {
+          found = true;
+          break;
+        }
       }
     }
     if (found) revertedParagraphs.push(pNum);
@@ -857,7 +890,7 @@ export function formatParagraphToc(
   };
 }
 
-function paragraphBigramSimilarity(a: string, b: string): number {
+export function paragraphBigramSimilarity(a: string, b: string): number {
   const sa = a.replace(/\s+/gu, '');
   const sb = b.replace(/\s+/gu, '');
   if (!sa || !sb) return 0;

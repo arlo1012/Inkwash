@@ -246,6 +246,16 @@ export const RawFidelityAuditSchema = z.object({
 });
 export type RawFidelityAudit = z.infer<typeof RawFidelityAuditSchema>;
 
+export const FidelityIssueSchema = z.object({
+  code: z.string(),
+  severity: z.enum(['hard', 'warn', 'info']),
+  paragraph: z.number().int().optional(),
+  snippet: z.string().optional(),
+  message: z.string(),
+  autoFixable: z.boolean().optional(),
+});
+export type FidelityIssue = z.infer<typeof FidelityIssueSchema>;
+
 export const FidelityDiffSchema = z.object({
   missingEntities: z.array(
     z.object({
@@ -368,6 +378,16 @@ export const FidelityDiffSchema = z.object({
       }),
     )
     .optional(),
+  negationFlips: z
+    .array(
+      z.object({
+        paragraph: z.number().int(),
+        direction: z.enum(['dropped', 'added']),
+        snippet: z.string(),
+      }),
+    )
+    .optional(),
+  issues: z.array(FidelityIssueSchema).optional(),
   summaryLines: z.array(z.string()),
 });
 export type FidelityDiff = z.infer<typeof FidelityDiffSchema>;

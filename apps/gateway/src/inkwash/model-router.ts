@@ -2,6 +2,7 @@ import type { EngineOperation, ModelHealthStatus } from '@inkwash/core';
 import { hasSameHttpOrigin, readSandboxedModelKeyFile, type GatewayConfig } from '../config.js';
 import type { DbModelRecord, GatewayRepository } from '../db/repository.js';
 import { decryptSecret } from '../security/secret-box.js';
+import { TtlCache } from '../state-store.js';
 import { ModelHealthCoordinator } from './health-coordinator.js';
 import { type ActorConcurrencyTracker, SerialTaskQueue } from './task-queue.js';
 import {
@@ -24,6 +25,7 @@ interface CachedRunner {
 
 export class ModelRouter {
   private readonly cache = new Map<string, CachedRunner>();
+  private readonly modelRowCache = new TtlCache<string, DbModelRecord | null>(128, 3_000);
   private readonly modelQueues = new Map<string, SerialTaskQueue>();
   readonly healthCoordinator = new ModelHealthCoordinator();
 
@@ -40,6 +42,7 @@ export class ModelRouter {
   ) {}
 
   invalidate(modelId?: string): void {
+    this.modelRowCache.clear();
     if (modelId) {
       this.cache.delete(modelId);
     } else {
@@ -48,6 +51,7 @@ export class ModelRouter {
   }
 
   removeModelQueue(modelId: string): void {
+    this.modelRowCache.clear();
     this.cache.delete(modelId);
     this.healthCoordinator.remove(modelId);
     const existing = this.modelQueues.get(modelId);
@@ -269,7 +273,9 @@ export class ModelRouter {
   ): Promise<ResolvedModelRunner> {
     let model: DbModelRecord | null = null;
     if (requestedModelId) {
-      model = await this.repository.getModelById(requestedModelId);
+      const cachedRow = this.modelRowCache.get(`id:${requestedModelId}`);
+      model = cachedRow !== undefined ? cachedRow : await this.repository.getModelById(requestedModelId);
+      if (cachedRow === undefined) this.modelRowCache.set(`id:${requestedModelId}`, model);
       if (!model) {
         throw new UpstreamError(
           `指定的模型「${requestedModelId}」不存在`,
@@ -281,7 +287,9 @@ export class ModelRouter {
         throw new UpstreamError(`模型「${model.name}」当前未启用`, 400, 'MODEL_UNAVAILABLE');
       }
     } else {
-      model = await this.repository.getDefaultModel();
+      const cachedDefault = this.modelRowCache.get('__default__');
+      model = cachedDefault !== undefined ? cachedDefault : await this.repository.getDefaultModel();
+      if (cachedDefault === undefined) this.modelRowCache.set('__default__', model);
       if (!model) {
         return {
           model: this.syntheticDefaultModel(),

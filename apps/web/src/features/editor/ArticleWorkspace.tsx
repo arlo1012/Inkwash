@@ -312,18 +312,25 @@ export function ArticleWorkspace({
   };
 
   const isEmptyDoc = paragraphs.length === 0 && !isFullDocEdit;
-  const formattedCurrentText = useMemo(() => formatArticleText(currentBodyText), [currentBodyText]);
-  const canFormatNow = Boolean(formattedCurrentText && formattedCurrentText !== currentBodyText);
+  // Avoid running full-document format regexes on every keystroke in full-doc edit mode for large drafts.
+  const formattedCurrentText = useMemo(
+    () => (isFullDocEdit && currentBodyText.length > 20_000 ? null : formatArticleText(currentBodyText)),
+    [currentBodyText, isFullDocEdit],
+  );
+  const canFormatNow = isFullDocEdit && currentBodyText.length > 20_000
+    ? currentBodyText.trim().length > 0
+    : Boolean(formattedCurrentText && formattedCurrentText !== currentBodyText);
 
   const handleFormatNow = useCallback(() => {
-    if (!formattedCurrentText || formattedCurrentText === currentBodyText) {
+    const formatted = formattedCurrentText ?? formatArticleText(currentBodyText);
+    if (!formatted || formatted === currentBodyText) {
       showToast({ body: '当前文本已是标准格式', uniqueID: 'format-noop' });
       return;
     }
     if (isFullDocEdit) {
       updateFullDocDraft((prev) => ({
         isEditing: true,
-        draftText: formattedCurrentText,
+        draftText: formatted,
         commitMsg: prev?.commitMsg ?? '',
         draftBaseId: prev?.draftBaseId ?? revision.id,
         hasPasted: prev?.hasPasted,
@@ -331,7 +338,7 @@ export function ArticleWorkspace({
       showToast({ body: '已格式化编辑中的文本', uniqueID: 'format-draft' });
       return;
     }
-    onFormatText(formattedCurrentText);
+    onFormatText(formatted);
   }, [
     currentBodyText,
     formattedCurrentText,

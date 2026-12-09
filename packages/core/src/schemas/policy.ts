@@ -1,4 +1,5 @@
 import { z } from 'zod';
+export { CURRENT_POLICY_VERSION } from '../inkwash/constants.js';
 
 export const TargetLevelSchema = z.enum(['all-green', 'balanced', 'relaxed', 'off']);
 export type TargetLevel = z.infer<typeof TargetLevelSchema>;
@@ -39,8 +40,6 @@ export const ParagraphRangeSchema = z
     message: 'to must be >= from',
   });
 export type ParagraphRange = z.infer<typeof ParagraphRangeSchema>;
-
-export const CURRENT_POLICY_VERSION = 3;
 
 export const InkwashPolicyConfigSchema = z.preprocess(
   (raw) => {

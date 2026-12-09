@@ -10,6 +10,7 @@ import type {
   ScanSummary,
   TargetLevel,
 } from '../schemas/inkwash.js';
+import type { DraftDiagnosis } from './physical-metrics.js';
 import { INKWASH_MODES, INKWASH_TARGET_LEVELS } from './presets.js';
 
 export function mergeParagraphNumbers(numbers: number[]): ParagraphRange[] {
@@ -100,6 +101,7 @@ export function computeRoutingRecommendation(params: {
   attempt?: number;
   targetLevelOverride?: TargetLevel | null;
   inkwashModeOverride?: InkwashMode | null;
+  draftDiagnosis?: DraftDiagnosis | null;
 }): RoutingRecommendation {
   const {
     summary,
@@ -110,6 +112,7 @@ export function computeRoutingRecommendation(params: {
     attempt = 0,
     targetLevelOverride = null,
     inkwashModeOverride = null,
+    draftDiagnosis = null,
   } = params;
 
   const targetLevel: TargetLevel = targetLevelOverride ?? defaults.targetLevel ?? 'all-green';
@@ -206,6 +209,29 @@ export function computeRoutingRecommendation(params: {
       : segProb < skipSegment &&
         (passRateAtTarget === null || passRateAtTarget >= targetWindowPassRate) &&
         winMax < Math.min(0.85, skipWindowMax + 0.2);
+
+  // Wire physical-fingerprint diagnosis into routing: catch JEV false-green heavy AI bloat drafts.
+  if (
+    draftDiagnosis?.condition === 'heavy_ai_bloat' &&
+    attempt === 0 &&
+    inkwashMode !== 'llm-only' &&
+    (draftDiagnosis.falseGreenRisk || draftDiagnosis.signals.length >= 3)
+  ) {
+    const signalText = draftDiagnosis.signals.join('；');
+    return {
+      route: 'llm_trim_then_engine',
+      targetMet: false,
+      policy: policyMeta,
+      problemSpots,
+      ...(macroBloatRanges.length ? { macroBloatParagraphs: macroBloatRanges } : {}),
+      label: draftDiagnosis.falseGreenRisk
+        ? '物理指纹预警（JEV 漏绿 · 先导演减脂再重构洗味）'
+        : '重度 AI 注水坏稿（先外科手术改稿再引擎洗味）',
+      reason: `物理指纹命中重度 AI 化特征（${signalText}）${draftDiagnosis.falseGreenRisk ? `，尽管 JEV 分数偏低（整段 ${segProb} / 短窗最高 ${winMax}）存在漏绿风险` : ''}；语域识别为「${draftDiagnosis.coarseRegister.label}」。`,
+      nextStep: `先抽取 5–8 条硬事实账本（人名/称谓/数字/地点/因果结局），由主模型精准删减五感空镜与冗余旁白、拆散乒乓对白（${draftDiagnosis.coarseRegister.guidance}），再调用去味引擎以 fidelityMode="reconstruct" 洗去残留 AI 句法指纹，最后对照硬事实账本完成保真审计。`,
+      metrics,
+    };
+  }
 
   if (targetMet) {
     const flaggedRanges = mergeParagraphNumbers(

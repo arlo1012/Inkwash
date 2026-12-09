@@ -14,6 +14,68 @@ export interface PaintSlice {
   note: boolean;
 }
 
+export interface ScanParagraphIndex {
+  windowsByPara: Map<number, AlignedWindow[]>;
+  defectsByPara: Map<number, AlignedParagraph[]>;
+  speakerByPara: Map<number, number>;
+  maxAiByPara: Map<number, number>;
+}
+
+const EMPTY_DEFECTS: AlignedParagraph[] = [];
+const scanIndexCache = new WeakMap<ScanReport, ScanParagraphIndex>();
+
+/**
+ * Builds an O(W + P + S) lookup index once per ScanReport (cached via WeakMap),
+ * replacing O(N * (W + P + S)) quadratic scans on long manuscripts.
+ */
+export function getScanParagraphIndex(scan: ScanReport | null): ScanParagraphIndex | null {
+  if (!scan) return null;
+  const cached = scanIndexCache.get(scan);
+  if (cached) return cached;
+
+  const windowsByPara = new Map<number, AlignedWindow[]>();
+  const defectsByPara = new Map<number, AlignedParagraph[]>();
+  const speakerByPara = new Map<number, number>();
+  const maxAiByPara = new Map<number, number>();
+
+  for (const win of scan.windows) {
+    for (const pNum of win.paragraphs) {
+      let list = windowsByPara.get(pNum);
+      if (!list) {
+        list = [];
+        windowsByPara.set(pNum, list);
+      }
+      list.push(win);
+      const prev = maxAiByPara.get(pNum);
+      if (prev === undefined || win.aiProb > prev) maxAiByPara.set(pNum, win.aiProb);
+    }
+  }
+  for (const d of scan.paragraphs) {
+    for (const pNum of d.paragraphs) {
+      let list = defectsByPara.get(pNum);
+      if (!list) {
+        list = [];
+        defectsByPara.set(pNum, list);
+      }
+      list.push(d);
+      const prev = maxAiByPara.get(pNum);
+      if (prev === undefined || d.aiProb > prev) maxAiByPara.set(pNum, d.aiProb);
+    }
+  }
+  for (const sp of scan.speakerHotspots) {
+    for (const pNum of sp.paragraphs) {
+      const prev = speakerByPara.get(pNum);
+      if (prev === undefined || sp.speakerErrorProb > prev) {
+        speakerByPara.set(pNum, sp.speakerErrorProb);
+      }
+    }
+  }
+
+  const index: ScanParagraphIndex = { windowsByPara, defectsByPara, speakerByPara, maxAiByPara };
+  scanIndexCache.set(scan, index);
+  return index;
+}
+
 /**
  * Paints a paragraph into slices combining sliding-window AI heat (char offsets from the scan)
  * and author-note quote highlights. Zero-cost when nothing applies.
@@ -29,7 +91,7 @@ export function paintParagraph(
   const len = paraText.length;
   if (!len) return [{ text: paraText, heat: 'none', note: false }];
 
-  let perChar: number[] | null = null;
+  let perChar: Float32Array | null = null;
   if (windows && windows.length) {
     for (const win of windows) {
       if (win.startChar === undefined || win.endChar === undefined || win.aiProb < threshold)
@@ -37,7 +99,10 @@ export function paintParagraph(
       const relStart = Math.max(0, bodyLeadingWs + win.startChar - paraStart);
       const relEnd = Math.min(len, bodyLeadingWs + win.endChar - paraStart);
       if (relEnd <= relStart) continue;
-      perChar ??= new Array<number>(len).fill(-1);
+      if (!perChar) {
+        perChar = new Float32Array(len);
+        perChar.fill(-1);
+      }
       for (let i = relStart; i < relEnd; i += 1) {
         if (win.aiProb > perChar[i]!) perChar[i] = win.aiProb;
       }
@@ -91,26 +156,13 @@ export function computeParagraphMeta(
   scan: ScanReport | null,
   threshold: number,
 ): ParagraphHeatMeta {
-  if (!scan) {
-    return { maxAi: null, heat: 'none', defects: [], speakerRisk: null };
+  const index = getScanParagraphIndex(scan);
+  if (!index) {
+    return { maxAi: null, heat: 'none', defects: EMPTY_DEFECTS, speakerRisk: null };
   }
-  let maxAi: number | null = null;
-  for (const win of scan.windows) {
-    if (win.paragraphs.includes(pNum)) {
-      maxAi = maxAi === null ? win.aiProb : Math.max(maxAi, win.aiProb);
-    }
-  }
-  const defects = scan.paragraphs.filter((p) => p.paragraphs.includes(pNum));
-  for (const d of defects) {
-    maxAi = maxAi === null ? d.aiProb : Math.max(maxAi, d.aiProb);
-  }
-  let speakerRisk: number | null = null;
-  for (const sp of scan.speakerHotspots) {
-    if (sp.paragraphs.includes(pNum)) {
-      speakerRisk =
-        speakerRisk === null ? sp.speakerErrorProb : Math.max(speakerRisk, sp.speakerErrorProb);
-    }
-  }
+  const maxAi = index.maxAiByPara.get(pNum) ?? null;
+  const defects = index.defectsByPara.get(pNum) ?? EMPTY_DEFECTS;
+  const speakerRisk = index.speakerByPara.get(pNum) ?? null;
   const heat: ParagraphHeatMeta['heat'] =
     maxAi === null ? 'none' : maxAi >= 0.65 ? 'hot' : maxAi >= threshold ? 'warn' : 'green';
   return { maxAi, heat, defects, speakerRisk };

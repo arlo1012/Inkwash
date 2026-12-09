@@ -329,10 +329,17 @@ export async function reclaimExpiredPgReservations(
       credits: number;
       note: string;
     }>(
-      `UPDATE credit_reservations
+      `WITH expired AS (
+         SELECT reservation_id
+         FROM credit_reservations
+         WHERE settled_at IS NULL AND expires_at <= $1
+         FOR UPDATE SKIP LOCKED
+       )
+       UPDATE credit_reservations cr
        SET settled_at = NOW()
-       WHERE settled_at IS NULL AND expires_at <= $1
-       RETURNING reservation_id, user_id, credits, note`,
+       FROM expired
+       WHERE cr.reservation_id = expired.reservation_id
+       RETURNING cr.reservation_id, cr.user_id, cr.credits, cr.note`,
       [now],
     );
     if (expiredRes.rows.length === 0) {

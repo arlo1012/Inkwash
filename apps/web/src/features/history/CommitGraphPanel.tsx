@@ -13,7 +13,6 @@ import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { useToast } from '@astryxdesign/core/Toast';
 import {
   applyHunkRevert,
-  computeArticleDiff,
   ExportBundleV1Schema,
   findRegressedDiffHunks,
   getRevisionLineage,
@@ -22,6 +21,7 @@ import {
   type RevisionNode,
   type WorkspaceProject,
 } from '@inkwash/core';
+import { useAsyncArticleDiff } from '../diff/useAsyncArticleDiff';
 import { formatCompactTime } from '../../shared/format';
 import { ActionConfirmPopover } from '../editor/ActionConfirmPopover';
 import { IdeaDiffGrid } from '../diff/IdeaDiffGrid';
@@ -162,10 +162,7 @@ export function CommitGraphPanel({
   const selectedTag = formatVersionTag(selectedRev, versionMap);
   const parentTag = parentRev ? formatVersionTag(parentRev, versionMap) : null;
 
-  const previewDiff = useMemo(
-    () => (parentRev ? computeArticleDiff(parentRev, selectedRev, project.knownEntities) : null),
-    [parentRev, project.knownEntities, selectedRev],
-  );
+  const previewDiff = useAsyncArticleDiff(parentRev, selectedRev, project.knownEntities);
   const previewRegressed = useMemo(
     () => (previewDiff ? findRegressedDiffHunks(previewDiff) : []),
     [previewDiff],

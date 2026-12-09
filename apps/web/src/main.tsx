@@ -5,7 +5,6 @@ import '@astryxdesign/core/astryx.css';
 import '@astryxdesign/theme-stone/fonts.css';
 import '@astryxdesign/theme-stone/theme.css';
 import './styles/global.css';
-import './styles/tailwind.css';
 import { App } from './app/App';
 
 const rootEl = document.getElementById('root');

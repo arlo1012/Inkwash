@@ -8,6 +8,16 @@
       "types": "./src/index.ts",
       "development": "./src/index.ts",
       "default": "./dist/index.js"
+    },
+    "./engine": {
+      "types": "./src/engine.ts",
+      "development": "./src/engine.ts",
+      "default": "./dist/engine.js"
+    },
+    "./providers": {
+      "types": "./src/providers/client.ts",
+      "development": "./src/providers/client.ts",
+      "default": "./dist/providers/client.js"
     }
   },
   "scripts": {

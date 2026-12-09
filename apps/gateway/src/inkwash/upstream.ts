@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lookup as defaultDnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import { TtlCache } from '../state-store.js';
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 import type {
@@ -10,9 +11,7 @@ import type {
   GatewaySurgicalBatchRequest,
   GatewaySurgicalRequest,
   ModelAuthMode,
-  RawRewriteResponse,
   RawScanResponse,
-  RawSurgicalBatchResponse,
 } from '@inkwash/core';
 import {
   RawRewriteResponseSchema,
@@ -200,6 +199,15 @@ export interface UpstreamClientProtocolOptions {
   authScheme?: string;
 }
 
+interface EndpointSlot {
+  url: string;
+  inflight: number;
+  cooldownUntilMs: number;
+}
+
+const DNS_CACHE = new TtlCache<string, ReadonlyArray<{ address: string }>>(256, 60_000);
+const ENDPOINT_COOLDOWN_MS = 15_000;
+
 export class InkwashUpstreamClient {
   private inFlightHealth: Promise<GatewayHealthResponse> | null = null;
   private readonly fetchImpl: typeof fetch;
@@ -209,6 +217,8 @@ export class InkwashUpstreamClient {
   private readonly healthPath: string;
   private readonly authHeader: string;
   private readonly authScheme: string;
+  private readonly endpoints: EndpointSlot[];
+  private readonly scanCache: TtlCache<string, RawScanResponse> | null;
 
   constructor(
     private readonly config: GatewayConfig['inkwash'],
@@ -226,6 +236,28 @@ export class InkwashUpstreamClient {
     this.healthPath = protocol?.healthPath?.trim() || '/health';
     this.authHeader = protocol?.authHeader?.trim() || 'Authorization';
     this.authScheme = protocol?.authScheme !== undefined ? protocol.authScheme.trim() : 'Bearer';
+    // Horizontal multi-node inference pool: supports comma-separated URLs while 100% backward-compatible with single URL.
+    const rawUrls = (this.config.upstreamBaseUrl || '')
+      .split(',')
+      .map((u) => u.trim().replace(/\/+$/, ''))
+      .filter(Boolean);
+    this.endpoints = rawUrls.map((url) => ({ url, inflight: 0, cooldownUntilMs: 0 }));
+    // Enable content-fingerprint scan cache in production (bypassed automatically when mock fetch is injected in unit tests).
+    this.scanCache = this.hasCustomFetch ? null : new TtlCache<string, RawScanResponse>(500, 15 * 60_000);
+  }
+
+  private pickEndpoint(exclude?: Set<string>): EndpointSlot | null {
+    const now = Date.now();
+    let best: EndpointSlot | null = null;
+    let fallback: EndpointSlot | null = null;
+    for (const slot of this.endpoints) {
+      if (exclude?.has(slot.url)) continue;
+      if (!fallback || slot.inflight < fallback.inflight) fallback = slot;
+      if (slot.cooldownUntilMs <= now) {
+        if (!best || slot.inflight < best.inflight) best = slot;
+      }
+    }
+    return best ?? fallback;
   }
 
   get isConfigured(): boolean {
@@ -243,10 +275,10 @@ export class InkwashUpstreamClient {
     return this.authMode === 'none' ? null : this.config.apiKey!;
   }
 
-  private async verifyUpstreamNetworkSafety(): Promise<void> {
+  private async verifyUpstreamNetworkSafety(targetUrl = this.config.upstreamBaseUrl): Promise<void> {
     let checked: ReturnType<typeof validateDynamicUpstreamTarget>;
     try {
-      checked = validateDynamicUpstreamTarget(this.config.upstreamBaseUrl, this.config);
+      checked = validateDynamicUpstreamTarget(targetUrl, this.config);
     } catch (err) {
       throw new UpstreamError(
         err instanceof Error ? err.message : '目标调度地址不受允许',
@@ -260,13 +292,21 @@ export class InkwashUpstreamClient {
     }
 
     if (this.dnsLookup || !this.hasCustomFetch) {
-      const resolveFn: UpstreamDnsLookup =
-        this.dnsLookup ?? ((host) => defaultDnsLookup(host, { all: true, verbatim: true }));
-      let records: ReadonlyArray<{ address: string }>;
-      try {
-        records = await resolveFn(checked.hostname);
-      } catch {
-        throw new UpstreamError('服务暂时不可用，请稍后重试', 502, 'SERVICE_UNAVAILABLE');
+      let records: ReadonlyArray<{ address: string }> | undefined;
+      if (!this.dnsLookup) {
+        records = DNS_CACHE.get(checked.hostname);
+      }
+      if (!records) {
+        const resolveFn: UpstreamDnsLookup =
+          this.dnsLookup ?? ((host) => defaultDnsLookup(host, { all: true, verbatim: true }));
+        try {
+          records = await resolveFn(checked.hostname);
+        } catch {
+          throw new UpstreamError('服务暂时不可用，请稍后重试', 502, 'SERVICE_UNAVAILABLE');
+        }
+        if (!this.dnsLookup && records.length > 0 && !records.some((r) => isBlockedUpstreamIp(r.address))) {
+          DNS_CACHE.set(checked.hostname, records);
+        }
       }
       if (records.length === 0 || records.some((rec) => isBlockedUpstreamIp(rec.address))) {
         this.logger?.warn(
@@ -292,12 +332,51 @@ export class InkwashUpstreamClient {
       signal?: AbortSignal;
     },
   ): Promise<{ data: unknown; elapsedMs: number }> {
-    if (!this.config.upstreamBaseUrl) {
+    if (!this.endpoints.length) {
       throw new UpstreamError('服务暂未就绪，请联系管理员', 503, 'SERVICE_UNAVAILABLE');
     }
-    await this.verifyUpstreamNetworkSafety();
+    const tried = new Set<string>();
+    let lastError: unknown;
+    const maxAttempts = Math.min(2, this.endpoints.length);
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const slot = this.pickEndpoint(tried);
+      if (!slot) break;
+      tried.add(slot.url);
+      slot.inflight += 1;
+      try {
+        return await this.requestJsonToEndpoint(slot.url, path, options);
+      } catch (err) {
+        lastError = err;
+        const transient =
+          err instanceof UpstreamError &&
+          (err.status === 502 || err.status === 503 || err.status === 504) &&
+          !options.signal?.aborted;
+        if (transient && this.endpoints.length > 1) {
+          slot.cooldownUntilMs = Date.now() + ENDPOINT_COOLDOWN_MS;
+          continue;
+        }
+        throw err;
+      } finally {
+        slot.inflight = Math.max(0, slot.inflight - 1);
+      }
+    }
+    throw lastError;
+  }
 
-    const baseUrl = new URL(`${this.config.upstreamBaseUrl}${path}`);
+  private async requestJsonToEndpoint(
+    endpointBaseUrl: string,
+    path: string,
+    options: {
+      method: 'GET' | 'POST';
+      body?: unknown;
+      requireAuth: boolean;
+      timeoutMs: number;
+      signal?: AbortSignal;
+    },
+  ): Promise<{ data: unknown; elapsedMs: number }> {
+    await this.verifyUpstreamNetworkSafety(endpointBaseUrl);
+
+    const baseUrl = new URL(`${endpointBaseUrl}${path}`);
     const apiKey = options.requireAuth ? this.requireApiKey() : null;
     const baseHeaders: Record<string, string> = { Accept: 'application/json' };
     if (apiKey) {
@@ -552,44 +631,78 @@ export class InkwashUpstreamClient {
     ]);
   }
 
+  private async callRpc<T>(
+    taskId: string,
+    path: string,
+    payload: unknown,
+    timeoutMs: number,
+    schema: { safeParse: (data: unknown) => { success: true; data: T } | { success: false; error: { issues: unknown } } },
+    invalidMsg: string,
+    logLabel: string,
+    signal?: AbortSignal,
+    options: Omit<QueueOptions, 'signal'> = {},
+  ): Promise<{ data: T; elapsedMs: number; queueWaitMs: number; upstreamUsage?: UpstreamUsage }> {
+    this.requireApiKey();
+    return this.queue.enqueue(
+      taskId,
+      async ({ queueWaitMs }) => {
+        const { data, elapsedMs } = await this.requestJson(path, {
+          method: 'POST',
+          body: payload,
+          requireAuth: true,
+          timeoutMs,
+          signal,
+        });
+        const upstreamUsage = extractUpstreamUsage(data);
+        const parsed = schema.safeParse(data);
+        if (!parsed.success) {
+          this.logger?.warn({ taskId, issues: parsed.error.issues }, logLabel);
+          throw new UpstreamError(invalidMsg, 502, 'SERVICE_INVALID_RESPONSE');
+        }
+        return { data: parsed.data, elapsedMs, queueWaitMs, upstreamUsage };
+      },
+      { ...options, signal },
+    );
+  }
+
   async scan(
     taskId: string,
     payload: GatewayScanRequest,
     signal?: AbortSignal,
     options: Omit<QueueOptions, 'signal'> = {},
-  ): Promise<{
-    data: RawScanResponse;
-    elapsedMs: number;
-    queueWaitMs: number;
-    upstreamUsage?: UpstreamUsage;
-  }> {
-    this.requireApiKey();
-    return this.queue.enqueue(
+  ) {
+    if (this.scanCache) {
+      const cacheKey = createHash('sha256')
+        .update(`${payload.include_paragraphs ? '1' : '0'}:${payload.text}`)
+        .digest('hex');
+      const cached = this.scanCache.get(cacheKey);
+      if (cached) {
+        return { data: cached, elapsedMs: 0, queueWaitMs: 0 };
+      }
+      const res = await this.callRpc(
+        taskId,
+        '/v1/jev/scan',
+        payload,
+        this.config.scanTimeoutMs,
+        RawScanResponseSchema,
+        '检测服务返回数据异常，请稍后重试',
+        'Invalid scan response schema',
+        signal,
+        options,
+      );
+      this.scanCache.set(cacheKey, res.data);
+      return res;
+    }
+    return this.callRpc(
       taskId,
-      async ({ queueWaitMs }) => {
-        const { data, elapsedMs } = await this.requestJson('/v1/jev/scan', {
-          method: 'POST',
-          body: payload,
-          requireAuth: true,
-          timeoutMs: this.config.scanTimeoutMs,
-          signal,
-        });
-        const upstreamUsage = extractUpstreamUsage(data);
-        const parsed = RawScanResponseSchema.safeParse(data);
-        if (!parsed.success) {
-          this.logger?.warn(
-            { taskId, issues: parsed.error.issues },
-            'Invalid scan response schema',
-          );
-          throw new UpstreamError(
-            '检测服务返回数据异常，请稍后重试',
-            502,
-            'SERVICE_INVALID_RESPONSE',
-          );
-        }
-        return { data: parsed.data, elapsedMs, queueWaitMs, upstreamUsage };
-      },
-      { ...options, signal },
+      '/v1/jev/scan',
+      payload,
+      this.config.scanTimeoutMs,
+      RawScanResponseSchema,
+      '检测服务返回数据异常，请稍后重试',
+      'Invalid scan response schema',
+      signal,
+      options,
     );
   }
 
@@ -598,39 +711,17 @@ export class InkwashUpstreamClient {
     payload: GatewayRewriteJobRequest,
     signal?: AbortSignal,
     options: Omit<QueueOptions, 'signal'> = {},
-  ): Promise<{
-    data: RawRewriteResponse;
-    elapsedMs: number;
-    queueWaitMs: number;
-    upstreamUsage?: UpstreamUsage;
-  }> {
-    this.requireApiKey();
-    return this.queue.enqueue(
+  ) {
+    return this.callRpc(
       taskId,
-      async ({ queueWaitMs }) => {
-        const { data, elapsedMs } = await this.requestJson('/v1/rewrite', {
-          method: 'POST',
-          body: payload,
-          requireAuth: true,
-          timeoutMs: this.config.rewriteTimeoutMs,
-          signal,
-        });
-        const upstreamUsage = extractUpstreamUsage(data);
-        const parsed = RawRewriteResponseSchema.safeParse(data);
-        if (!parsed.success) {
-          this.logger?.warn(
-            { taskId, issues: parsed.error.issues },
-            'Invalid rewrite response schema',
-          );
-          throw new UpstreamError(
-            '服务返回数据异常，请稍后重试',
-            502,
-            'SERVICE_INVALID_RESPONSE',
-          );
-        }
-        return { data: parsed.data, elapsedMs, queueWaitMs, upstreamUsage };
-      },
-      { ...options, signal },
+      '/v1/rewrite',
+      payload,
+      this.config.rewriteTimeoutMs,
+      RawRewriteResponseSchema,
+      '服务返回数据异常，请稍后重试',
+      'Invalid rewrite response schema',
+      signal,
+      options,
     );
   }
 
@@ -639,44 +730,17 @@ export class InkwashUpstreamClient {
     payload: GatewaySurgicalRequest,
     signal?: AbortSignal,
     options: Omit<QueueOptions, 'signal'> = {},
-  ): Promise<{
-    data: RawSurgicalResponse;
-    elapsedMs: number;
-    queueWaitMs: number;
-    upstreamUsage?: UpstreamUsage;
-  }> {
-    this.requireApiKey();
-    return this.queue.enqueue(
+  ) {
+    return this.callRpc(
       taskId,
-      async ({ queueWaitMs }) => {
-        const { data, elapsedMs } = await this.requestJson('/v1/rewrite/surgical', {
-          method: 'POST',
-          body: payload,
-          requireAuth: true,
-          timeoutMs: this.config.surgicalTimeoutMs,
-          signal,
-        });
-        const upstreamUsage = extractUpstreamUsage(data);
-        const parsed = RawSurgicalResponseSchema.safeParse(data);
-        if (!parsed.success) {
-          this.logger?.warn(
-            { taskId, issues: parsed.error.issues },
-            'Invalid surgical response schema',
-          );
-          throw new UpstreamError(
-            '精修服务返回数据异常，请稍后重试',
-            502,
-            'SERVICE_INVALID_RESPONSE',
-          );
-        }
-        return {
-          data: parsed.data,
-          elapsedMs,
-          queueWaitMs,
-          upstreamUsage,
-        };
-      },
-      { ...options, signal },
+      '/v1/rewrite/surgical',
+      payload,
+      this.config.surgicalTimeoutMs,
+      RawSurgicalResponseSchema,
+      '精修服务返回数据异常，请稍后重试',
+      'Invalid surgical response schema',
+      signal,
+      options,
     );
   }
 
@@ -685,39 +749,17 @@ export class InkwashUpstreamClient {
     payload: GatewaySurgicalBatchRequest,
     signal?: AbortSignal,
     options: Omit<QueueOptions, 'signal'> = {},
-  ): Promise<{
-    data: RawSurgicalBatchResponse;
-    elapsedMs: number;
-    queueWaitMs: number;
-    upstreamUsage?: UpstreamUsage;
-  }> {
-    this.requireApiKey();
-    return this.queue.enqueue(
+  ) {
+    return this.callRpc(
       taskId,
-      async ({ queueWaitMs }) => {
-        const { data, elapsedMs } = await this.requestJson('/v1/rewrite/surgical-batch', {
-          method: 'POST',
-          body: payload,
-          requireAuth: true,
-          timeoutMs: this.config.surgicalTimeoutMs,
-          signal,
-        });
-        const upstreamUsage = extractUpstreamUsage(data);
-        const parsed = RawSurgicalBatchResponseSchema.safeParse(data);
-        if (!parsed.success) {
-          this.logger?.warn(
-            { taskId, issues: parsed.error.issues },
-            'Invalid surgical-batch response schema',
-          );
-          throw new UpstreamError(
-            '批量精修返回数据异常，请稍后重试',
-            502,
-            'SERVICE_INVALID_RESPONSE',
-          );
-        }
-        return { data: parsed.data, elapsedMs, queueWaitMs, upstreamUsage };
-      },
-      { ...options, signal },
+      '/v1/rewrite/surgical-batch',
+      payload,
+      this.config.surgicalTimeoutMs,
+      RawSurgicalBatchResponseSchema,
+      '批量精修返回数据异常，请稍后重试',
+      'Invalid surgical-batch response schema',
+      signal,
+      options,
     );
   }
 }

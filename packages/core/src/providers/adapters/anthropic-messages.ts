@@ -1,8 +1,8 @@
+import { openSseStream } from '../transport.js';
 import { iterateSseFrames } from '../sse.js';
 import {
   applyCustomHeaders,
   collectProfileSecrets,
-  mapHttpError,
   normalizeBaseUrl,
   ProviderError,
   redactSecret,
@@ -158,32 +158,16 @@ export async function* streamAnthropicMessages(
     body.tools = formattedTools;
   }
 
-  let response: Response;
-  try {
-    response = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal,
-    });
-  } catch (err) {
-    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
-      throw new ProviderError('请求已取消', 'ABORTED');
-    }
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new ProviderError(
-      `无法连接 Anthropic Messages 端点（请检查网络与浏览器直连 CORS 权限）：${redactSecret(msg, profile.apiKey, extraSecrets)}`,
-      'CORS_OR_NETWORK',
-    );
-  }
-
-  if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw mapHttpError(response.status, errText, profile.apiKey, extraSecrets);
-  }
-  if (!response.body) {
-    throw new ProviderError('Anthropic 响应体为空', 'INVALID_RESPONSE');
-  }
+  const streamBody = await openSseStream({
+    endpoint,
+    headers,
+    body,
+    profile,
+    extraSecrets,
+    signal,
+    networkErrorPrefix: '无法连接 Anthropic Messages 端点（请检查网络与浏览器直连 CORS 权限）',
+    emptyBodyMessage: 'Anthropic 响应体为空',
+  });
 
   const blocks = new Map<number, Record<string, unknown>>();
   const activeBlocks = new Set<number>();
@@ -193,7 +177,7 @@ export async function* streamAnthropicMessages(
   let finishReason: string | undefined;
   let completed = false;
 
-  for await (const frame of iterateSseFrames(response.body, signal)) {
+  for await (const frame of iterateSseFrames(streamBody, signal)) {
     let payload: AnthropicEventPayload;
     try {
       payload = JSON.parse(frame.data) as AnthropicEventPayload;

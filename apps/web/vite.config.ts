@@ -1,7 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import stylex from '@stylexjs/unplugin';
-import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
 
 // Only listed host names are accepted (IP addresses and localhost always work).
@@ -25,15 +24,27 @@ export default defineConfig({
     dedupe: ['react', 'react-dom', '@astryxdesign/core'],
   },
   plugins: [
-    // Keep Astryx's minified property keys for xstyle merging while isolating
-    // generated CSS into our own prefix so unlayered app atoms cannot override
-    // Astryx's layered interaction states.
     stylex.vite({ debug: false, classNamePrefix: 'inkwash' }),
     react(),
-    // Tailwind only for the assistant-ui (shadcn) components: every class and theme variable is
-    // prefixed with `tw`, and no preflight is loaded, so Astryx styles stay untouched.
-    tailwindcss(),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/') || id.includes('node_modules/react-router')) {
+            return 'react-vendor';
+          }
+          if (id.includes('node_modules/@astryxdesign/') || id.includes('node_modules/@heroicons/')) {
+            return 'ui-vendor';
+          }
+          if (id.includes('packages/core/')) {
+            return 'core-engine';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     host: defaultHost,
     port: 18390,

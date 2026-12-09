@@ -172,6 +172,8 @@ function checkPrevScanRegressions(
     const diff = computeArticleDiff(
       makePseudoRevision('prev', prev.text, prev.report),
       makePseudoRevision('cur', curText, curReport),
+      [],
+      { includeInlineDiff: false, includeFidelity: false, includeSimilarity: false },
     );
     const regressed = findRegressedDiffHunks(diff);
     return regressed
@@ -186,16 +188,23 @@ function checkPrevScanRegressions(
   }
 }
 
-const PRIORITY_SUMMARY_RE =
-  /引号结构破损|第一人称视角丢失|人称串位|新增粗口|方位极性翻转|段落粘连糊墙|专名\/人物消失|LoRA-2语义反转\/杜撰预警|Markdown粗体注入|剧本式对白注入/u;
-
 function formatFidelityLines(fidelity: FidelityDiff): string[] {
   if (!fidelity.summaryLines.length) return ['保真雷达：未发现异常。'];
   const prio: string[] = [];
   const adv: string[] = [];
-  for (const ln of fidelity.summaryLines) {
-    if (PRIORITY_SUMMARY_RE.test(ln)) prio.push(ln);
-    else adv.push(ln);
+  if (fidelity.issues?.length) {
+    for (const issue of fidelity.issues) {
+      if (issue.severity === 'hard') prio.push(issue.message);
+      else adv.push(issue.message);
+    }
+  } else {
+    for (const ln of fidelity.summaryLines) {
+      if (/引号结构破损|第一人称视角丢失|人称串位|新增粗口|方位极性翻转|肯定否定极性|段落粘连糊墙|专名\/人物消失|LoRA-2语义反转\/杜撰预警|Markdown粗体注入|剧本式对白注入/u.test(ln)) {
+        prio.push(ln);
+      } else {
+        adv.push(ln);
+      }
+    }
   }
   const out: string[] = [];
   if (prio.length) {
@@ -343,6 +352,10 @@ export async function cmdScan(
   const aligned = alignScanResponse(text, raw);
   const policy = cliConfigToCorePolicy(cfg);
   const attempt = getInt(args, 'attempt', 0);
+  const draftDiagnosis = classifyDraftCondition(body, {
+    segmentAiProb: aligned.summary.segmentAiProb,
+    windowMaxAiProb: aligned.summary.windowMaxAiProb,
+  });
   const routing = computeRoutingRecommendation({
     summary: aligned.summary,
     windows: aligned.windows,
@@ -350,12 +363,9 @@ export async function cmdScan(
     defectSummary: aligned.defectSummary,
     policy,
     attempt,
+    draftDiagnosis,
   });
   const report = buildScanReport(aligned, routing, raw.elapsed_sec ?? null);
-  const draftDiagnosis = classifyDraftCondition(body, {
-    segmentAiProb: aligned.summary.segmentAiProb,
-    windowMaxAiProb: aligned.summary.windowMaxAiProb,
-  });
   const greenRegressions = checkPrevScanRegressions(
     getStr(args, 'prev-scan-json'),
     text,
@@ -675,14 +685,86 @@ export async function cmdRewrite(
   const policy = cliConfigToCorePolicy(cfg);
 
   const parasArg = getStr(args, 'paras') ?? getStr(args, 'range');
-  let sectionRange: { from: number; to: number } | null = null;
+  const sectionRanges = parasArg ? parseParaSpec(parasArg, blocks.length) : [];
+  const sectionRange: { from: number; to: number } | null =
+    sectionRanges.length === 1 ? sectionRanges[0]! : null;
+  const entities = resolveEntities(getStr(args, 'entities'), cfg);
+  const client = new InkwashTransport(cfg, meta._api_key_secret);
+  const prevCtxArg = getStr(args, 'prev-context');
+  const explicitPrevCtx = prevCtxArg ? readInputText(prevCtxArg).slice(-300) : '';
+  const fidelityModeArg = getStr(args, 'fidelity-mode') as FidelityMode | undefined;
+  const lora2GateArg = getStr(args, 'lora2-gate-mode') as Lora2GateMode | undefined;
+
+  // Multi-range concurrent section rewrite: process discontinuous red zones in parallel (concurrency <= 3) and splice atomically.
+  if (sectionRanges.length > 1) {
+    const tasks = sectionRanges.map((r) => {
+      const sliceText = blocks.slice(r.from - 1, r.to).map((b) => b.text).join('\n\n');
+      if (
+        sliceText.length < SECTION_REWRITE_MIN_RECOMMENDED_CHARS &&
+        !(getBool(args, 'force-section') || forceEngine || noGuard)
+      ) {
+        throw new Error(
+          `目标区段第${r.from}-${r.to}段仅 ${sliceText.length} 字（低于推荐下限 ${SECTION_REWRITE_MIN_RECOMMENDED_CHARS} 字）。请对短区段改用 \`patch\`，或加 \`--force-section\`。`,
+        );
+      }
+      const prevContext =
+        explicitPrevCtx ||
+        (r.from > 1
+          ? blocks
+              .slice(Math.max(0, r.from - 3), r.from - 1)
+              .map((b) => b.text)
+              .join('\n\n')
+              .slice(-Math.max(policy.prevContextChars, 300))
+          : '');
+      return { range: r, sliceText, prevContext };
+    });
+
+    const results = new Array<{ range: { from: number; to: number }; rewritten: string; rw: Awaited<ReturnType<InkwashTransport['rewrite']>> }>(tasks.length);
+    let nextIdx = 0;
+    const workers = Array.from({ length: Math.min(3, tasks.length) }, async () => {
+      while (nextIdx < tasks.length) {
+        const idx = nextIdx++;
+        const task = tasks[idx]!;
+        const rw = await client.rewrite(task.sliceText, {
+          prevContext: task.prevContext,
+          lockedFacts: entities,
+          fidelityMode: fidelityModeArg,
+          lora2GateMode: lora2GateArg,
+        });
+        results[idx] = { range: task.range, rewritten: String(rw.rewritten_text ?? '').trim(), rw };
+      }
+    });
+    await Promise.all(workers);
+
+    const patches = results.map((r) => ({ from: r.range.from, to: r.range.to, newText: r.rewritten }));
+    const finalText = spliceParagraphPatches(text, patches, blocks).content;
+    const outBlocks = parseParagraphs(finalText);
+    const fidelity = computeFidelityDiff(text, finalText, entities);
+    const label = formatParagraphRanges(sectionRanges);
+    const outArg = getStr(args, 'out');
+    writeOutFile(outArg, finalText);
+    const payload = {
+      action: 'rewritten',
+      section_ranges: sectionRanges,
+      in_chars: text.length,
+      out_chars: finalText.length,
+      in_paragraphs: blocks.length,
+      out_paragraphs: outBlocks.length,
+      fidelity_diff: fidelity,
+      out_file: outArg ?? null,
+    };
+    const lines = [
+      `并发区段整洗完成（${label}，共 ${sectionRanges.length} 段区间并行处理，区间外绿段逐字保留）。`,
+      `字数变化：${text.length} → ${finalText.length}｜段数：${blocks.length} → ${outBlocks.length}`,
+      ...formatFidelityLines(fidelity),
+      ...(outArg ? [`已写入：${outArg}`] : []),
+    ];
+    emitOutput(payload, lines, getBool(args, 'json'), meta._api_key_secret);
+    return 0;
+  }
+
   let targetText = body;
-  if (parasArg) {
-    const parsedRanges = parseParaSpec(parasArg, blocks.length);
-    if (parsedRanges.length !== 1) {
-      throw new Error('区段整洗（rewrite --paras）每次仅支持单个连续段落区间，例如 --paras 34-52。');
-    }
-    sectionRange = parsedRanges[0]!;
+  if (sectionRange) {
     targetText = blocks
       .slice(sectionRange.from - 1, sectionRange.to)
       .map((b) => b.text)
@@ -697,11 +779,8 @@ export async function cmdRewrite(
     }
   }
 
-  const prevCtxArg = getStr(args, 'prev-context');
-  let prevContext = '';
-  if (prevCtxArg) {
-    prevContext = readInputText(prevCtxArg).slice(-300);
-  } else if (sectionRange && sectionRange.from > 1) {
+  let prevContext = explicitPrevCtx;
+  if (!prevContext && sectionRange && sectionRange.from > 1) {
     prevContext = blocks
       .slice(Math.max(0, sectionRange.from - 3), sectionRange.from - 1)
       .map((b) => b.text)
@@ -709,13 +788,11 @@ export async function cmdRewrite(
       .slice(-Math.max(policy.prevContextChars, 300));
   }
 
-  const entities = resolveEntities(getStr(args, 'entities'), cfg);
-  const client = new InkwashTransport(cfg, meta._api_key_secret);
   const rw = await client.rewrite(targetText, {
     prevContext,
     lockedFacts: entities,
-    fidelityMode: getStr(args, 'fidelity-mode') as FidelityMode | undefined,
-    lora2GateMode: getStr(args, 'lora2-gate-mode') as Lora2GateMode | undefined,
+    fidelityMode: fidelityModeArg,
+    lora2GateMode: lora2GateArg,
   });
   const rewrittenSlice = String(rw.rewritten_text ?? '').trim();
   const degen = detectDegeneration(targetText, rewrittenSlice);

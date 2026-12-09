@@ -46,30 +46,34 @@ export async function* iterateSseFrames(
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
 
-      while (buffer.length) {
-        // A CR terminates the line immediately. Its optional LF may arrive in the next chunk.
+      let pos = 0;
+      const len = buffer.length;
+      while (pos < len) {
         if (skipLf) {
-          if (buffer.startsWith('\n')) buffer = buffer.slice(1);
+          if (buffer.charCodeAt(pos) === 10) pos += 1;
           skipLf = false;
         }
-        const newlineIdx = buffer.search(/[\r\n]/);
+        if (pos >= len) break;
+        const lf = buffer.indexOf('\n', pos);
+        const cr = buffer.indexOf('\r', pos);
+        const newlineIdx = lf === -1 ? cr : cr === -1 ? lf : Math.min(lf, cr);
         if (newlineIdx === -1) break;
-        const line = buffer.slice(0, newlineIdx);
-        skipLf = buffer[newlineIdx] === '\r';
-        buffer = buffer.slice(newlineIdx + 1);
+        const line = buffer.slice(pos, newlineIdx);
+        skipLf = buffer.charCodeAt(newlineIdx) === 13;
+        pos = newlineIdx + 1;
 
         if (line === '') {
           const frame = flush();
           if (frame) yield frame;
           continue;
         }
-        if (line.startsWith(':')) {
+        if (line.charCodeAt(0) === 58) {
           continue; // SSE comment / heartbeat
         }
         const colonIdx = line.indexOf(':');
         const field = colonIdx === -1 ? line : line.slice(0, colonIdx);
         let fieldValue = colonIdx === -1 ? '' : line.slice(colonIdx + 1);
-        if (fieldValue.startsWith(' ')) {
+        if (fieldValue.charCodeAt(0) === 32) {
           fieldValue = fieldValue.slice(1);
         }
 
@@ -79,6 +83,7 @@ export async function* iterateSseFrames(
           dataLines.push(fieldValue);
         }
       }
+      if (pos > 0) buffer = buffer.slice(pos);
     }
 
     buffer += decoder.decode();
