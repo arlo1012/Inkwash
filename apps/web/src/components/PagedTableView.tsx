@@ -10,14 +10,14 @@ export interface PagedTableResult<T> {
   total: number;
 }
 
-export function usePagedTable<T>(params: {
+export function usePagedTable<T, TRes extends PagedTableResult<T> = PagedTableResult<T>>(params: {
   cacheKeyPrefix: string;
   filterKey: string;
   defaultPageSize?: number;
   deps?: readonly unknown[];
   errorMessage: string;
   errorToastId: string;
-  fetcher: (args: { limit: number; offset: number; signal: AbortSignal }) => Promise<PagedTableResult<T>>;
+  fetcher: (args: { limit: number; offset: number; signal: AbortSignal }) => Promise<TRes>;
 }) {
   const showToast = useToast();
   const [page, setPage] = useState(1);
@@ -25,7 +25,7 @@ export function usePagedTable<T>(params: {
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const cacheKey = `${params.cacheKeyPrefix}:${params.filterKey}:${page}:${pageSize}`;
-  const { data, isInitialLoading, reload } = useSwrData<PagedTableResult<T>>(
+  const { data, isInitialLoading, reload } = useSwrData<TRes>(
     cacheKey,
     (signal) =>
       params.fetcher({
@@ -54,6 +54,7 @@ export function usePagedTable<T>(params: {
   };
 
   return {
+    rawData: data,
     items: data?.items ?? [],
     total: data?.total ?? 0,
     page,
@@ -64,6 +65,27 @@ export function usePagedTable<T>(params: {
     isRefreshing,
     reload,
     refresh,
+  };
+}
+
+export function useToastAction() {
+  const showToast = useToast();
+  return async <T,>(
+    fn: () => Promise<T>,
+    opts: { ok?: string | ((res: T) => string); err: string; id: string; setBusy?: (v: boolean) => void },
+  ): Promise<T | undefined> => {
+    opts.setBusy?.(true);
+    try {
+      const res = await fn();
+      const msg = typeof opts.ok === 'function' ? opts.ok(res) : opts.ok;
+      if (msg) showToast({ body: msg, uniqueID: `${opts.id}-ok` });
+      return res;
+    } catch (e) {
+      showToast({ body: e instanceof Error ? e.message : opts.err, uniqueID: `${opts.id}-err` });
+      return undefined;
+    } finally {
+      opts.setBusy?.(false);
+    }
   };
 }
 
@@ -78,6 +100,7 @@ export interface PagedTableViewProps<T extends Record<string, unknown>> {
   onPageChange: (p: number) => void;
   onPageSizeChange: (s: number) => void;
   isInitialLoading: boolean;
+  statusStrip?: ReactNode;
   toolbar?: ReactNode;
   footerSummary: string;
   overlays?: ReactNode;
@@ -89,6 +112,7 @@ export interface PagedTableViewProps<T extends Record<string, unknown>> {
 export function PagedTableView<T extends Record<string, unknown>>(props: PagedTableViewProps<T>) {
   return (
     <DataTableFrame
+      statusStrip={props.statusStrip}
       toolbar={props.toolbar}
       footerSummary={props.footerSummary}
       pagination={{

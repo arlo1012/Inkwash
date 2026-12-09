@@ -7,6 +7,7 @@ import {
   GatewaySurgicalBatchRequestSchema,
   GatewaySurgicalRequestSchema,
   ModelIdSchema,
+  type EngineOperation,
 } from '@inkwash/core';
 import type { GatewayRepository } from '../db/repository.js';
 import { ensureInkwashActor, getInkwashActor } from '../inkwash/actor.js';
@@ -20,9 +21,11 @@ import {
   settleEngineSuccess,
   withClientSignal,
   type EngineExecutionContext,
+  type PreparedTextEnvelope,
+  type SyncEngineCallResult,
 } from '../inkwash/execution.js';
 import type { RewriteJobManager } from '../inkwash/jobs.js';
-import type { ModelRouter } from '../inkwash/model-router.js';
+import type { ModelRouter, ResolvedModelRunner } from '../inkwash/model-router.js';
 import type { RuntimeConfigManager } from '../runtime-config.js';
 import {
   enforceRateLimit,
@@ -34,10 +37,7 @@ import type { SensitiveWordCache } from '../security/sensitive-words.js';
 export { withClientSignal };
 
 const OPERATION_ID = /^[A-Za-z0-9_-]{8,64}$/;
-
-const SensitiveCheckBodySchema = z.object({
-  text: z.string().min(1).max(60000),
-});
+const SensitiveCheckBodySchema = z.object({ text: z.string().min(1).max(60000) });
 
 export function registerInkwashRoutes(
   app: FastifyInstance,
@@ -48,12 +48,53 @@ export function registerInkwashRoutes(
   repository: GatewayRepository,
   sensitiveWordCache: SensitiveWordCache,
 ): void {
-  const ctx: EngineExecutionContext = {
-    app,
-    runtimeConfig,
-    modelRouter,
-    repository,
-    sensitiveWordCache,
+  const ctx: EngineExecutionContext = { app, runtimeConfig, modelRouter, repository, sensitiveWordCache };
+
+  const registerSyncOp = <TParsed extends { modelId?: string }, TData>(opts: {
+    path: string;
+    bucket: 'scan' | 'rewrite';
+    rateMultiplier?: number;
+    schema: z.ZodType<TParsed>;
+    invalidMsg: string;
+    operation: EngineOperation;
+    idPrefix: string;
+    buildEnvelope: (data: TParsed) => PreparedTextEnvelope;
+    execute: (
+      taskId: string,
+      data: TParsed,
+      runner: ResolvedModelRunner,
+      signal: AbortSignal,
+      actorId: string,
+    ) => Promise<SyncEngineCallResult<TData>>;
+    extractOutputText: (data: TData) => string;
+  }) => {
+    app.post(opts.path, async (req, reply) => {
+      const config = runtimeConfig.current();
+      const limit =
+        (opts.bucket === 'scan' ? config.rateLimits.scanPerMin : config.rateLimits.rewritePerMin) *
+        (opts.rateMultiplier ?? 1);
+      if (!enforceRateLimit(limiter, req, reply, opts.bucket, limit)) return;
+      if (!requireInkwashSession(config, req, reply)) return;
+      const parsed = opts.schema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: opts.invalidMsg, code: 'VALIDATION_ERROR' });
+      }
+      const taskId = `${opts.idPrefix}_${randomUUID()}`;
+      return runSyncEngineOperation(ctx, req, reply, {
+        operation: opts.operation,
+        taskId,
+        requestedModelId: parsed.data.modelId,
+        envelope: opts.buildEnvelope(parsed.data),
+        execute: ({ runner, signal, actorId }) => opts.execute(taskId, parsed.data, runner, signal, actorId),
+        extractOutputText: opts.extractOutputText,
+        formatResponse: (res, billing) => ({
+          data: res.data,
+          elapsedMs: res.elapsedMs,
+          queueWaitMs: res.queueWaitMs,
+          billing,
+        }),
+      });
+    });
   };
 
   app.get('/api/inkwash/health', async (req, reply) => {
@@ -62,7 +103,6 @@ export function registerInkwashRoutes(
     if (!requireInkwashSession(config, req, reply)) return;
     ensureInkwashActor(config, req, reply);
     const query = req.query as { async?: string; modelId?: string };
-    const asyncTrigger = query.async === 'true' || query.async === '1';
     let requestedModelId: string | undefined;
     if (query.modelId !== undefined && query.modelId !== '') {
       const parsedModelId = ModelIdSchema.safeParse(query.modelId);
@@ -71,13 +111,12 @@ export function registerInkwashRoutes(
       }
       requestedModelId = parsedModelId.data;
     }
-
     try {
       const access = await resolveHealthAccess(ctx, req, reply);
       if (!access) return;
       const runner = await modelRouter.resolve(requestedModelId, { allowDisabled: access.isAdmin });
       return await modelRouter.healthCoordinator.checkHealth(runner.model, runner.client, {
-        asyncTrigger,
+        asyncTrigger: query.async === 'true' || query.async === '1',
       });
     } catch (err) {
       return handleEngineError(app, err, reply);
@@ -88,21 +127,12 @@ export function registerInkwashRoutes(
     const config = runtimeConfig.current();
     if (!enforceRateLimit(limiter, req, reply, 'scan', config.rateLimits.scanPerMin)) return;
     if (!requireInkwashSession(config, req, reply)) return;
-    if (req.authUser) {
-      const dbUser = await repository.getUserById(req.authUser.id);
-      if (dbUser?.status === 'disabled') {
-        return reply.code(403).send({
-          error: '当前账号已被禁用，请联系管理员',
-          code: 'ACCOUNT_DISABLED',
-        });
-      }
+    if (req.authUser && (await repository.getUserById(req.authUser.id))?.status === 'disabled') {
+      return reply.code(403).send({ error: '当前账号已被禁用，请联系管理员', code: 'ACCOUNT_DISABLED' });
     }
     const parsed = SensitiveCheckBodySchema.safeParse(req.body);
     if (!parsed.success) {
-      return reply.code(400).send({
-        error: '检测正文长度须在 1 到 60000 字之间',
-        code: 'VALIDATION_ERROR',
-      });
+      return reply.code(400).send({ error: '检测正文长度须在 1 到 60000 字之间', code: 'VALIDATION_ERROR' });
     }
     try {
       await sensitiveWordCache.ensureFresh();
@@ -112,46 +142,58 @@ export function registerInkwashRoutes(
     }
   });
 
-  app.post('/api/inkwash/scan', async (req, reply) => {
-    const config = runtimeConfig.current();
-    if (!enforceRateLimit(limiter, req, reply, 'scan', config.rateLimits.scanPerMin)) return;
-    if (!requireInkwashSession(config, req, reply)) return;
+  registerSyncOp({
+    path: '/api/inkwash/scan',
+    bucket: 'scan',
+    schema: GatewayScanRequestSchema,
+    invalidMsg: '正文长度须在 10 到 30000 字之间',
+    operation: 'scan',
+    idPrefix: 'scan',
+    buildEnvelope: ({ text }) => buildTextEnvelope([text]),
+    execute: (taskId, { modelId: _m, ...payload }, runner, signal, actorId) =>
+      runner.client.scan(taskId, payload, signal, { actorId }),
+    extractOutputText: () => '',
+  });
 
-    const parsed = GatewayScanRequestSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({
-        error: '正文长度须在 10 到 30000 字之间',
-        code: 'VALIDATION_ERROR',
-      });
-    }
+  registerSyncOp({
+    path: '/api/inkwash/surgical',
+    bucket: 'rewrite',
+    rateMultiplier: 2,
+    schema: GatewaySurgicalRequestSchema,
+    invalidMsg: '局部精修正文长度须在 10 到 4000 字之间',
+    operation: 'surgical',
+    idPrefix: 'surg',
+    buildEnvelope: (p) =>
+      buildTextEnvelope([p.text], [p.prev_context], [p.next_context ?? '', p.source_reference ?? '', p.repair_notes ?? '']),
+    execute: (taskId, { modelId: _m, ...payload }, runner, signal, actorId) =>
+      runner.client.surgical(taskId, payload, signal, { actorId }),
+    extractOutputText: (data) => data.rewritten_text,
+  });
 
-    const { modelId, ...upstreamPayload } = parsed.data;
-    const taskId = `scan_${randomUUID()}`;
-    return runSyncEngineOperation(ctx, req, reply, {
-      operation: 'scan',
-      taskId,
-      requestedModelId: modelId,
-      envelope: buildTextEnvelope([upstreamPayload.text]),
-      execute: ({ runner, signal, actorId }) =>
-        runner.client.scan(taskId, upstreamPayload, signal, { actorId }),
-      extractOutputText: () => '',
-      formatResponse: (res, billing) => ({
-        data: res.data,
-        elapsedMs: res.elapsedMs,
-        queueWaitMs: res.queueWaitMs,
-        billing,
-      }),
-    });
+  registerSyncOp({
+    path: '/api/inkwash/surgical-batch',
+    bucket: 'rewrite',
+    rateMultiplier: 2,
+    schema: GatewaySurgicalBatchRequestSchema,
+    invalidMsg: '批量精修仅支持 1 到 12 段，每段 10 到 4000 字',
+    operation: 'surgical-batch',
+    idPrefix: 'batch',
+    buildEnvelope: (p) =>
+      buildTextEnvelope(
+        p.items.map((i) => i.text),
+        p.items.map((i) => i.prev_context),
+        p.items.flatMap((i) => [i.next_context ?? '', i.source_reference ?? '', i.repair_notes ?? '']),
+      ),
+    execute: (taskId, { modelId: _m, ...payload }, runner, signal, actorId) =>
+      runner.client.surgicalBatch(taskId, payload, signal, { actorId }),
+    extractOutputText: (data) => data.results.map((r) => r.rewritten_text).join('\n\n'),
   });
 
   app.post('/api/inkwash/jobs/rewrite', async (req, reply) => {
     const config = runtimeConfig.current();
     if (!requireInkwashSession(config, req, reply)) return;
     const operationId = req.headers['x-client-op-id'];
-    if (
-      operationId !== undefined &&
-      (typeof operationId !== 'string' || !OPERATION_ID.test(operationId))
-    ) {
+    if (operationId !== undefined && (typeof operationId !== 'string' || !OPERATION_ID.test(operationId))) {
       return reply.code(400).send({ error: '操作编号无效', code: 'VALIDATION_ERROR' });
     }
     const actorId = getInkwashActor(config, req);
@@ -166,9 +208,7 @@ export function registerInkwashRoutes(
     }
     if (!actorId) {
       ensureInkwashActor(config, req, reply);
-      return reply
-        .code(428)
-        .send({ error: '请在建立会话后重试', code: 'ANONYMOUS_SESSION_REQUIRED' });
+      return reply.code(428).send({ error: '请在建立会话后重试', code: 'ANONYMOUS_SESSION_REQUIRED' });
     }
     if (!enforceRateLimit(limiter, req, reply, 'rewrite', config.rateLimits.rewritePerMin)) return;
 
@@ -177,15 +217,7 @@ export function registerInkwashRoutes(
     const envelope = buildTextEnvelope([upstreamPayload.text], [upstreamPayload.prev_context]);
     let prep;
     try {
-      prep = await prepareEngineExecution(
-        ctx,
-        req,
-        reply,
-        'rewrite',
-        modelId,
-        envelope,
-        reservationId,
-      );
+      prep = await prepareEngineExecution(ctx, req, reply, 'rewrite', modelId, envelope, reservationId);
     } catch (err) {
       return handleEngineError(app, err, reply);
     }
@@ -202,46 +234,34 @@ export function registerInkwashRoutes(
         modelId: activePrep.runner.model.id,
         onSettled: async (outcome) => {
           settledCallbackFired = true;
-          const reqId = outcome.jobId;
+          const base = {
+            requestId: outcome.jobId,
+            reservationId: activePrep.reservationId,
+            userId,
+            clientIp,
+            model: activePrep.runner.model,
+            operation: 'rewrite' as const,
+            reservedCredits: activePrep.reservedCredits,
+            inputChars: activePrep.inputChars,
+            estimatedInputTokens: activePrep.estimatedInputTokens,
+            queueWaitMs: outcome.queueWaitMs,
+            elapsedMs: outcome.elapsedMs,
+          };
           if (outcome.status === 'completed') {
             const billing = await settleEngineSuccess(ctx, {
-              requestId: reqId,
-              reservationId: activePrep.reservationId,
-              userId,
-              clientIp,
-              model: activePrep.runner.model,
-              operation: 'rewrite',
+              ...base,
               billingEnabled: activePrep.billingEnabled,
-              reservedCredits: activePrep.reservedCredits,
-              inputChars: activePrep.inputChars,
               outputText: outcome.rewrittenText ?? '',
-              estimatedInputTokens: activePrep.estimatedInputTokens,
               upstreamUsage: outcome.upstreamUsage,
-              queueWaitMs: outcome.queueWaitMs,
-              elapsedMs: outcome.elapsedMs,
             });
-            jobs.updateJobBilling(reqId, {
+            jobs.updateJobBilling(outcome.jobId, {
               creditsCharged: billing.creditsCharged,
               inputTokens: billing.inputTokens,
               outputTokens: billing.outputTokens,
               tokenSource: billing.tokenSource,
             });
           } else {
-            await recordEngineFailure(ctx, {
-              requestId: reqId,
-              reservationId: activePrep.reservationId,
-              userId,
-              clientIp,
-              model: activePrep.runner.model,
-              operation: 'rewrite',
-              reservedCredits: activePrep.reservedCredits,
-              inputChars: activePrep.inputChars,
-              estimatedInputTokens: activePrep.estimatedInputTokens,
-              httpStatus: outcome.httpStatus,
-              errorCode: outcome.errorCode,
-              queueWaitMs: outcome.queueWaitMs,
-              elapsedMs: outcome.elapsedMs,
-            });
+            await recordEngineFailure(ctx, { ...base, httpStatus: outcome.httpStatus, errorCode: outcome.errorCode });
           }
         },
       });
@@ -282,110 +302,18 @@ export function registerInkwashRoutes(
     const config = runtimeConfig.current();
     if (!enforceRateLimit(limiter, req, reply, 'job-poll', 120)) return;
     if (!requireInkwashSession(config, req, reply)) return;
-    const { jobId } = req.params as { jobId: string };
     const actorId = getInkwashActor(config, req);
     if (actorId) ensureInkwashActor(config, req, reply);
-    const job = actorId ? jobs.get(jobId, actorId) : null;
-    if (!job) {
-      return reply.code(404).send({ error: '任务不存在或已过期', code: 'JOB_NOT_FOUND' });
-    }
-    return job;
+    const job = actorId ? jobs.get((req.params as { jobId: string }).jobId, actorId) : null;
+    return job ?? reply.code(404).send({ error: '任务不存在或已过期', code: 'JOB_NOT_FOUND' });
   });
 
   app.delete('/api/inkwash/jobs/:jobId', async (req, reply) => {
     const config = runtimeConfig.current();
     if (!enforceRateLimit(limiter, req, reply, 'job-cancel', 60)) return;
     if (!requireInkwashSession(config, req, reply)) return;
-    const { jobId } = req.params as { jobId: string };
     const actorId = getInkwashActor(config, req);
-    const cancelled = actorId ? jobs.cancel(jobId, actorId) : false;
-    if (!cancelled) {
-      return reply.code(404).send({ error: '任务不可取消或不存在', code: 'JOB_NOT_FOUND' });
-    }
-    return { ok: true };
-  });
-
-  app.post('/api/inkwash/surgical', async (req, reply) => {
-    const config = runtimeConfig.current();
-    if (!enforceRateLimit(limiter, req, reply, 'rewrite', config.rateLimits.rewritePerMin * 2)) {
-      return;
-    }
-    if (!requireInkwashSession(config, req, reply)) return;
-
-    const parsed = GatewaySurgicalRequestSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({
-        error: '局部精修正文长度须在 10 到 4000 字之间',
-        code: 'VALIDATION_ERROR',
-      });
-    }
-
-    const { modelId, ...upstreamPayload } = parsed.data;
-    const taskId = `surg_${randomUUID()}`;
-    return runSyncEngineOperation(ctx, req, reply, {
-      operation: 'surgical',
-      taskId,
-      requestedModelId: modelId,
-      envelope: buildTextEnvelope(
-        [upstreamPayload.text],
-        [upstreamPayload.prev_context],
-        [
-          upstreamPayload.next_context ?? '',
-          upstreamPayload.source_reference ?? '',
-          upstreamPayload.repair_notes ?? '',
-        ],
-      ),
-      execute: ({ runner, signal, actorId }) =>
-        runner.client.surgical(taskId, upstreamPayload, signal, { actorId }),
-      extractOutputText: (data) => data.rewritten_text,
-      formatResponse: (res, billing) => ({
-        data: res.data,
-        elapsedMs: res.elapsedMs,
-        queueWaitMs: res.queueWaitMs,
-        billing,
-      }),
-    });
-  });
-
-  app.post('/api/inkwash/surgical-batch', async (req, reply) => {
-    const config = runtimeConfig.current();
-    if (!enforceRateLimit(limiter, req, reply, 'rewrite', config.rateLimits.rewritePerMin * 2)) {
-      return;
-    }
-    if (!requireInkwashSession(config, req, reply)) return;
-
-    const parsed = GatewaySurgicalBatchRequestSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({
-        error: '批量精修仅支持 1 到 12 段，每段 10 到 4000 字',
-        code: 'VALIDATION_ERROR',
-      });
-    }
-
-    const { modelId, ...upstreamPayload } = parsed.data;
-    const taskId = `batch_${randomUUID()}`;
-    return runSyncEngineOperation(ctx, req, reply, {
-      operation: 'surgical-batch',
-      taskId,
-      requestedModelId: modelId,
-      envelope: buildTextEnvelope(
-        upstreamPayload.items.map((item) => item.text),
-        upstreamPayload.items.map((item) => item.prev_context),
-        upstreamPayload.items.flatMap((item) => [
-          item.next_context ?? '',
-          item.source_reference ?? '',
-          item.repair_notes ?? '',
-        ]),
-      ),
-      execute: ({ runner, signal, actorId }) =>
-        runner.client.surgicalBatch(taskId, upstreamPayload, signal, { actorId }),
-      extractOutputText: (data) => data.results.map((r) => r.rewritten_text).join('\n\n'),
-      formatResponse: (res, billing) => ({
-        data: res.data,
-        elapsedMs: res.elapsedMs,
-        queueWaitMs: res.queueWaitMs,
-        billing,
-      }),
-    });
+    const cancelled = actorId ? jobs.cancel((req.params as { jobId: string }).jobId, actorId) : false;
+    return cancelled ? { ok: true } : reply.code(404).send({ error: '任务不可取消或不存在', code: 'JOB_NOT_FOUND' });
   });
 }

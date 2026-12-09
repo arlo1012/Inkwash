@@ -3,6 +3,7 @@ import { basename, dirname, extname, join } from 'node:path';
 import {
   alignScanResponse,
   applySnippetEdits,
+  autoFixMechanicalFidelity,
   buildRewriteFeedbackNotes,
   classifyDraftCondition,
   computeArticleDiff,
@@ -337,8 +338,71 @@ export async function cmdScan(
   cfg: CliConfig,
   meta: ResolvedConfigMeta,
 ): Promise<number> {
-  const fileArg = args.positionals[0];
-  if (!fileArg) throw new Error('scan 需要传入单章文件路径（或 "-" 从标准输入读取）');
+  if (args.positionals.length === 0) {
+    throw new Error('scan 需要传入单章文件路径（或多个文件路径，或 "-" 从标准输入读取）');
+  }
+  const client = new InkwashTransport(cfg, meta._api_key_secret);
+  const policy = cliConfigToCorePolicy(cfg);
+  const attempt = getInt(args, 'attempt', 0);
+
+  // Multi-file concurrent scan in a single Node process (eliminates N*cold-start + overlaps I/O).
+  if (args.positionals.length > 1) {
+    const files = args.positionals;
+    const concurrency = Math.max(1, Math.min(getInt(args, 'concurrency', 4), files.length, 16));
+    const items = new Array<Record<string, unknown>>(files.length);
+    let nextIdx = 0;
+    const workers = Array.from({ length: concurrency }, async () => {
+      while (nextIdx < files.length) {
+        const idx = nextIdx++;
+        const f = files[idx]!;
+        const text = readInputText(f);
+        validateSingleChapter(text, {
+          maxChars: cfg.single_chapter_max_chars,
+          hardApiMaxChars: cfg.hard_api_max_chars,
+          allowLong: getBool(args, 'allow-long'),
+          forceSingle: getBool(args, 'force-single'),
+        });
+        const body = text.replace(/\r\n/g, '\n').trim();
+        const raw = await client.scan(body);
+        const aligned = alignScanResponse(text, raw);
+        const draftDiagnosis = classifyDraftCondition(body, {
+          segmentAiProb: aligned.summary.segmentAiProb,
+          windowMaxAiProb: aligned.summary.windowMaxAiProb,
+        });
+        const routing = computeRoutingRecommendation({
+          summary: aligned.summary,
+          windows: aligned.windows,
+          paragraphs: aligned.paragraphs,
+          defectSummary: aligned.defectSummary,
+          policy,
+          attempt,
+          draftDiagnosis,
+        });
+        items[idx] = {
+          file: f,
+          chars: aligned.summary.chars,
+          segmentAiProb: aligned.summary.segmentAiProb,
+          windowMaxAiProb: aligned.summary.windowMaxAiProb,
+          targetMet: routing.targetMet,
+          route: routing.route,
+          falseGreenRisk: draftDiagnosis.falseGreenRisk,
+        };
+      }
+    });
+    await Promise.all(workers);
+    items.sort((a, b) => Number(b.windowMaxAiProb ?? b.segmentAiProb ?? 0) - Number(a.windowMaxAiProb ?? a.segmentAiProb ?? 0));
+    const lines = [
+      `【并发多章体检】共 ${items.length} 章（并发 ${concurrency}，按 265 字短窗峰值降序）：`,
+      ...items.map(
+        (it) =>
+          `  ${it.targetMet ? '✅' : '❌'} ${String(it.file)} | seg=${Number(it.segmentAiProb).toFixed(3)} | win_max=${it.windowMaxAiProb ?? 'N/A'} | route=${String(it.route)}${it.falseGreenRisk ? ' [⚠️漏绿]' : ''}`,
+      ),
+    ];
+    emitOutput({ count: items.length, concurrency, items }, lines, getBool(args, 'json'), meta._api_key_secret);
+    return 0;
+  }
+
+  const fileArg = args.positionals[0]!;
   const text = readInputText(fileArg);
   validateSingleChapter(text, {
     maxChars: cfg.single_chapter_max_chars,
@@ -347,11 +411,8 @@ export async function cmdScan(
     forceSingle: getBool(args, 'force-single'),
   });
   const body = text.replace(/\r\n/g, '\n').trim();
-  const client = new InkwashTransport(cfg, meta._api_key_secret);
   const raw = await client.scan(body);
   const aligned = alignScanResponse(text, raw);
-  const policy = cliConfigToCorePolicy(cfg);
-  const attempt = getInt(args, 'attempt', 0);
   const draftDiagnosis = classifyDraftCondition(body, {
     segmentAiProb: aligned.summary.segmentAiProb,
     windowMaxAiProb: aligned.summary.windowMaxAiProb,
@@ -523,7 +584,10 @@ export async function cmdPatch(
   }
 
   const spliced = spliceParagraphPatches(text, patches);
-  const newText = spliced.content;
+  const autoFixed = getBool(args, 'no-auto-fix')
+    ? { content: spliced.content, fixes: [] as string[] }
+    : autoFixMechanicalFidelity(text, spliced.content);
+  const newText = autoFixed.content;
   const entities = resolveEntities(getStr(args, 'entities'), cfg);
   const degen = detectDegeneration(text, newText);
   const fidelity = computeFidelityDiff(text, newText, entities);
@@ -737,7 +801,10 @@ export async function cmdRewrite(
     await Promise.all(workers);
 
     const patches = results.map((r) => ({ from: r.range.from, to: r.range.to, newText: r.rewritten }));
-    const finalText = spliceParagraphPatches(text, patches, blocks).content;
+    const splicedText = spliceParagraphPatches(text, patches, blocks).content;
+    const finalText = getBool(args, 'no-auto-fix')
+      ? splicedText
+      : autoFixMechanicalFidelity(text, splicedText).content;
     const outBlocks = parseParagraphs(finalText);
     const fidelity = computeFidelityDiff(text, finalText, entities);
     const label = formatParagraphRanges(sectionRanges);
@@ -796,11 +863,14 @@ export async function cmdRewrite(
   });
   const rewrittenSlice = String(rw.rewritten_text ?? '').trim();
   const degen = detectDegeneration(targetText, rewrittenSlice);
-  const finalText = sectionRange
+  const rawFinalText = sectionRange
     ? spliceParagraphPatches(text, [
         { from: sectionRange.from, to: sectionRange.to, newText: rewrittenSlice },
       ]).content
     : rewrittenSlice;
+  const finalText = getBool(args, 'no-auto-fix')
+    ? rawFinalText
+    : autoFixMechanicalFidelity(sectionRange ? text : body, rawFinalText).content;
   const outBlocks = parseParagraphs(finalText);
   const fidelity = computeFidelityDiff(
     sectionRange ? text : body,

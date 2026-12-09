@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { DocumentTextIcon } from '@heroicons/react/24/outline';
 import { Button } from '@astryxdesign/core/Button';
@@ -20,6 +21,66 @@ import { OPERATION_LABELS } from '../../../shared/format';
 import { useSwrData } from '../../../shared/swrCache';
 import { AdminTabHeader, useAdminRefreshToken } from '../AdminLayout';
 
+function KpiCard({ label, value, sub }: { label: string; value?: string; sub?: ReactNode }) {
+  return (
+    <Card>
+      <VStack gap={2}>
+        <Text type="supporting" color="secondary">{label}</Text>
+        {value !== undefined ? (
+          <>
+            <Heading level={2} accessibilityLevel={3}>{value}</Heading>
+            {typeof sub === 'string' ? <Text type="supporting" color="secondary">{sub}</Text> : sub}
+          </>
+        ) : (
+          <>
+            <Skeleton height={32} width="55%" />
+            <Skeleton height={16} width="70%" />
+          </>
+        )}
+      </VStack>
+    </Card>
+  );
+}
+
+interface UsageMetricRow {
+  calls: number;
+  totalTokens: number;
+  creditsCharged: number;
+}
+
+function buildUsageTailColumns<T extends UsageMetricRow & Record<string, unknown>>(
+  maxCalls: number,
+  labelOf: (row: T) => string,
+): TableColumn<T>[] {
+  return [
+    {
+      key: 'calls',
+      header: '调用分布',
+      width: proportional(1.2, { minWidth: 140 }),
+      renderCell: (row) => (
+        <VStack gap={1}>
+          <ProgressBar value={row.calls} max={maxCalls} label={`${labelOf(row)} 调用数 ${row.calls}`} isLabelHidden />
+          <Text type="supporting" color="secondary">{row.calls.toLocaleString()} 次</Text>
+        </VStack>
+      ),
+    },
+    {
+      key: 'totalTokens',
+      header: 'Tokens',
+      width: pixel(110),
+      align: 'end',
+      renderCell: (row) => <Text type="supporting">{row.totalTokens.toLocaleString()}</Text>,
+    },
+    {
+      key: 'creditsCharged',
+      header: '消耗积分',
+      width: pixel(96),
+      align: 'end',
+      renderCell: (row) => <Text type="supporting" weight="semibold">{row.creditsCharged.toLocaleString()}</Text>,
+    },
+  ];
+}
+
 export function OverviewTab() {
   const navigate = useNavigate();
   const showToast = useToast();
@@ -31,10 +92,7 @@ export function OverviewTab() {
     [refreshToken],
     {
       onError: (err) => {
-        showToast({
-          body: err instanceof Error ? err.message : '加载概览失败',
-          uniqueID: 'adm-ov-err',
-        });
+        showToast({ body: err instanceof Error ? err.message : '加载概览失败', uniqueID: 'adm-ov-err' });
       },
     },
   );
@@ -49,51 +107,12 @@ export function OverviewTab() {
       width: proportional(1.4, { minWidth: 160 }),
       renderCell: (row) => (
         <VStack gap={0.5}>
-          <Text type="body" weight="semibold" maxLines={1}>
-            {row.modelName}
-          </Text>
-          <Text type="supporting" color="secondary" maxLines={1}>
-            {row.modelId}
-          </Text>
+          <Text type="body" weight="semibold" maxLines={1}>{row.modelName}</Text>
+          <Text type="supporting" color="secondary" maxLines={1}>{row.modelId}</Text>
         </VStack>
       ),
     },
-    {
-      key: 'calls',
-      header: '调用分布',
-      width: proportional(1.2, { minWidth: 140 }),
-      renderCell: (row) => (
-        <VStack gap={1}>
-          <ProgressBar
-            value={row.calls}
-            max={maxModelCalls}
-            label={`${row.modelName} 调用数 ${row.calls}`}
-            isLabelHidden
-          />
-          <Text type="supporting" color="secondary">
-            {row.calls.toLocaleString()} 次
-          </Text>
-        </VStack>
-      ),
-    },
-    {
-      key: 'totalTokens',
-      header: 'Tokens',
-      width: pixel(110),
-      align: 'end',
-      renderCell: (row) => <Text type="supporting">{row.totalTokens.toLocaleString()}</Text>,
-    },
-    {
-      key: 'creditsCharged',
-      header: '消耗积分',
-      width: pixel(96),
-      align: 'end',
-      renderCell: (row) => (
-        <Text type="supporting" weight="semibold">
-          {row.creditsCharged.toLocaleString()}
-        </Text>
-      ),
-    },
+    ...buildUsageTailColumns<AdminOverview['byModel'][number]>(maxModelCalls, (r) => r.modelName),
   ];
 
   const byOpColumns: TableColumn<AdminOverview['byOperation'][number]>[] = [
@@ -104,49 +123,47 @@ export function OverviewTab() {
       renderCell: (row) => (
         <HStack gap={2} vAlign="center">
           <Token size="sm" color="gray" label={OPERATION_LABELS[row.operation] ?? row.operation} />
-          <Text type="supporting" color="secondary" maxLines={1}>
-            {row.operation}
-          </Text>
+          <Text type="supporting" color="secondary" maxLines={1}>{row.operation}</Text>
         </HStack>
       ),
     },
-    {
-      key: 'calls',
-      header: '调用分布',
-      width: proportional(1.2, { minWidth: 140 }),
-      renderCell: (row) => (
-        <VStack gap={1}>
-          <ProgressBar
-            value={row.calls}
-            max={maxOpCalls}
-            label={`${row.operation} 调用数 ${row.calls}`}
-            isLabelHidden
-          />
-          <Text type="supporting" color="secondary">
-            {row.calls.toLocaleString()} 次
-          </Text>
-        </VStack>
-      ),
-    },
-    {
-      key: 'totalTokens',
-      header: 'Tokens',
-      width: pixel(110),
-      align: 'end',
-      renderCell: (row) => <Text type="supporting">{row.totalTokens.toLocaleString()}</Text>,
-    },
-    {
-      key: 'creditsCharged',
-      header: '消耗积分',
-      width: pixel(96),
-      align: 'end',
-      renderCell: (row) => (
-        <Text type="supporting" weight="semibold">
-          {row.creditsCharged.toLocaleString()}
-        </Text>
-      ),
-    },
+    ...buildUsageTailColumns<AdminOverview['byOperation'][number]>(maxOpCalls, (r) => r.operation),
   ];
+
+  const breakdownCard = <T extends Record<string, unknown>>(opts: {
+    title: string;
+    actionLabel: string;
+    to: string;
+    data: T[];
+    columns: TableColumn<T>[];
+    idKey: keyof T & string;
+    emptyTitle: string;
+    emptyDesc: string;
+  }) => (
+    <Card>
+      <VStack gap={4}>
+        <HStack hAlign="between" vAlign="center">
+          <Heading level={4} accessibilityLevel={2}>{opts.title}</Heading>
+          <Button label={opts.actionLabel} variant="ghost" size="sm" onClick={() => void navigate(opts.to)} />
+        </HStack>
+        <Table
+          data={opts.data}
+          columns={opts.columns}
+          idKey={opts.idKey}
+          density="balanced"
+          dividers="rows"
+          hasHover
+          emptyState={
+            isInitialLoading ? (
+              <TableLoadingSkeleton rows={3} />
+            ) : (
+              <EmptyState title={opts.emptyTitle} description={opts.emptyDesc} isCompact />
+            )
+          }
+        />
+      </VStack>
+    </Card>
+  );
 
   return (
     <>
@@ -167,178 +184,55 @@ export function OverviewTab() {
       <div className="inkwash-admin-scroll-body">
         <VStack gap={4}>
           <Grid columns={{ minWidth: 240, max: 4, repeat: 'fit' }} gap={4}>
-            <Card>
-              <VStack gap={2}>
-                <Text type="supporting" color="secondary">
-                  总用户数
-                </Text>
-                {overview ? (
-                  <>
-                    <Heading level={2} accessibilityLevel={3}>
-                      {overview.totalUsers.toLocaleString()}
-                    </Heading>
-                    <Text type="supporting" color="secondary">
-                      24h 活跃 {overview.activeUsers24h} 人
-                    </Text>
-                  </>
-                ) : (
-                  <>
-                    <Skeleton height={32} width="55%" />
-                    <Skeleton height={16} width="70%" />
-                  </>
-                )}
-              </VStack>
-            </Card>
-            <Card>
-              <VStack gap={2}>
-                <Text type="supporting" color="secondary">
-                  累计调用
-                </Text>
-                {overview ? (
-                  <>
-                    <Heading level={2} accessibilityLevel={3}>
-                      {overview.totalCalls.toLocaleString()}
-                    </Heading>
-                    <Text type="supporting" color="secondary">
-                      今日新增 {overview.callsToday.toLocaleString()} 次
-                    </Text>
-                  </>
-                ) : (
-                  <>
-                    <Skeleton height={32} width="55%" />
-                    <Skeleton height={16} width="70%" />
-                  </>
-                )}
-              </VStack>
-            </Card>
-            <Card>
-              <VStack gap={2}>
-                <Text type="supporting" color="secondary">
-                  累计 Token
-                </Text>
-                {overview ? (
-                  <>
-                    <Heading level={2} accessibilityLevel={3}>
-                      {overview.totalTokens.toLocaleString()}
-                    </Heading>
-                    <Text type="supporting" color="secondary">
-                      含上游真实与字符估算
-                    </Text>
-                  </>
-                ) : (
-                  <>
-                    <Skeleton height={32} width="55%" />
-                    <Skeleton height={16} width="70%" />
-                  </>
-                )}
-              </VStack>
-            </Card>
-            <Card>
-              <VStack gap={2}>
-                <Text type="supporting" color="secondary">
-                  累计消耗积分
-                </Text>
-                {overview ? (
-                  <>
-                    <Heading level={2} accessibilityLevel={3}>
-                      {overview.totalCreditsSpent.toLocaleString()}
-                    </Heading>
-                    <HStack gap={1.5} vAlign="center">
-                      <StatusDot
-                        variant={
-                          overview.successRate >= 0.95
-                            ? 'success'
-                            : overview.totalCalls > 0
-                              ? 'warning'
-                              : 'neutral'
-                        }
-                        label="请求成功率"
-                      />
-                      <Text type="supporting" color="secondary">
-                        成功率 {(overview.successRate * 100).toFixed(1)}%
-                      </Text>
-                    </HStack>
-                  </>
-                ) : (
-                  <>
-                    <Skeleton height={32} width="55%" />
-                    <Skeleton height={16} width="70%" />
-                  </>
-                )}
-              </VStack>
-            </Card>
+            <KpiCard
+              label="总用户数"
+              value={overview?.totalUsers.toLocaleString()}
+              sub={overview ? `24h 活跃 ${overview.activeUsers24h} 人` : undefined}
+            />
+            <KpiCard
+              label="累计调用"
+              value={overview?.totalCalls.toLocaleString()}
+              sub={overview ? `今日新增 ${overview.callsToday.toLocaleString()} 次` : undefined}
+            />
+            <KpiCard label="累计 Token" value={overview?.totalTokens.toLocaleString()} sub="含上游真实与字符估算" />
+            <KpiCard
+              label="累计消耗积分"
+              value={overview?.totalCreditsSpent.toLocaleString()}
+              sub={
+                overview && (
+                  <HStack gap={1.5} vAlign="center">
+                    <StatusDot
+                      variant={overview.successRate >= 0.95 ? 'success' : overview.totalCalls > 0 ? 'warning' : 'neutral'}
+                      label="请求成功率"
+                    />
+                    <Text type="supporting" color="secondary">成功率 {(overview.successRate * 100).toFixed(1)}%</Text>
+                  </HStack>
+                )
+              }
+            />
           </Grid>
 
           <Grid columns={{ minWidth: 460, max: 2, repeat: 'fit' }} gap={5}>
-            <Card>
-              <VStack gap={4}>
-                <HStack hAlign="between" vAlign="center">
-                  <Heading level={4} accessibilityLevel={2}>
-                    按模型调用统计
-                  </Heading>
-                  <Button
-                    label="管理模型"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => void navigate('/admin/models')}
-                  />
-                </HStack>
-                <Table
-                  data={overview?.byModel ?? []}
-                  columns={byModelColumns}
-                  idKey="modelId"
-                  density="balanced"
-                  dividers="rows"
-                  hasHover
-                  emptyState={
-                    isInitialLoading ? (
-                      <TableLoadingSkeleton rows={3} />
-                    ) : (
-                      <EmptyState
-                        title="暂无模型调用记录"
-                        description="用户触发检测或改写后将按模型汇总用量。"
-                        isCompact
-                      />
-                    )
-                  }
-                />
-              </VStack>
-            </Card>
-
-            <Card>
-              <VStack gap={4}>
-                <HStack hAlign="between" vAlign="center">
-                  <Heading level={4} accessibilityLevel={2}>
-                    按接口类型统计
-                  </Heading>
-                  <Button
-                    label="明细日志"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => void navigate('/admin/logs')}
-                  />
-                </HStack>
-                <Table
-                  data={overview?.byOperation ?? []}
-                  columns={byOpColumns}
-                  idKey="operation"
-                  density="balanced"
-                  dividers="rows"
-                  hasHover
-                  emptyState={
-                    isInitialLoading ? (
-                      <TableLoadingSkeleton rows={3} />
-                    ) : (
-                      <EmptyState
-                        title="暂无接口调用记录"
-                        description="各环节调用完成后将汇总扫描、精修与改写分布。"
-                        isCompact
-                      />
-                    )
-                  }
-                />
-              </VStack>
-            </Card>
+            {breakdownCard({
+              title: '按模型调用统计',
+              actionLabel: '管理模型',
+              to: '/admin/models',
+              data: overview?.byModel ?? [],
+              columns: byModelColumns,
+              idKey: 'modelId',
+              emptyTitle: '暂无模型调用记录',
+              emptyDesc: '用户触发检测或改写后将按模型汇总用量。',
+            })}
+            {breakdownCard({
+              title: '按接口类型统计',
+              actionLabel: '明细日志',
+              to: '/admin/logs',
+              data: overview?.byOperation ?? [],
+              columns: byOpColumns,
+              idKey: 'operation',
+              emptyTitle: '暂无接口调用记录',
+              emptyDesc: '各环节调用完成后将汇总扫描、精修与改写分布。',
+            })}
           </Grid>
         </VStack>
       </div>

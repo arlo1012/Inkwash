@@ -126,11 +126,15 @@ export async function prepareEngineExecution(
   envelope: PreparedTextEnvelope,
   reservationId: string,
 ): Promise<PreparedExecution | null> {
+  const config = ctx.runtimeConfig.current();
+  const [userRecord, , policy] = await Promise.all([
+    req.authUser ? resolveActiveDbUser(ctx.repository, req.authUser) : Promise.resolve(null),
+    ctx.sensitiveWordCache.ensureFresh(),
+    ctx.repository.getCreditsPolicy(),
+  ]);
+
   let isAdmin = false;
-  if (req.authUser) {
-    const config = ctx.runtimeConfig.current();
-    const allowLocalDev = isLocalDevAuthBypass(config);
-    const userRecord = await resolveActiveDbUser(ctx.repository, req.authUser);
+  if (req.authUser && userRecord) {
     if (userRecord.status === 'disabled') {
       void reply.code(403).send({
         error: '当前账号已被禁用，请联系管理员',
@@ -138,10 +142,14 @@ export async function prepareEngineExecution(
       });
       return null;
     }
-    isAdmin = isAdminUser(req.authUser, config.adminUsers, userRecord.role, allowLocalDev);
+    isAdmin = isAdminUser(
+      req.authUser,
+      config.adminUsers,
+      userRecord.role,
+      isLocalDevAuthBypass(config),
+    );
   }
 
-  await ctx.sensitiveWordCache.ensureFresh();
   const swPolicy = ctx.sensitiveWordCache.getPolicy();
   const shouldEnforceSensitive =
     swPolicy.enabled && (operation === 'scan' ? swPolicy.enforceOnScan : swPolicy.enforceOnRewrite);
@@ -167,7 +175,6 @@ export async function prepareEngineExecution(
     allowDisabled: isAdmin,
     operation,
   });
-  const policy = await ctx.repository.getCreditsPolicy();
   if (policy.billingEnabled && !req.authUser) {
     void reply.code(401).send({
       error: '请先登录后再使用此服务',

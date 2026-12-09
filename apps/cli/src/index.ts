@@ -41,6 +41,7 @@ const VALUE_FLAGS = new Set([
   'context',
   'scan-json',
   'title',
+  'concurrency',
 ]);
 
 const MULTI_FLAGS = new Set(['query']);
@@ -54,6 +55,7 @@ const BOOL_FLAGS = new Set([
   'mild',
   'force-engine',
   'no-guard',
+  'no-auto-fix',
   'force-section',
   'rescan',
   'toc',
@@ -100,7 +102,7 @@ const HELP_TEXT: Record<string, string> = {
     '',
     '通用参数：--config, --transport direct|gateway, --url, --mode, --target, --attempt, --max-chars, --allow-long, --force-single, --allow-insecure-http, --json',
   ].join('\n'),
-  scan: 'usage: inkwash_cli.mjs scan <file> [--attempt N] [--save-scan-json PATH] [--prev-scan-json PATH] [--json]',
+  scan: 'usage: inkwash_cli.mjs scan <file...> [--concurrency N] [--attempt N] [--save-scan-json PATH] [--prev-scan-json PATH] [--json]',
   patch:
     'usage: inkwash_cli.mjs patch <file> --paras 3,7-9 [--out OUT] [--entities LIST] [--source-ref FILE] [--lock-facts] [--repair-notes TEXT] [--mild] [--force-engine] [--no-guard] [--json]',
   rewrite:

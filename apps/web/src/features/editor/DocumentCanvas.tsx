@@ -467,16 +467,28 @@ export function DocumentCanvas({
     }
   };
 
+  const scrollRafRef = useRef<number | null>(null);
+  const reviewRef = useRef(review);
+  reviewRef.current = review;
+  useEffect(
+    () => () => {
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+    },
+    [],
+  );
+
   // ---------- margin entries ----------
+  const activeItemId = review.activeItemId;
   const marginEntries: MarginEntry[] = useMemo(() => {
+    const rev = reviewRef.current;
     const list: MarginEntry[] = marginItems.map((it) => {
       const sev = itemSeverity(it);
-      const isActive = it.id === review.activeItemId;
+      const isActive = it.id === activeItemId;
       return {
         id: it.id,
         anchorPara: it.from,
         anchorEnd: it.to,
-        node: <ReviewBalloon item={it} review={review} isActive={isActive} onHover={hoverItem} />,
+        node: <ReviewBalloon item={it} review={rev} isActive={isActive} onHover={hoverItem} />,
         marker: (
           <button
             type="button"
@@ -490,7 +502,7 @@ export function DocumentCanvas({
             }`}
             onMouseEnter={() => hoverItem(it)}
             onMouseLeave={() => hoverItem(null)}
-            onClick={() => (isActive ? review.clearActive() : review.focusItem(it.id))}
+            onClick={() => (isActive ? reviewRef.current.clearActive() : reviewRef.current.focusItem(it.id))}
           >
             {it.kind === 'note' ? (
               <Icon icon={ChatSolidIcon} size="sm" />
@@ -527,7 +539,10 @@ export function DocumentCanvas({
             {compose.quote && (
               <blockquote className="inkwash-balloon-quote">「{compose.quote}」</blockquote>
             )}
-            <NoteEditorBox onCancel={review.cancelCompose} onSubmit={review.commitCompose} />
+            <NoteEditorBox
+              onCancel={() => reviewRef.current.cancelCompose()}
+              onSubmit={(body) => reviewRef.current.commitCompose(body)}
+            />
           </div>
         ),
         marker: (
@@ -538,7 +553,7 @@ export function DocumentCanvas({
       });
     }
     return list;
-  }, [compose, hoverItem, marginItems, review]);
+  }, [activeItemId, compose, hoverItem, marginItems]);
 
   // Avoid full-page ResizeObserver/getBoundingClientRect thrashing on every single inline keystroke.
   const layoutKey = `${settings.fontSize}|${settings.lineHeight}|${settings.paragraphGap}|${settings.contentWidth}|${settings.font}|${settings.indent}|${editing ? `${editing.from}-${editing.to}` : ''}|${paragraphs.length}|${marginMode}|${marginWidth}`;
@@ -650,10 +665,13 @@ export function DocumentCanvas({
       onKeyDown={onKeyDown}
       onMouseUp={handleMouseUp}
       onScroll={(e) => {
-        if (!onScrollRatioChange) return;
+        if (!onScrollRatioChange || scrollRafRef.current !== null) return;
         const el = e.currentTarget;
-        const maxScroll = el.scrollHeight - el.clientHeight;
-        onScrollRatioChange(maxScroll > 0 ? el.scrollTop / maxScroll : 0);
+        scrollRafRef.current = requestAnimationFrame(() => {
+          scrollRafRef.current = null;
+          const maxScroll = el.scrollHeight - el.clientHeight;
+          onScrollRatioChange(maxScroll > 0 ? el.scrollTop / maxScroll : 0);
+        });
       }}
     >
       <div
