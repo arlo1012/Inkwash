@@ -61,18 +61,24 @@ export interface AppSessionValue {
 
 const AppSessionContext = createContext<AppSessionValue | null>(null);
 
-function scheduleIdle(task: () => void): () => void {
+function scheduleIdle(task: () => void, delayMs = 6000): () => void {
   if (typeof window === 'undefined') return () => undefined;
   const win = window as Window & {
     requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
     cancelIdleCallback?: (id: number) => void;
   };
-  if (typeof win.requestIdleCallback === 'function') {
-    const id = win.requestIdleCallback(task, { timeout: 1500 });
-    return () => win.cancelIdleCallback?.(id);
-  }
-  const timer = window.setTimeout(task, 600);
-  return () => window.clearTimeout(timer);
+  let idleId: number | null = null;
+  const timer = window.setTimeout(() => {
+    if (typeof win.requestIdleCallback === 'function') {
+      idleId = win.requestIdleCallback(task, { timeout: 3000 });
+    } else {
+      task();
+    }
+  }, delayMs);
+  return () => {
+    window.clearTimeout(timer);
+    if (idleId !== null) win.cancelIdleCallback?.(idleId);
+  };
 }
 
 export function AppSessionProvider({ children }: { children: ReactNode }) {

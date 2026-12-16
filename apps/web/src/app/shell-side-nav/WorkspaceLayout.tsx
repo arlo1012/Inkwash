@@ -165,6 +165,20 @@ function WorkspaceLayoutInner({
 
   const [isUploadTraceOpen, setIsUploadTraceOpen] = useState(false);
   const [uploadedTraceHeads, setUploadedTraceHeads] = useState<Record<string, string>>({});
+  const [modalsMounted, setModalsMounted] = useState(false);
+  const [uploadTraceMounted, setUploadTraceMounted] = useState(false);
+
+  const anyModalOpen =
+    ctrl.isTreeDrawerOpen ||
+    ctrl.isSettingsOpen ||
+    ctrl.isNewProjectOpen ||
+    Boolean(ctrl.renamingProject);
+  if (anyModalOpen && !modalsMounted) {
+    setModalsMounted(true);
+  }
+  if (isUploadTraceOpen && !uploadTraceMounted) {
+    setUploadTraceMounted(true);
+  }
 
   const traceProject = useMemo(() => {
     if (!activeDoc || !effectivePolicy) return null;
@@ -670,6 +684,7 @@ function WorkspaceLayoutInner({
       </AppShell>
 
       <Suspense fallback={null}>
+        {modalsMounted && (
         <WorkspaceModals
         isFolderProject={isFolderProject}
         isTreeDrawerOpen={ctrl.isTreeDrawerOpen}
@@ -764,8 +779,9 @@ function WorkspaceLayoutInner({
         onCloseRename={() => ctrl.setRenamingProject(null)}
         onConfirmRename={store.renameProject}
       />
+        )}
 
-      {traceProject && (
+      {traceProject && uploadTraceMounted && (
         <UploadTraceDialog
           isOpen={isUploadTraceOpen}
           onClose={() => setIsUploadTraceOpen(false)}

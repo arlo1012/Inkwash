@@ -67,6 +67,7 @@ export async function runScanAction(
         paragraphs: aligned.paragraphs,
         speakerHotspots: aligned.speakerHotspots,
         defectSummary: aligned.defectSummary,
+        sentinelV25: aligned.sentinelV25,
         routing,
       };
 

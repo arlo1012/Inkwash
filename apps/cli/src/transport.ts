@@ -501,6 +501,7 @@ export class InkwashTransport {
       lockedFacts?: string[];
       fidelityMode?: FidelityMode;
       lora2GateMode?: Lora2GateMode;
+      registerHint?: string;
     },
   ): Promise<RawRewriteResponse> {
     const timeoutSec = this.cfg.timeouts_sec?.rewrite ?? 480;
@@ -535,6 +536,10 @@ export class InkwashTransport {
     const effLora2 = options?.lora2GateMode ?? rwCfg?.lora2_gate_mode;
     if (effLora2 === 'audit_only' || effLora2 === 'soft' || effLora2 === 'hard') {
       payload.lora2_gate_mode = effLora2;
+    }
+    const cleanRegisterHint = options?.registerHint?.trim();
+    if (cleanRegisterHint) {
+      payload.register_hint = cleanRegisterHint;
     }
     if (options?.lockedFacts?.length) {
       const clean = [

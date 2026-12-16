@@ -6,6 +6,7 @@ import type {
   ParagraphRange,
   RawScanResponse,
   ScanSummary,
+  SentinelV25Summary,
 } from '../schemas/inkwash.js';
 import { parseParagraphs, type ParagraphBlock } from './paragraphs.js';
 import { categoryLabel } from './presets.js';
@@ -114,6 +115,7 @@ export interface AlignedScanData {
   paragraphs: AlignedParagraph[];
   speakerHotspots: AlignedSpeakerHotspot[];
   defectSummary: DefectSummary | null;
+  sentinelV25: SentinelV25Summary | null;
 }
 
 export function alignScanResponse(content: string, raw: RawScanResponse): AlignedScanData {
@@ -135,6 +137,8 @@ export function alignScanResponse(content: string, raw: RawScanResponse): Aligne
       index: item.index,
       chars: item.chars,
       aiProb: item.ai_prob,
+      ...(item.zq_prob !== undefined ? { zqProb: item.zq_prob } : {}),
+      ...(item.v24_ai_prob !== undefined ? { v24AiProb: item.v24_ai_prob } : {}),
       ...(item.start_char !== undefined && item.end_char !== undefined
         ? { startChar: item.start_char, endChar: item.end_char }
         : {}),
@@ -211,6 +215,43 @@ export function alignScanResponse(content: string, raw: RawScanResponse): Aligne
     };
   }
 
+  let sentinelV25: SentinelV25Summary | null = null;
+  const rawS25 = raw.sentinel_v25;
+  const rawZq = rawS25?.zq_v1 ?? raw.window_265?.zq_v1;
+  const rawV24 = rawS25?.jev_v24 ?? raw.window_265?.jev_v24;
+  if (rawS25 || rawZq || rawV24) {
+    const falseGreenWindows = windows
+      .filter((w) => w.aiProb < 0.5 && (w.zqProb ?? 0) >= 0.5)
+      .sort((a, b) => (b.zqProb ?? 0) - (a.zqProb ?? 0));
+    sentinelV25 = {
+      mode: rawS25?.mode ?? 'observe_only',
+      zqV1Enabled: rawS25?.zq_v1_enabled ?? Boolean(rawZq),
+      jevV24Enabled: rawS25?.jev_v24_enabled ?? Boolean(rawV24),
+      jevV24SpeakerHeadDisabled: rawS25?.jev_v24_speaker_head_disabled ?? true,
+      ...(rawZq
+        ? {
+            zqV1: {
+              avgProb: rawZq.avg_prob,
+              maxProb: rawZq.max_prob,
+              passRateLt002: rawZq.pass_rate_lt002,
+              passRateLt050: rawZq.pass_rate_lt050,
+            },
+          }
+        : {}),
+      ...(rawV24
+        ? {
+            jevV24: {
+              avgProb: rawV24.avg_prob,
+              maxProb: rawV24.max_prob,
+              passRateLt050: rawV24.pass_rate_lt050,
+              passRateLt090: rawV24.pass_rate_lt090,
+            },
+          }
+        : {}),
+      falseGreenWindows,
+    };
+  }
+
   return {
     totalParagraphs,
     summary: {
@@ -229,5 +270,6 @@ export function alignScanResponse(content: string, raw: RawScanResponse): Aligne
     paragraphs,
     speakerHotspots,
     defectSummary,
+    sentinelV25,
   };
 }

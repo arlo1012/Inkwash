@@ -52,6 +52,32 @@ export function formatScanFeedbackForAgent(report: ScanReport): string {
     );
   }
 
+  const s25 = report.sentinelV25;
+  if (s25 && (s25.zqV1 || s25.jevV24)) {
+    const parts: string[] = [];
+    if (s25.zqV1) {
+      parts.push(
+        `朱雀底线 zq_v1 绿率(<0.02/<0.50) ${pct(s25.zqV1.passRateLt002)} / ${pct(s25.zqV1.passRateLt050)}（峰值 ${s25.zqV1.maxProb.toFixed(3)}）`,
+      );
+    }
+    if (s25.jevV24) {
+      parts.push(
+        `上限哨兵 jev_v24(<0.50) ${pct(s25.jevV24.passRateLt050)}（峰值 ${s25.jevV24.maxProb.toFixed(3)}，仅 AI 头）`,
+      );
+    }
+    lines.push(`- 观察哨兵(${s25.mode})：${parts.join('｜')}（仅参考预警，不驱动自动刷分）`);
+    if (s25.falseGreenWindows.length > 0) {
+      lines.push('【⚠️ 假绿高危窗（v2.2 放行但 zq_v1 ≥ 0.50，建议定点精修）】');
+      for (const fw of s25.falseGreenWindows.slice(0, 6)) {
+        const loc = formatRangeTag(fw.range, `窗#${fw.index}`);
+        const safePreview = sanitizePromptPreview(fw.preview, 120);
+        lines.push(
+          `  · [${loc}] zq_v1=${(fw.zqProb ?? 0).toFixed(3)} vs v2.2=${fw.aiProb.toFixed(3)}：「${safePreview}」`,
+        );
+      }
+    }
+  }
+
   lines.push(
     `- 达标判定：${routing.targetMet ? '✅ 已达标' : '❌ 未达标'}｜路由建议：\`${routing.route}\`（${routing.label}）`,
   );
@@ -213,7 +239,7 @@ export function buildRewriteFeedbackNotes(params: {
     }
   }
   lines.push(
-    '请仅对照上述带 [P?] 坐标的告警核查客观硬伤（数字/时间/金额、专名称谓、肯定否定极性、人称/说话人归属、关键剧情因果缺失或杜撰、括号配对）：如需查改前原稿请用 get_article_state(source="pre_engine", queries=[...]) 按需检索，无需通读全文；只要事实无误严禁润色绿段；极小硬伤优先用 replace_snippets 原地替换即收工（支持跨段自动对齐）；若遇缺失整句/因果颠倒等中大硬伤，先由助手放开把这 1–3 段事实修对，再仅对这 1–3 段调用 1 次 run_inkwash_patch（自动附带 source_reference 锁死事实）洗回全绿；若遇顽固连续红区（>=400字），可升级调用 run_inkwash_rewrite(range={from, to}) 执行区段整洗（绿段逐字不动）。如整段异味已 < 0.10 且过检率 >= 85%，个别孤立高分短窗无需死磕。',
+    '请仅对照上述带 [P?] 坐标的告警核查 L1 客观硬伤（数字/时间/金额、专名称谓、核心道具、肯定否定极性、人称/说话人归属、关键剧情因果缺失或杜撰、括号配对）与引擎偶发次生机翻/语病/台词严重失真；注意：引擎洗淡原稿的 L3 装饰形容词/微动作套话（如眼皮都没眨、复合气味、长定语）属于正向去味，严禁用 replace_snippets 填回原稿！如需查改前原稿请用 get_article_state(source="pre_engine", queries=[...]) 按需检索，无需通读全文；只要事实与语病无误严禁润色绿段；极小硬伤或次生语病优先用 replace_snippets 原地替换即收工（支持跨段自动对齐）；若遇缺失整句/因果颠倒等中大硬伤，先由助手放开把这 1–3 段事实修对，再仅对这 1–3 段调用 1 次 run_inkwash_patch（自动附带 source_reference 锁死事实）洗回全绿；若遇顽固连续红区（>=400字），可升级调用 run_inkwash_rewrite(range={from, to}) 执行区段整洗（绿段逐字不动）。如整段异味已 < 0.10 且过检率 >= 85%，个别孤立高分短窗无需死磕。',
   );
   return lines.join('\n');
 }

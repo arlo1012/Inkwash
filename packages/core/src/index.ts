@@ -30,6 +30,7 @@ export * from './vcs/dag.js';
 export * from './vcs/diff.js';
 export * from './vcs/project.js';
 
+export * from './agent/shared-discipline.js';
 export * from './agent/system-prompt.js';
 export * from './agent/tools.js';
 export * from './agent/runtime.js';

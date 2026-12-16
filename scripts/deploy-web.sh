@@ -35,3 +35,11 @@ find "$TARGET/assets" -type f -mtime +1 -print0 | while IFS= read -r -d '' f; do
 done
 
 echo "[deploy-web] published $(du -sh "$TARGET" | cut -f1) to $TARGET"
+
+# Optional remote edge sync (e.g. GCP Always Free VM: INKWASH_EDGE_RSYNC_TARGET="jiahang@34.3.99.43:/var/www/inkwash/")
+EDGE_TARGET="${INKWASH_EDGE_RSYNC_TARGET:-}"
+if [[ -n "$EDGE_TARGET" ]]; then
+  EDGE_SSH="${INKWASH_EDGE_RSYNC_SSH:-ssh -i $HOME/.ssh/google_compute_engine -o StrictHostKeyChecking=no -o UserKnownHostsFile=$HOME/.ssh/google_compute_known_hosts}"
+  rsync -az --delete -e "$EDGE_SSH" "$DIST/" "$EDGE_TARGET"
+  echo "[deploy-web] synced static assets to $EDGE_TARGET"
+fi

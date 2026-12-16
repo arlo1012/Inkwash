@@ -41,12 +41,6 @@ export default defineConfig({
           if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/') || id.includes('node_modules/react-router')) {
             return 'react-vendor';
           }
-          if (id.includes('node_modules/@astryxdesign/') || id.includes('node_modules/@heroicons/')) {
-            return 'ui-vendor';
-          }
-          if (id.includes('packages/core/')) {
-            return 'core-engine';
-          }
           return undefined;
         },
       },

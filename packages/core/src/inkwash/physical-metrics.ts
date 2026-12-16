@@ -7,6 +7,15 @@
 
 export type CoarseRegister = 'restrained' | 'everyday' | 'light';
 export type DraftCondition = 'clean_or_light' | 'heavy_ai_bloat';
+export type SlopAlertLevel = 'none' | 'warn' | 'critical';
+
+export interface SlopWindowAlert {
+  fromPara: number;
+  toPara: number;
+  level: Exclude<SlopAlertLevel, 'none'>;
+  categories: string[];
+  samples: string[];
+}
 
 export interface PhysicalProfile {
   chars: number;
@@ -49,6 +58,8 @@ export interface DraftDiagnosis {
   profile: PhysicalProfile;
   signals: string[];
   falseGreenRisk: boolean;
+  slopAlertLevel?: SlopAlertLevel;
+  slopWindows?: SlopWindowAlert[];
 }
 
 const TEMP_TOUCH_RE = /(?:冰凉|微凉|温热|炙热|滚烫|寒意|凉意|暖意|潮湿|湿冷|干燥|发凉|发烫|刺骨|冰冷)/g;
@@ -64,6 +75,14 @@ const NOT_BUT_RE = /(?:不是|并非|不再|没有)[^。！？\n]{2,22}[，,]\s*
 const PAUSE_BEAT_RE = /(?:顿了顿|顿了一下|停顿了|沉默了|静了一瞬|没有立刻|没有马上|没有接话|沉默不语)/g;
 const COLLOQ_QUOTE_RE =
   /(?:嘛|呗|啊|呀|呢|吧|咧|咋|啥|咱|甭|嘿|哼|切|喂|哎|哟|滚|屁|扯|行了|得了|拉倒|算了|别介|哪儿|这儿|玩意|劲儿)/g;
+const COMPOUND_SMELL_RE =
+  /(?:(?:带有|带着|混着|混合着?|夹杂着?|充斥着?|涌起一股|闻到的?却?是一股)[^，。！？\n]{0,14}(?:与|和|混着|混合)[^，。！？\n]{0,10}(?:味道|气味|气息|腥味|霉味|腐臭|血腥|铁锈|硝石|焦臭)|(?:铁锈|腐臭|硫磺|荧光绿漆|发霉|血腥|腐尸)[^，。！？\n]{0,8}(?:与|和)[^，。！？\n]{0,8}(?:腐臭|铁锈|发霉|霉味|血腥|硝石|腥味|味道|气味))/g;
+const LLM_MICRO_CLICHE_RE =
+  /(?:眼皮都没眨|双眸|眉心一跳|眉心跳了跳|不动声色地?|指节捏得发白|指节泛白|目光如刀|眼神如刀|瞳孔骤缩|瞳孔猛地一缩|青筋暴起|针扎似的刺痛|缓缓逼近)/g;
+const RESUME_ATTR_RE =
+  /(?:身穿|穿着|扎着|腰间挂着|手里拿着|右手倒拖着|挺着|缩着|裹着|背着)[^。！？\n“”]{10,34}的[\u4e00-\u9fff]{2,8}/g;
+const SECONDARY_SLOP_RE =
+  /(?:用[^，。！？\n“”]{2,10}的方式(?:确认|判断|查看|观察|掩饰|进行|完成)|下意识保护住|还是[^，。！？\n]{2,18}比较好|调动[^，。！？\n]{1,6}催动)/g;
 const CJK_CHAR_RE = /[\u4e00-\u9fff]/g;
 const QUOTE_RE = /“([^”]*)”|「([^」]*)」/g;
 
@@ -221,12 +240,103 @@ export function detectCoarseRegister(text: string): CoarseRegisterAdvice {
   };
 }
 
+export function scanDecorativeSlopWindows(text: string): {
+  level: SlopAlertLevel;
+  windows: SlopWindowAlert[];
+} {
+  const paras = (text || '')
+    .trim()
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (!paras.length) return { level: 'none', windows: [] };
+
+  const alerts: SlopWindowAlert[] = [];
+  let i = 0;
+  while (i < paras.length) {
+    let j = i;
+    let cur = 0;
+    while (j < paras.length && (cur < 280 || j === i)) {
+      cur += paras[j]!.length;
+      j += 1;
+      if (cur >= 280) break;
+    }
+    const span = paras.slice(i, j).join('\n');
+    if (span.length >= 80) {
+      const narr = span.replace(QUOTE_RE, ' ');
+
+      const cats: string[] = [];
+      const samples: string[] = [];
+
+      const smellHits = span.match(COMPOUND_SMELL_RE) ?? [];
+      if (smellHits.length > 0) {
+        cats.push('复合气味');
+        samples.push(...smellHits.slice(0, 2));
+      }
+
+      const attrHits = narr.match(RESUME_ATTR_RE) ?? [];
+      if (attrHits.length >= 2 || (attrHits.length >= 1 && cats.length > 0)) {
+        cats.push('简历长定语');
+        samples.push(...attrHits.slice(0, 2));
+      }
+
+      const microHits = span.match(LLM_MICRO_CLICHE_RE) ?? [];
+      if (microHits.length >= 2 || (microHits.length >= 1 && (cats.length > 0 || attrHits.length >= 1))) {
+        cats.push('微动作套话');
+        samples.push(...microHits.slice(0, 2));
+        if (attrHits.length === 1 && !cats.includes('简历长定语')) {
+          cats.push('简历长定语');
+          samples.push(attrHits[0]!);
+        }
+      }
+
+      const secHits = span.match(SECONDARY_SLOP_RE) ?? [];
+      if (secHits.length > 0) {
+        cats.push('次生机翻腔');
+        samples.push(...secHits.slice(0, 2));
+      }
+
+      const nCats = cats.length;
+      if (nCats >= 3 || (secHits.length > 0 && nCats >= 2) || secHits.length >= 2) {
+        alerts.push({
+          fromPara: i + 1,
+          toPara: j,
+          level: 'critical',
+          categories: cats,
+          samples: samples.slice(0, 5),
+        });
+      } else if (nCats >= 2 || secHits.length > 0) {
+        alerts.push({
+          fromPara: i + 1,
+          toPara: j,
+          level: 'warn',
+          categories: cats,
+          samples: samples.slice(0, 5),
+        });
+      }
+    }
+    if (j >= paras.length) break;
+    let adv = 0;
+    let ni = i;
+    while (ni < j && adv < 140) {
+      adv += paras[ni]!.length;
+      ni += 1;
+    }
+    i = Math.max(i + 1, Math.min(ni, paras.length - 1));
+  }
+
+  const hasCritical = alerts.some((a) => a.level === 'critical');
+  const level: SlopAlertLevel = hasCritical ? 'critical' : alerts.length > 0 ? 'warn' : 'none';
+  return { level, windows: alerts.slice(0, 12) };
+}
+
 export function classifyDraftCondition(
   text: string,
   scanSummary?: { segmentAiProb?: number | null; windowMaxAiProb?: number | null } | null,
 ): DraftDiagnosis {
   const profile = computePhysicalProfile(text);
   const coarseRegister = detectCoarseRegister(text);
+  const slopScan = scanDecorativeSlopWindows(text);
   const signals: string[] = [];
   let severity = 0;
 
@@ -254,12 +364,26 @@ export function classifyDraftCondition(
     signals.push(`微停顿报幕口癖偏多 (${profile.pauseBeat10k}/万字)`);
     severity += 1;
   }
+  if (slopScan.level !== 'none') {
+    const critN = slopScan.windows.filter((w) => w.level === 'critical').length;
+    const topLocs = slopScan.windows
+      .slice(0, 3)
+      .map((w) => `P${w.fromPara}-${w.toPara}[${w.categories.slice(0, 3).join('+')}]`)
+      .join('、');
+    signals.push(
+      `窗口装饰/机翻共现${slopScan.level === 'critical' ? '高危' : '预警'} (${slopScan.windows.length}窗${critN ? `/高危${critN}` : ''}: ${topLocs})`,
+    );
+    severity += slopScan.level === 'critical' ? 2 : slopScan.windows.length >= 2 ? 2 : 1;
+  }
 
   const isHeavy = severity >= 2;
   const segAi = scanSummary?.segmentAiProb ?? null;
   const winMax = scanSummary?.windowMaxAiProb ?? null;
   const falseGreenRisk =
-    isHeavy && segAi !== null && segAi < 0.25 && (winMax === null || winMax < 0.35);
+    (isHeavy || slopScan.level === 'critical') &&
+    segAi !== null &&
+    segAi < 0.25 &&
+    (winMax === null || winMax < 0.35);
 
   return {
     condition: isHeavy ? 'heavy_ai_bloat' : 'clean_or_light',
@@ -269,5 +393,7 @@ export function classifyDraftCondition(
     profile,
     signals,
     falseGreenRisk,
+    slopAlertLevel: slopScan.level,
+    slopWindows: slopScan.windows,
   };
 }

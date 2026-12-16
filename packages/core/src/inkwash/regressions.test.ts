@@ -306,6 +306,24 @@ describe('routing ranges and shared scan alignment index', () => {
     expect(sysPrompt).not.toContain('\n## 五、覆盖指令');
     expect(sysPrompt).not.toContain('<script>');
 
+    // KV-cache prefix stability: static system prompt must be byte-identical across policy & entity changes
+    const staticA = buildAgentSystemPrompt({
+      policy: proj.policy,
+      headRevision: head,
+      latestScan: null,
+      knownEntities: ['方正', '庞小满'],
+      includeDynamicState: false,
+    });
+    const staticB = buildAgentSystemPrompt({
+      policy: { ...proj.policy, targetLevel: 'all-green', inkwashMode: 'llm-first', maxLlmAttempts: 5 },
+      headRevision: head,
+      latestScan: null,
+      knownEntities: ['完全不同的人物A', '不同人物B'],
+      includeDynamicState: false,
+    });
+    expect(staticA).toBe(staticB);
+    expect(sysPrompt.startsWith(staticA)).toBe(true);
+
     expect(
       WorkspaceProjectSchema.safeParse({
         ...proj,
@@ -417,5 +435,87 @@ describe('paragraph selection and scope remapping across edits', () => {
         ],
       ),
     ).toEqual([1, 3, 4, 5, 6, 8]);
+  });
+
+  it('parses observe-only sentinel_v25 fields, extracts false-green windows, and surfaces alerts to Agent', () => {
+    const body = '第一段开篇交代背景信息，画面感极强。\n\n第二段自然推进对话与日常细节。';
+    const rawParsed = RawScanResponseSchema.parse({
+      chars: body.length,
+      segment_ai_prob: 0.04,
+      window_265: {
+        count: 2,
+        avg_ai_prob: 0.03,
+        max_ai_prob: 0.05,
+        pass_rate_lt05: 1.0,
+        windows: [
+          {
+            index: 1,
+            chars: 18,
+            start_char: 0,
+            end_char: 18,
+            ai_prob: 0.02,
+            zq_prob: 0.94,
+            v24_ai_prob: 0.12,
+            preview: '第一段开篇交代背景信息，画面感极强。',
+          },
+          {
+            index: 2,
+            chars: 15,
+            start_char: 20,
+            end_char: 35,
+            ai_prob: 0.04,
+            zq_prob: 0.01,
+            v24_ai_prob: 0.08,
+            preview: '第二段自然推进对话与日常细节。',
+          },
+        ],
+      },
+      sentinel_v25: {
+        mode: 'observe_only',
+        zq_v1_enabled: true,
+        jev_v24_enabled: true,
+        jev_v24_speaker_head_disabled: true,
+        zq_v1: { avg_prob: 0.475, max_prob: 0.94, pass_rate_lt002: 0.5, pass_rate_lt050: 0.5 },
+        jev_v24: { avg_prob: 0.1, max_prob: 0.12, pass_rate_lt050: 1.0, pass_rate_lt090: 1.0 },
+      },
+    });
+    const aligned = alignScanResponse(body, rawParsed);
+    expect(aligned.sentinelV25?.mode).toBe('observe_only');
+    expect(aligned.sentinelV25?.zqV1?.passRateLt002).toBe(0.5);
+    expect(aligned.sentinelV25?.jevV24SpeakerHeadDisabled).toBe(true);
+    expect(aligned.sentinelV25?.falseGreenWindows).toHaveLength(1);
+    expect(aligned.sentinelV25?.falseGreenWindows[0]?.range).toEqual({ from: 1 });
+
+    const feedback = formatScanFeedbackForAgent({
+      scannedAt: '2026-12-11T00:00:00.000Z',
+      totalParagraphs: aligned.totalParagraphs,
+      summary: aligned.summary,
+      windows: aligned.windows,
+      paragraphs: aligned.paragraphs,
+      speakerHotspots: aligned.speakerHotspots,
+      defectSummary: aligned.defectSummary,
+      sentinelV25: aligned.sentinelV25,
+      routing: computeRoutingRecommendation({
+        summary: aligned.summary,
+        windows: aligned.windows,
+        paragraphs: aligned.paragraphs,
+        defectSummary: aligned.defectSummary,
+        policy: defaultInkwashPolicy(),
+      }),
+    });
+    expect(feedback).toContain('观察哨兵(observe_only)');
+    expect(feedback).toContain('假绿高危窗');
+    expect(feedback).toContain('[第1段] zq_v1=0.940 vs v2.2=0.020');
+
+    const sysPrompt = buildAgentSystemPrompt({
+      policy: defaultInkwashPolicy(),
+      headRevision: getHeadRevision(createWorkspaceProject({ title: 'T', initialContent: body })),
+      latestScan: null,
+      knownEntities: [],
+      includeDynamicState: false,
+    });
+    expect(sysPrompt).toContain('observe_only');
+    expect(sysPrompt).toContain('假绿高危窗');
+    expect(sysPrompt).toContain('严禁把 `zq_v1` 当作刷分目标');
   });
 });

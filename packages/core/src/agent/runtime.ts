@@ -454,6 +454,8 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
       headRevision: head,
       latestScan: head.scanReport,
       scopeLabel,
+      policy: project.policy,
+      knownEntities: project.knownEntities,
     });
     const outboundMessages = buildOutboundLoopMessages(
       loopMessages,

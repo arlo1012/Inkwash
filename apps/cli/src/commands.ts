@@ -148,6 +148,7 @@ function buildScanReport(
     paragraphs: aligned.paragraphs,
     speakerHotspots: aligned.speakerHotspots,
     defectSummary: aligned.defectSummary,
+    sentinelV25: aligned.sentinelV25,
     routing,
   };
 }
@@ -239,6 +240,35 @@ function formatScanSummary(
     lines.push(
       `- 病灶分布：已评 ${ds.evaluatedParagraphs} 段，告警 ${ds.flaggedParagraphs} 段（结构注水 ${ds.macroBloatParagraphs} 段 / ${(ds.macroBloatRatio * 100).toFixed(1)}%）`,
     );
+  }
+  const s25 = aligned.sentinelV25;
+  if (s25 && (s25.zqV1 || s25.jevV24)) {
+    const parts: string[] = [];
+    if (s25.zqV1) {
+      parts.push(
+        `zq_v1(<0.02/<0.50) ${(s25.zqV1.passRateLt002 * 100).toFixed(1)}% / ${(s25.zqV1.passRateLt050 * 100).toFixed(1)}% (max=${s25.zqV1.maxProb.toFixed(3)})`,
+      );
+    }
+    if (s25.jevV24) {
+      parts.push(
+        `jev_v24(<0.50) ${(s25.jevV24.passRateLt050 * 100).toFixed(1)}% (max=${s25.jevV24.maxProb.toFixed(3)})`,
+      );
+    }
+    lines.push(`- 观察哨兵(${s25.mode})：${parts.join('｜')}`);
+    if (s25.falseGreenWindows.length > 0) {
+      const locs = s25.falseGreenWindows
+        .slice(0, 6)
+        .map((w) => {
+          const tag = w.range
+            ? w.range.to && w.range.to !== w.range.from
+              ? `第${w.range.from}-${w.range.to}段`
+              : `第${w.range.from}段`
+            : `窗#${w.index}`;
+          return `${tag}(zq=${(w.zqProb ?? 0).toFixed(3)})`;
+        })
+        .join('、');
+      lines.push(`- ⚠️ 假绿高危窗（v2.2 放行但 zq_v1≥0.50）：${locs}`);
+    }
   }
   if (diag) {
     const reg = diag.coarseRegister;
@@ -386,6 +416,8 @@ export async function cmdScan(
           targetMet: routing.targetMet,
           route: routing.route,
           falseGreenRisk: draftDiagnosis.falseGreenRisk,
+          falseGreenWindowCount: aligned.sentinelV25?.falseGreenWindows.length ?? 0,
+          zqV1MaxProb: aligned.sentinelV25?.zqV1?.maxProb ?? null,
         };
       }
     });
@@ -395,7 +427,7 @@ export async function cmdScan(
       `【并发多章体检】共 ${items.length} 章（并发 ${concurrency}，按 265 字短窗峰值降序）：`,
       ...items.map(
         (it) =>
-          `  ${it.targetMet ? '✅' : '❌'} ${String(it.file)} | seg=${Number(it.segmentAiProb).toFixed(3)} | win_max=${it.windowMaxAiProb ?? 'N/A'} | route=${String(it.route)}${it.falseGreenRisk ? ' [⚠️漏绿]' : ''}`,
+          `  ${it.targetMet ? '✅' : '❌'} ${String(it.file)} | seg=${Number(it.segmentAiProb).toFixed(3)} | win_max=${it.windowMaxAiProb ?? 'N/A'} | route=${String(it.route)}${it.falseGreenRisk ? ' [⚠️漏绿]' : ''}${Number(it.falseGreenWindowCount) > 0 ? ` [⚠️假绿${Number(it.falseGreenWindowCount)}窗 zq_max=${Number(it.zqV1MaxProb ?? 0).toFixed(2)}]` : ''}`,
       ),
     ];
     emitOutput({ count: items.length, concurrency, items }, lines, getBool(args, 'json'), meta._api_key_secret);
@@ -693,6 +725,25 @@ export function cmdReplaceSnippets(
       })
     : { revertedParagraphs: [], warnings: [] };
 
+  const allowRevertPhrase = getStr(args, 'allow-revert');
+  const allowRevertReason = getStr(args, 'reason');
+  const blockedDecorative = (revertCheck.decorativeReverts ?? [])
+    .map((item) => ({
+      paragraph: item.paragraph,
+      phrases: item.phrases.filter(
+        (ph) => !(allowRevertPhrase && allowRevertReason && allowRevertPhrase === ph),
+      ),
+    }))
+    .filter((item) => item.phrases.length > 0);
+  if (blockedDecorative.length > 0) {
+    const desc = blockedDecorative
+      .map((item) => `第${item.paragraph}段[${item.phrases.join('、')}]`)
+      .join('；');
+    throw new Error(
+      `已拦截 L3 装饰/微动作套话回填（未写入）：${desc}。请仅替换 L1 硬事实（数字/专名/因果）；如确属作者明确要求保留某短语，请逐条附带 --allow-revert "<精确短语>" --reason "<作者原话或出处>"。`,
+    );
+  }
+
   const outArg = getStr(args, 'out');
   writeOutFile(outArg, newText);
   const rangeDesc = applied.editedRanges.length
@@ -758,6 +809,10 @@ export async function cmdRewrite(
   const explicitPrevCtx = prevCtxArg ? readInputText(prevCtxArg).slice(-300) : '';
   const fidelityModeArg = getStr(args, 'fidelity-mode') as FidelityMode | undefined;
   const lora2GateArg = getStr(args, 'lora2-gate-mode') as Lora2GateMode | undefined;
+  const registerHintArg = getStr(args, 'register-hint');
+  const draftDiag = classifyDraftCondition(body);
+  const resolvedFidelityMode: FidelityMode = fidelityModeArg ?? draftDiag.recommendedFidelityMode;
+  const resolvedRegisterHint = registerHintArg ?? draftDiag.coarseRegister.guidance;
 
   // Multi-range concurrent section rewrite: process discontinuous red zones in parallel (concurrency <= 3) and splice atomically.
   if (sectionRanges.length > 1) {
@@ -792,8 +847,9 @@ export async function cmdRewrite(
         const rw = await client.rewrite(task.sliceText, {
           prevContext: task.prevContext,
           lockedFacts: entities,
-          fidelityMode: fidelityModeArg,
+          fidelityMode: resolvedFidelityMode,
           lora2GateMode: lora2GateArg,
+          registerHint: resolvedRegisterHint,
         });
         results[idx] = { range: task.range, rewritten: String(rw.rewritten_text ?? '').trim(), rw };
       }
@@ -858,8 +914,9 @@ export async function cmdRewrite(
   const rw = await client.rewrite(targetText, {
     prevContext,
     lockedFacts: entities,
-    fidelityMode: fidelityModeArg,
+    fidelityMode: resolvedFidelityMode,
     lora2GateMode: lora2GateArg,
+    registerHint: resolvedRegisterHint,
   });
   const rewrittenSlice = String(rw.rewritten_text ?? '').trim();
   const degen = detectDegeneration(targetText, rewrittenSlice);

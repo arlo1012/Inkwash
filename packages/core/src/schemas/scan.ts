@@ -15,6 +15,8 @@ export const RawWindowItemSchema = z.object({
   start_char: z.number().int().optional(),
   end_char: z.number().int().optional(),
   ai_prob: ProbabilitySchema,
+  zq_prob: ProbabilitySchema.optional(),
+  v24_ai_prob: ProbabilitySchema.optional(),
   preview: z.string().default(''),
 });
 
@@ -49,6 +51,29 @@ export const RawDefectSummarySchema = z.object({
   macro_bloat_spans: z.array(RawParagraphItemSchema).default([]),
 });
 
+export const RawZqV1SummarySchema = z.object({
+  avg_prob: ProbabilitySchema,
+  max_prob: ProbabilitySchema,
+  pass_rate_lt002: ProbabilitySchema,
+  pass_rate_lt050: ProbabilitySchema,
+});
+
+export const RawJevV24SummarySchema = z.object({
+  avg_prob: ProbabilitySchema,
+  max_prob: ProbabilitySchema,
+  pass_rate_lt050: ProbabilitySchema,
+  pass_rate_lt090: ProbabilitySchema,
+});
+
+export const RawSentinelV25Schema = z.object({
+  mode: z.string().default('observe_only'),
+  zq_v1_enabled: z.boolean().default(false),
+  jev_v24_enabled: z.boolean().default(false),
+  jev_v24_speaker_head_disabled: z.boolean().default(true),
+  zq_v1: RawZqV1SummarySchema.optional(),
+  jev_v24: RawJevV24SummarySchema.optional(),
+});
+
 export const RawScanResponseSchema = z.object({
   chars: CountSchema,
   segment_ai_prob: ProbabilitySchema,
@@ -64,9 +89,13 @@ export const RawScanResponseSchema = z.object({
       avg_ai_prob: ProbabilitySchema.nullable().optional(),
       max_ai_prob: ProbabilitySchema.nullable().optional(),
       pass_rate_lt05: ProbabilitySchema.nullable().optional(),
+      pass_rate_lt035: ProbabilitySchema.nullable().optional(),
+      zq_v1: RawZqV1SummarySchema.optional(),
+      jev_v24: RawJevV24SummarySchema.optional(),
       windows: z.array(RawWindowItemSchema).default([]),
     })
     .optional(),
+  sentinel_v25: RawSentinelV25Schema.optional(),
   paragraphs: z.array(RawParagraphItemSchema).optional(),
   defect_summary: RawDefectSummarySchema.optional(),
 });
@@ -76,6 +105,8 @@ export const AlignedWindowSchema = z.object({
   index: z.number().int(),
   chars: z.number().int(),
   aiProb: z.number(),
+  zqProb: z.number().optional(),
+  v24AiProb: z.number().optional(),
   startChar: z.number().int().optional(),
   endChar: z.number().int().optional(),
   aligned: z.boolean(),
@@ -84,6 +115,31 @@ export const AlignedWindowSchema = z.object({
   preview: z.string(),
 });
 export type AlignedWindow = z.infer<typeof AlignedWindowSchema>;
+
+export const SentinelV25SummarySchema = z.object({
+  mode: z.string(),
+  zqV1Enabled: z.boolean(),
+  jevV24Enabled: z.boolean(),
+  jevV24SpeakerHeadDisabled: z.boolean(),
+  zqV1: z
+    .object({
+      avgProb: z.number(),
+      maxProb: z.number(),
+      passRateLt002: z.number(),
+      passRateLt050: z.number(),
+    })
+    .optional(),
+  jevV24: z
+    .object({
+      avgProb: z.number(),
+      maxProb: z.number(),
+      passRateLt050: z.number(),
+      passRateLt090: z.number(),
+    })
+    .optional(),
+  falseGreenWindows: z.array(AlignedWindowSchema).default([]),
+});
+export type SentinelV25Summary = z.infer<typeof SentinelV25SummarySchema>;
 
 export const AlignedParagraphSchema = z.object({
   paraIndex: z.number().int(),
@@ -222,6 +278,7 @@ export const ScanReportSchema = z.object({
   paragraphs: z.array(AlignedParagraphSchema),
   speakerHotspots: z.array(AlignedSpeakerHotspotSchema),
   defectSummary: DefectSummarySchema.nullable().optional(),
+  sentinelV25: SentinelV25SummarySchema.nullable().optional(),
   routing: RoutingRecommendationSchema,
 });
 export type ScanReport = z.infer<typeof ScanReportSchema>;

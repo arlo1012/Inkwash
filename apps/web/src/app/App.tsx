@@ -3,7 +3,7 @@ import { BrowserRouter, Link as ReactRouterLink } from 'react-router';
 import { Theme } from '@astryxdesign/core/theme';
 import { InternationalizationProvider } from '@astryxdesign/core/i18n';
 import zhCN from '@astryxdesign/core/locales/zh-CN.generated.js';
-import { LayerProvider } from '@astryxdesign/core';
+import { LayerProvider } from '@astryxdesign/core/Layer';
 import { LinkProvider, type LinkComponentType } from '@astryxdesign/core/Link';
 import { stoneTheme } from '@astryxdesign/theme-stone/built';
 import { Center } from '@astryxdesign/core/Center';

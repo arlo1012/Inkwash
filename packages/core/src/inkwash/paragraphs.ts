@@ -657,10 +657,40 @@ export function applySnippetEdits(
   };
 }
 
+export interface DecorativeRevertHit {
+  paragraph: number;
+  phrases: string[];
+}
+
 export interface AiRevertWarningResult {
   revertedParagraphs: number[];
   warnings: string[];
+  decorativeReverts?: DecorativeRevertHit[];
 }
+
+const DECORATIVE_AI_REVERT_PHRASES = [
+  '猩红小字',
+  '血红的小字',
+  '眼皮都没眨',
+  '眼皮都没眨一下',
+  '不动声色',
+  '双眸一阵刺痛',
+  '眉心一跳',
+  '眉心跳了跳',
+  '指节捏得发白',
+  '指节泛白',
+  '瞳孔骤缩',
+  '瞳孔猛地一缩',
+  '针扎似的刺痛',
+  '青筋暴起',
+  '像极了一幅油画',
+  '廉价荧光绿漆与发霉混合的味道',
+  '铁锈与腐臭的味道',
+  '海盐的味道和潮湿水泥的味道',
+] as const;
+
+const COMPOUND_SMELL_REVERT_RE =
+  /(?:廉价)?[\u4e00-\u9fff]{1,10}(?:与|和)[\u4e00-\u9fff]{1,8}(?:混合的味道|味道和[\u4e00-\u9fff]{1,8}的味道)/gu;
 
 /**
  * Soft anti-revert detector (NEVER hard-rejects): checks whether newly edited paragraphs
@@ -733,15 +763,48 @@ export function detectAiOriginalRevert(params: {
     if (found) revertedParagraphs.push(pNum);
   }
 
-  if (!revertedParagraphs.length) {
-    return { revertedParagraphs: [], warnings: [] };
+  const curBlocks = parseParagraphs(currentContent);
+  const decorativeReverts: DecorativeRevertHit[] = [];
+  for (const pNum of touchedParagraphs) {
+    const curPara = curBlocks[pNum - 1]?.text ?? '';
+    const nextPara = nextBlocks[pNum - 1]?.text ?? '';
+    if (!nextPara) continue;
+    const hitSet = new Set<string>();
+    for (const phrase of DECORATIVE_AI_REVERT_PHRASES) {
+      if (preEngineContent.includes(phrase) && !curPara.includes(phrase) && nextPara.includes(phrase)) {
+        hitSet.add(phrase);
+      }
+    }
+    for (const m of nextPara.matchAll(COMPOUND_SMELL_REVERT_RE)) {
+      const phrase = m[0];
+      if (preEngineContent.includes(phrase) && !curPara.includes(phrase)) {
+        hitSet.add(phrase);
+      }
+    }
+    if (hitSet.size > 0) {
+      decorativeReverts.push({ paragraph: pNum, phrases: [...hitSet] });
+    }
   }
-  const list = revertedParagraphs.map((n) => `第${n}段`).join('、');
+
+  const warnings: string[] = [];
+  if (revertedParagraphs.length) {
+    const list = revertedParagraphs.map((n) => `第${n}段`).join('、');
+    warnings.push(
+      `软提醒：${list} 引入了与引擎改写前原稿连续一致的片段（可能带回高 AI 味）。若属于缺失整句事实/因果的大修，建议紧接着仅对这 ${revertedParagraphs.length} 个已修对事实的段落调用 1 次 run_inkwash_patch 洗回全绿（将自动附带 source_reference 保真锁死）。`,
+    );
+  }
+  if (decorativeReverts.length) {
+    const desc = decorativeReverts
+      .map((item) => `第${item.paragraph}段[${item.phrases.join('、')}]`)
+      .join('；');
+    warnings.push(
+      `装饰套话回填拦截提醒：检测到将引擎已洗淡的原稿 L3 装饰/微动作套话填回（${desc}）。请仅补回 L1 硬事实（数字/专名/动作因果），勿还原 AI 装饰词。`,
+    );
+  }
   return {
     revertedParagraphs,
-    warnings: [
-      `软提醒：${list} 引入了与引擎改写前原稿连续一致的片段（可能带回高 AI 味）。若属于缺失整句事实/因果的大修，建议紧接着仅对这 ${revertedParagraphs.length} 个已修对事实的段落调用 1 次 run_inkwash_patch 洗回全绿（将自动附带 source_reference 保真锁死）。`,
-    ],
+    warnings,
+    ...(decorativeReverts.length ? { decorativeReverts } : {}),
   };
 }
 
