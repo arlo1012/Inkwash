@@ -55,10 +55,27 @@
   flex-shrink: 0;
 }
 
+.inkwash-landing-brand-logo {
+  border-radius: 6px;
+  display: block;
+  flex-shrink: 0;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+}
+
 .inkwash-landing-brand-title {
   font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.inkwash-landing-brand-sub {
+  font-family: var(--landing-serif);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  padding-left: 6px;
+  border-left: 1px solid color-mix(in srgb, var(--color-border) 82%, transparent);
   line-height: 1;
 }
 
@@ -162,7 +179,7 @@
  * ============================================================================ */
 .inkwash-landing-hero {
   position: relative;
-  padding-block: 76px 64px;
+  padding-block: 56px 52px;
   background:
     radial-gradient(
       900px 380px at 50% -60px,
@@ -327,11 +344,22 @@
 .inkwash-landing-genre-tabs {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: inline proximity;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.inkwash-landing-genre-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .inkwash-landing-genre-tab {
+  position: relative;
+  flex: none;
+  scroll-snap-align: start;
   appearance: none;
   border: 1px solid transparent;
   background: transparent;
@@ -339,13 +367,13 @@
   font: inherit;
   font-size: 14px;
   font-weight: 500;
-  padding: 6px 14px;
+  padding: 7px 14px;
   border-radius: 8px;
   cursor: pointer;
+  white-space: nowrap;
   transition:
     background-color 140ms ease,
-    color 140ms ease,
-    border-color 140ms ease;
+    color 140ms ease;
 }
 
 .inkwash-landing-genre-tab:hover {
@@ -353,11 +381,29 @@
   background-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
 }
 
-.inkwash-landing-genre-tab[data-active='true'] {
+.inkwash-landing-genre-tab[aria-selected='true'] {
   color: var(--color-text-primary);
-  font-weight: 600;
   background-color: var(--color-background-surface);
-  border-color: var(--color-border-emphasized);
+  border-color: color-mix(in srgb, var(--color-border-emphasized) 78%, transparent);
+}
+
+.inkwash-landing-genre-tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 10px 0;
+  border-block-end: 2px solid var(--landing-seal);
+}
+
+.inkwash-landing-tabpanel:focus-visible,
+.inkwash-landing-access-body:focus-visible {
+  outline: 2px solid var(--landing-seal);
+  outline-offset: -2px;
+}
+
+.inkwash-landing-access-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .inkwash-landing-diff-metrics {
@@ -543,6 +589,15 @@
   color: var(--landing-crimson);
   background-color: color-mix(in srgb, var(--landing-crimson) 9%, transparent);
   border: 1px solid color-mix(in srgb, var(--landing-crimson) 24%, transparent);
+}
+
+.inkwash-landing-fact-chip {
+  font-size: 13px;
+  padding: 2px 9px;
+  border-radius: 6px;
+  color: var(--landing-jade);
+  background-color: color-mix(in srgb, var(--landing-jade) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--landing-jade) 26%, transparent);
 }
 
 .inkwash-landing-editorial-note {

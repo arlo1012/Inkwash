@@ -1,4 +1,4 @@
-import { useMemo, useState, type ComponentType, type SVGProps } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ComponentType, type SVGProps } from 'react';
 import {
   ArrowRightIcon,
   ArrowTopRightOnSquareIcon,
@@ -13,9 +13,11 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Token } from '@astryxdesign/core/Token';
 import type { GatewayCapabilities } from '@inkwash/core';
 import {
+  ACCESS_MODES,
   ARCHITECTURE_MODULES,
   ENGINE_STAGES,
   LANDING_DIFF_EXAMPLES,
+  type AccessModeInfo,
   type LandingDiffExample,
 } from './showcaseData';
 import './LandingPage.css';
@@ -62,6 +64,24 @@ function formatDropPct(example: LandingDiffExample): string {
   return `-${drop}%`;
 }
 
+function useSystemPrefersDark(): boolean {
+  const [prefersDark, setPrefersDark] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setPrefersDark(e.matches);
+    setPrefersDark(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  return prefersDark;
+}
+
 export function LandingPage({
   capabilities,
   themeMode,
@@ -72,17 +92,72 @@ export function LandingPage({
 }: LandingPageProps) {
   const [selectedExampleId, setSelectedExampleId] = useState<string>(LANDING_DIFF_EXAMPLES[0].id);
   const [diffViewMode, setDiffViewMode] = useState<'inline' | 'split'>('inline');
+  const [selectedAccessId, setSelectedAccessId] = useState<AccessModeInfo['id']>('web');
+  const systemPrefersDark = useSystemPrefersDark();
+  const tabIdPrefix = useId();
+  const genreTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const accessTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const isAuthenticated = Boolean(capabilities.user);
   const allowRegistration = resolveAllowRegistration(capabilities);
   const gitRepoUrl = useMemo(() => resolveGitRepoUrl(), []);
   const activeExample =
     LANDING_DIFF_EXAMPLES.find((item) => item.id === selectedExampleId) ?? LANDING_DIFF_EXAMPLES[0];
+  const activeAccess =
+    ACCESS_MODES.find((item) => item.id === selectedAccessId) ?? ACCESS_MODES[0]!;
 
-  const isDark = themeMode === 'dark';
+  // Follow modern-web-guidance `dark-mode-toggle`: resolve rendered scheme and revert to `system`
+  // when toggling back to match the OS preference instead of silently pinning it.
+  const effectiveIsDark = themeMode === 'system' ? systemPrefersDark : themeMode === 'dark';
   const toggleTheme = () => {
-    onChangeThemeMode(isDark ? 'light' : 'dark');
+    const target: 'light' | 'dark' = effectiveIsDark ? 'light' : 'dark';
+    const systemScheme: 'light' | 'dark' = systemPrefersDark ? 'dark' : 'light';
+    onChangeThemeMode(target === systemScheme ? 'system' : target);
   };
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+    if (meta) {
+      meta.content = themeMode === 'system' ? 'light dark' : themeMode;
+    }
+  }, [themeMode]);
+
+  const handleTabKeyDown = (
+    e: React.KeyboardEvent,
+    index: number,
+    count: number,
+    onSelect: (nextIdx: number) => void,
+    refs: React.MutableRefObject<Array<HTMLButtonElement | null>>,
+  ) => {
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (index + 1) % count;
+    else if (e.key === 'ArrowLeft') nextIdx = (index - 1 + count) % count;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = count - 1;
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      onSelect(nextIdx);
+      const target = refs.current[nextIdx];
+      target?.focus();
+      target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  };
+
+  const brandMark = (
+    <>
+      <img
+        src="/favicon.svg"
+        alt=""
+        aria-hidden="true"
+        width={24}
+        height={24}
+        className="inkwash-landing-brand-logo"
+      />
+      <span className="inkwash-landing-brand-title">Inkwash</span>
+      <span className="inkwash-landing-brand-sub">洗墨</span>
+    </>
+  );
 
   return (
     <div className="inkwash-landing-root">
@@ -96,11 +171,11 @@ export function LandingPage({
               aria-label="返回 Inkwash 工作台"
               onClick={onEnterWorkbench}
             >
-              <span className="inkwash-landing-brand-title">Inkwash</span>
+              {brandMark}
             </button>
           ) : (
-            <a href="#top" className="inkwash-landing-brand" aria-label="Inkwash 首页">
-              <span className="inkwash-landing-brand-title">Inkwash</span>
+            <a href="#top" className="inkwash-landing-brand" aria-label="Inkwash 洗墨首页">
+              {brandMark}
             </a>
           )}
 
@@ -109,10 +184,10 @@ export function LandingPage({
               效果对比
             </a>
             <a href="#engine" className="inkwash-landing-nav-link">
-              核心引擎
+              三阶工作流
             </a>
             <a href="#architecture" className="inkwash-landing-nav-link">
-              开源架构
+              接入与开源
             </a>
             <a
               href={gitRepoUrl}
@@ -121,17 +196,17 @@ export function LandingPage({
               className="inkwash-landing-nav-link"
             >
               <GitHubMark width={15} height={15} />
-              <span>Git 仓库</span>
+              <span>GitHub</span>
             </a>
           </nav>
 
           <div className="inkwash-landing-header-actions">
             <IconButton
-              label={isDark ? '切换浅色外观' : '切换深色外观'}
-              tooltip={isDark ? '切换浅色外观' : '切换深色外观'}
+              label={effectiveIsDark ? '切换浅色外观' : '切换深色外观'}
+              tooltip={effectiveIsDark ? '切换浅色外观' : '切换深色外观'}
               size="sm"
               variant="ghost"
-              icon={<Icon icon={isDark ? SunIcon : MoonIcon} size="sm" />}
+              icon={<Icon icon={effectiveIsDark ? SunIcon : MoonIcon} size="sm" />}
               onClick={toggleTheme}
             />
             {isAuthenticated && onEnterWorkbench ? (
@@ -155,15 +230,13 @@ export function LandingPage({
             <div className="inkwash-landing-hero-inner">
               <div className="inkwash-landing-hero-pill">
                 <span className="inkwash-landing-eyebrow-dot" aria-hidden="true" />
-                <span>中文小说去 AI 味诊断、局部精修与保真审计工作台</span>
+                <span>中文小说去 AI 味体检 · 三阶精修 · 句级保真审计</span>
               </div>
 
               <h1 className="inkwash-landing-hero-title">洗去机械痕迹，保留叙事本真</h1>
 
               <p className="inkwash-landing-hero-subtitle">
-                面向中文网文与长篇创作的双引擎精修工作台。先以滑窗模型定位高频 AI
-                套话与异常句段，再做上下文感知的局部外科式润色，并以字符级 Diff
-                与版本历史全程审计保真度——不改人设，不丢情节。
+                专为中文网文与长篇创作打造的去异精修工作台。先以滑窗与物理指纹精准定位问题段落，再按需执行定点精修、区段整洗或整章重构，全程锁死人名、数字、因果与绿段——不改人设，不丢情节。
               </p>
 
               <div className="inkwash-landing-hero-cta">
@@ -178,13 +251,17 @@ export function LandingPage({
                 ) : (
                   <>
                     <Button
-                      label="立即登录进入工作台"
+                      label={capabilities.authRequired ? '立即登录进入工作台' : '立即进入工作台'}
                       variant="primary"
                       size="lg"
                       icon={<Icon icon={ArrowRightIcon} size="sm" />}
-                      onClick={onOpenLogin}
+                      onClick={
+                        capabilities.authRequired || !onEnterWorkbench
+                          ? onOpenLogin
+                          : onEnterWorkbench
+                      }
                     />
-                    {allowRegistration && (
+                    {allowRegistration && capabilities.authRequired && (
                       <Button
                         label="免费注册账号"
                         variant="secondary"
@@ -194,15 +271,9 @@ export function LandingPage({
                     )}
                   </>
                 )}
-                <a
-                  href={gitRepoUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inkwash-landing-git-link"
-                >
-                  <GitHubMark width={16} height={16} />
-                  <span>查看 Git 仓库</span>
-                  <Icon icon={ArrowTopRightOnSquareIcon} size="sm" />
+                <a href="#diff-showcase" className="inkwash-landing-git-link">
+                  <span>查看真实对比样例</span>
+                  <Icon icon={ArrowRightIcon} size="sm" />
                 </a>
               </div>
 
@@ -213,13 +284,9 @@ export function LandingPage({
                 </div>
               )}
 
-              {!isAuthenticated && onEnterWorkbench && (
+              {!isAuthenticated && capabilities.authRequired && onEnterWorkbench && (
                 <Button
-                  label={
-                    capabilities.authRequired
-                      ? '直接进入工作台（执行检测与精修需登录）'
-                      : '当前为免登录模式，直接进入本地工作台'
-                  }
+                  label="先预览本地工作台（发起云端检测与精修需登录）"
                   variant="ghost"
                   size="sm"
                   onClick={onEnterWorkbench}
@@ -228,24 +295,21 @@ export function LandingPage({
 
               <div className="inkwash-landing-hero-facts">
                 <div className="inkwash-landing-fact-card">
-                  <span className="inkwash-landing-fact-kicker">登录后进入专属工作台</span>
+                  <span className="inkwash-landing-fact-kicker">三阶闭环，绿段逐字不动</span>
                   <span className="inkwash-landing-fact-desc">
-                    支持 OAuth
-                    第三方账号与自用口令门禁，登录后即可开启云端检测额度与完整精修工作区。
+                    孤立红窗定点修、连续红区无缝整洗、大面积高异味整章重构，自然绿段默认锁定保护。
                   </span>
                 </div>
                 <div className="inkwash-landing-fact-card">
-                  <span className="inkwash-landing-fact-kicker">本地优先与密钥零上传</span>
+                  <span className="inkwash-landing-fact-kicker">句级保真核验，硬伤秒回退</span>
                   <span className="inkwash-landing-fact-desc">
-                    小说草稿、历史版本与自定义对话模型 API Key
-                    均保存在本机浏览器，不向服务端明文留存。
+                    自动锁定专名、数字、时间、极性与说话人，搭配字符级 Diff 与本地版本树，按段一键复原。
                   </span>
                 </div>
                 <div className="inkwash-landing-fact-card">
-                  <span className="inkwash-landing-fact-kicker">可插拔开源架构</span>
+                  <span className="inkwash-landing-fact-kicker">本地优先 · Web 与 Agent 双端打通</span>
                   <span className="inkwash-landing-fact-desc">
-                    前后端与协议层全量开源，支持 Docker Compose 一键自部署，并可对接任意 OpenAI
-                    兼容模型。
+                    草稿与自定义模型 Key 仅存本机浏览器；内置独立 CLI 与 Agent Skill，支持主流代理直接调用。
                   </span>
                 </div>
               </div>
@@ -259,13 +323,12 @@ export function LandingPage({
             <div className="inkwash-landing-section-head">
               <span className="inkwash-landing-eyebrow">
                 <span className="inkwash-landing-eyebrow-dot" aria-hidden="true" />
-                <span>真实改写样例 · 效果对比</span>
+                <span>去味与保真对照 · 效果预览</span>
               </span>
-              <h2 className="inkwash-landing-section-title">每一处润色，清晰可见</h2>
+              <h2 className="inkwash-landing-section-title">打散 AI 骨架，守住全部硬事实</h2>
               <p className="inkwash-landing-section-desc">
-                切换不同题材样例与视图模式，直观查看 Inkwash
-                如何剔除“空气凝固”“不易察觉的弧度”“瞳孔猛缩”等高频 AI 套话，同时维持 95%+
-                剧情与台词保真度。
+                切换不同题材与对照视图，直观查看 Inkwash
+                如何清掉长定语、播报腔与模板化心理描写，同时完整保留时间、金额、编号、人物口吻与否定极性。
               </p>
             </div>
 
@@ -276,17 +339,31 @@ export function LandingPage({
                   role="tablist"
                   aria-label="小说题材样例"
                 >
-                  {LANDING_DIFF_EXAMPLES.map((item) => {
+                  {LANDING_DIFF_EXAMPLES.map((item, idx) => {
                     const isActive = item.id === activeExample.id;
+                    const tabId = `${tabIdPrefix}-genre-${item.id}`;
                     return (
                       <button
                         key={item.id}
+                        ref={(el) => {
+                          genreTabRefs.current[idx] = el;
+                        }}
+                        id={tabId}
                         type="button"
                         role="tab"
                         aria-selected={isActive}
-                        data-active={isActive}
+                        tabIndex={isActive ? 0 : -1}
                         className="inkwash-landing-genre-tab"
                         onClick={() => setSelectedExampleId(item.id)}
+                        onKeyDown={(e) =>
+                          handleTabKeyDown(
+                            e,
+                            idx,
+                            LANDING_DIFF_EXAMPLES.length,
+                            (nextIdx) => setSelectedExampleId(LANDING_DIFF_EXAMPLES[nextIdx]!.id),
+                            genreTabRefs,
+                          )
+                        }
                       >
                         {item.genre}
                       </button>
@@ -309,129 +386,146 @@ export function LandingPage({
                 </SegmentedControl>
               </div>
 
-              <div className="inkwash-landing-diff-metrics">
-                <div className="inkwash-landing-diff-meta-title">
-                  <span className="inkwash-landing-diff-title">{activeExample.title}</span>
-                  <span className="inkwash-landing-diff-chapter">{activeExample.chapterHint}</span>
-                </div>
-
-                <div className="inkwash-landing-score-group">
-                  <div className="inkwash-landing-score-pill">
-                    <span>AI 特征分</span>
-                    <span className="inkwash-mono inkwash-landing-score-before">
-                      {activeExample.beforeAiScore.toFixed(2)}
-                    </span>
-                    <span aria-hidden="true">→</span>
-                    <span className="inkwash-mono inkwash-landing-score-after">
-                      {activeExample.afterAiScore.toFixed(2)}
-                    </span>
-                    <span className="inkwash-mono inkwash-landing-score-drop">
-                      {formatDropPct(activeExample)}
+              <div
+                role="tabpanel"
+                aria-labelledby={`${tabIdPrefix}-genre-${activeExample.id}`}
+                tabIndex={0}
+                className="inkwash-landing-tabpanel"
+              >
+                <div className="inkwash-landing-diff-metrics">
+                  <div className="inkwash-landing-diff-meta-title">
+                    <span className="inkwash-landing-diff-title">{activeExample.title}</span>
+                    <span className="inkwash-landing-diff-chapter">
+                      {activeExample.chapterHint}
                     </span>
                   </div>
-                  <div className="inkwash-landing-score-pill">
-                    <span>情节保真度</span>
-                    <span className="inkwash-mono inkwash-landing-score-after">
-                      {activeExample.fidelityPct.toFixed(1)}%
-                    </span>
+
+                  <div className="inkwash-landing-score-group">
+                    <div className="inkwash-landing-score-pill">
+                      <span>AI 特征分</span>
+                      <span className="inkwash-mono inkwash-landing-score-before">
+                        {activeExample.beforeAiScore.toFixed(2)}
+                      </span>
+                      <span aria-hidden="true">→</span>
+                      <span className="inkwash-mono inkwash-landing-score-after">
+                        {activeExample.afterAiScore.toFixed(2)}
+                      </span>
+                      <span className="inkwash-mono inkwash-landing-score-drop">
+                        {formatDropPct(activeExample)}
+                      </span>
+                    </div>
+                    <div className="inkwash-landing-score-pill">
+                      <span>事实保真度</span>
+                      <span className="inkwash-mono inkwash-landing-score-after">
+                        {activeExample.fidelityPct.toFixed(1)}%
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="inkwash-landing-diff-body">
-                {diffViewMode === 'inline' ? (
-                  <div className="inkwash-landing-inline-prose" aria-label="行内字符差异预览">
-                    {activeExample.inlineParagraphs.map((segments, paraIdx) => (
-                      <p key={`${activeExample.id}-inline-${paraIdx}`}>
-                        {segments.map((seg, segIdx) => {
-                          if (seg.type === 'del') {
-                            return (
-                              <del key={segIdx} className="inkwash-landing-del">
-                                {seg.text}
-                              </del>
-                            );
-                          }
-                          if (seg.type === 'ins') {
-                            return (
-                              <ins key={segIdx} className="inkwash-landing-ins">
-                                {seg.text}
-                              </ins>
-                            );
-                          }
-                          return <span key={segIdx}>{seg.text}</span>;
-                        })}
-                      </p>
+                <div className="inkwash-landing-diff-body">
+                  {diffViewMode === 'inline' ? (
+                    <div className="inkwash-landing-inline-prose" aria-label="行内字符差异预览">
+                      {activeExample.inlineParagraphs.map((segments, paraIdx) => (
+                        <p key={`${activeExample.id}-inline-${paraIdx}`}>
+                          {segments.map((seg, segIdx) => {
+                            if (seg.type === 'del') {
+                              return (
+                                <del key={segIdx} className="inkwash-landing-del">
+                                  {seg.text}
+                                </del>
+                              );
+                            }
+                            if (seg.type === 'ins') {
+                              return (
+                                <ins key={segIdx} className="inkwash-landing-ins">
+                                  {seg.text}
+                                </ins>
+                              );
+                            }
+                            return <span key={segIdx}>{seg.text}</span>;
+                          })}
+                        </p>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="inkwash-landing-split-grid" aria-label="改写前后并排对比">
+                      <div className="inkwash-landing-split-col" data-side="before">
+                        <div className="inkwash-landing-split-head">
+                          <span>润色前 · 原始草稿</span>
+                          <Token
+                            size="sm"
+                            color="red"
+                            label={`AI 分 ${activeExample.beforeAiScore.toFixed(2)}`}
+                          />
+                        </div>
+                        <div className="inkwash-landing-split-prose">
+                          {activeExample.beforeParagraphs.map((text, idx) => (
+                            <p key={`${activeExample.id}-before-${idx}`}>{text}</p>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="inkwash-landing-split-col" data-side="after">
+                        <div className="inkwash-landing-split-head">
+                          <span>润色后 · Inkwash 精修</span>
+                          <Token
+                            size="sm"
+                            color="green"
+                            label={`AI 分 ${activeExample.afterAiScore.toFixed(2)}`}
+                          />
+                        </div>
+                        <div className="inkwash-landing-split-prose">
+                          {activeExample.afterParagraphs.map((text, idx) => (
+                            <p key={`${activeExample.id}-after-${idx}`}>{text}</p>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="inkwash-landing-diff-footer">
+                  <div className="inkwash-landing-patterns-row">
+                    <span className="inkwash-landing-pattern-label">已剔除结构特征：</span>
+                    {activeExample.removedPatterns.map((pattern) => (
+                      <span key={pattern} className="inkwash-landing-pattern-chip">
+                        {pattern}
+                      </span>
                     ))}
                   </div>
-                ) : (
-                  <div className="inkwash-landing-split-grid" aria-label="改写前后并排对比">
-                    <div className="inkwash-landing-split-col" data-side="before">
-                      <div className="inkwash-landing-split-head">
-                        <span>润色前 · 原始草稿</span>
-                        <Token
-                          size="sm"
-                          color="red"
-                          label={`AI 分 ${activeExample.beforeAiScore.toFixed(2)}`}
-                        />
-                      </div>
-                      <div className="inkwash-landing-split-prose">
-                        {activeExample.beforeParagraphs.map((text, idx) => (
-                          <p key={`${activeExample.id}-before-${idx}`}>{text}</p>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="inkwash-landing-split-col" data-side="after">
-                      <div className="inkwash-landing-split-head">
-                        <span>润色后 · Inkwash 精修</span>
-                        <Token
-                          size="sm"
-                          color="green"
-                          label={`AI 分 ${activeExample.afterAiScore.toFixed(2)}`}
-                        />
-                      </div>
-                      <div className="inkwash-landing-split-prose">
-                        {activeExample.afterParagraphs.map((text, idx) => (
-                          <p key={`${activeExample.id}-after-${idx}`}>{text}</p>
-                        ))}
-                      </div>
-                    </div>
+                  <div className="inkwash-landing-patterns-row">
+                    <span className="inkwash-landing-pattern-label">已锁定硬事实：</span>
+                    {activeExample.preservedFacts.map((fact) => (
+                      <span key={fact} className="inkwash-landing-fact-chip">
+                        {fact}
+                      </span>
+                    ))}
                   </div>
-                )}
-              </div>
-
-              <div className="inkwash-landing-diff-footer">
-                <div className="inkwash-landing-patterns-row">
-                  <span className="inkwash-landing-pattern-label">已清除高频套话：</span>
-                  {activeExample.removedPatterns.map((pattern) => (
-                    <span key={pattern} className="inkwash-landing-pattern-chip">
-                      {pattern}
-                    </span>
-                  ))}
+                  <p className="inkwash-landing-editorial-note">
+                    <strong>精修要点：</strong>
+                    {activeExample.editorialNote}
+                  </p>
                 </div>
-                <p className="inkwash-landing-editorial-note">
-                  <strong>精修要点：</strong>
-                  {activeExample.editorialNote}
-                </p>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Dual-Engine Workflow Section */}
+        {/* Three-Tier Workflow Section */}
         <section id="engine" className="inkwash-landing-section">
           <div className="inkwash-landing-container">
             <div className="inkwash-landing-section-head">
               <span className="inkwash-landing-eyebrow">
                 <span className="inkwash-landing-eyebrow-dot" aria-hidden="true" />
-                <span>模型与工作流 · 双引擎协同</span>
+                <span>三阶工作流 · 透明可控闭环</span>
               </span>
               <h2 className="inkwash-landing-section-title">
-                先诊断定位，再局部精修，最后保真审计
+                先体检定位，再分阶精修，最后保真审计
               </h2>
               <p className="inkwash-landing-section-desc">
-                不同于黑盒式的整章重写工具，Inkwash
-                将检测、局部精修与差异审计拆分为透明可控的三步闭环，让作者始终握有终稿决定权。
+                不同于黑盒式的一键重写，Inkwash
+                把体检、三阶去味引擎与外部审校助手拆分为透明闭环，作者始终握有每一段的终稿决定权。
               </p>
             </div>
 
@@ -455,18 +549,20 @@ export function LandingPage({
           </div>
         </section>
 
-        {/* Open-Source Architecture Section */}
+        {/* Access & Open-Source Architecture Section */}
         <section id="architecture" className="inkwash-landing-section inkwash-landing-section-alt">
           <div className="inkwash-landing-container">
             <div className="inkwash-landing-section-head">
               <span className="inkwash-landing-eyebrow">
                 <span className="inkwash-landing-eyebrow-dot" aria-hidden="true" />
-                <span>开源架构 · 清晰可自托管</span>
+                <span>多端接入 · 开源可自托管</span>
               </span>
-              <h2 className="inkwash-landing-section-title">轻量 Monorepo，一套代码即刻部署</h2>
+              <h2 className="inkwash-landing-section-title">
+                浏览器、CLI 技能与私有部署，一套架构全打通
+              </h2>
               <p className="inkwash-landing-section-desc">
-                采用 Web
-                工作台、鉴权配额网关与共享协议层三段式解耦结构，既可单人本地运行，也可团队部署并按需开启注册门禁与积分管理。
+                全栈 TypeScript Monorepo，核心协议与保真雷达单一事实源复用——写手可直接在浏览器使用，开发者与
+                Agent 可经 CLI 技能包自动化集成，也可按需自托管团队网关。
               </p>
             </div>
 
@@ -485,20 +581,64 @@ export function LandingPage({
               </div>
 
               <div className="inkwash-landing-repo-panel">
-                <div>
-                  <h3 className="inkwash-landing-engine-title">快速启动与开源仓库</h3>
-                  <p className="inkwash-landing-engine-desc" style={{ marginTop: 6 }}>
-                    克隆仓库后配置环境变量，即可通过 Docker Compose 或 pnpm
-                    在本地拉起完整工作台与网关服务。
-                  </p>
+                <div
+                  className="inkwash-landing-genre-tabs"
+                  role="tablist"
+                  aria-label="使用与接入方式"
+                >
+                  {ACCESS_MODES.map((mode, idx) => {
+                    const isActive = mode.id === activeAccess.id;
+                    const tabId = `${tabIdPrefix}-access-${mode.id}`;
+                    return (
+                      <button
+                        key={mode.id}
+                        ref={(el) => {
+                          accessTabRefs.current[idx] = el;
+                        }}
+                        id={tabId}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        tabIndex={isActive ? 0 : -1}
+                        className="inkwash-landing-genre-tab"
+                        onClick={() => setSelectedAccessId(mode.id)}
+                        onKeyDown={(e) =>
+                          handleTabKeyDown(
+                            e,
+                            idx,
+                            ACCESS_MODES.length,
+                            (nextIdx) => setSelectedAccessId(ACCESS_MODES[nextIdx]!.id),
+                            accessTabRefs,
+                          )
+                        }
+                      >
+                        {mode.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
-                <pre className="inkwash-landing-code-block">
-                  <code>{`git clone ${gitRepoUrl}.git
-cd Inkwash
-cp .env.example .env
-docker compose up -d --build`}</code>
-                </pre>
+                <div
+                  role="tabpanel"
+                  aria-labelledby={`${tabIdPrefix}-access-${activeAccess.id}`}
+                  tabIndex={0}
+                  className="inkwash-landing-access-body"
+                >
+                  <div>
+                    <h3 className="inkwash-landing-engine-title">{activeAccess.title}</h3>
+                    <p className="inkwash-landing-engine-desc" style={{ marginTop: 6 }}>
+                      {activeAccess.description}
+                    </p>
+                  </div>
+
+                  <pre className="inkwash-landing-code-block">
+                    <code>
+                      {activeAccess.id === 'docker'
+                        ? activeAccess.code.replace(DEFAULT_GIT_REPO_URL, gitRepoUrl)
+                        : activeAccess.code}
+                    </code>
+                  </pre>
+                </div>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
                   <a
@@ -528,8 +668,8 @@ docker compose up -d --build`}</code>
           <div className="inkwash-landing-container">
             <div className="inkwash-landing-cta-box">
               <h2 className="inkwash-landing-section-title">准备好打磨你的下一章了吗？</h2>
-              <p className="inkwash-landing-section-desc" style={{ maxWidth: 520 }}>
-                进入 Inkwash 工作台，导入章节或粘贴草稿，立即体验句段诊断、局部洗味与双栏保真对比。
+              <p className="inkwash-landing-section-desc" style={{ maxWidth: 540 }}>
+                进入 Inkwash 洗墨工作台，粘贴草稿或导入章节，立即体验句段体检、三阶去味与字符级保真对照。
               </p>
               <div className="inkwash-landing-hero-cta">
                 {isAuthenticated && onEnterWorkbench ? (
@@ -542,12 +682,16 @@ docker compose up -d --build`}</code>
                 ) : (
                   <>
                     <Button
-                      label="登录进入工作台"
+                      label={capabilities.authRequired ? '登录进入工作台' : '进入工作台'}
                       variant="primary"
                       size="lg"
-                      onClick={onOpenLogin}
+                      onClick={
+                        capabilities.authRequired || !onEnterWorkbench
+                          ? onOpenLogin
+                          : onEnterWorkbench
+                      }
                     />
-                    {allowRegistration && (
+                    {allowRegistration && capabilities.authRequired && (
                       <Button
                         label="注册新账号"
                         variant="secondary"
@@ -566,7 +710,15 @@ docker compose up -d --build`}</code>
       <footer className="inkwash-landing-footer">
         <div className="inkwash-landing-footer-inner">
           <div className="inkwash-landing-brand">
-            <span>Inkwash · 中文小说去 AI 味精修工作台</span>
+            <img
+              src="/favicon.svg"
+              alt=""
+              aria-hidden="true"
+              width={20}
+              height={20}
+              className="inkwash-landing-brand-logo"
+            />
+            <span>Inkwash 洗墨 · 中文小说去 AI 味精修工作台</span>
           </div>
           <a
             href={gitRepoUrl}
@@ -575,7 +727,7 @@ docker compose up -d --build`}</code>
             className="inkwash-landing-nav-link"
           >
             <GitHubMark width={15} height={15} />
-            <span>Git 开源仓库</span>
+            <span>GitHub 开源仓库</span>
           </a>
         </div>
       </footer>
