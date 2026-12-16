@@ -8,6 +8,7 @@ import {
   WrenchScrewdriverIcon,
 } from '@heroicons/react/24/outline';
 import { Button } from '@astryxdesign/core/Button';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Slider } from '@astryxdesign/core/Slider';
 import { VStack } from '@astryxdesign/core/VStack';
@@ -99,7 +100,7 @@ export function ThresholdsPanel({ policy, onChangePolicy }: ThresholdsPanelProps
         <SettingsRow
           icon={AdjustmentsHorizontalIcon}
           title="整章改写分块字数"
-          description="整章精修第一轮的单块目标字数（400～2200 字，推荐 750 字；过大易浅抄或缩水）。"
+          description="整章精修第一轮的单块目标字数（400～2200 字，推荐 650 字；过大易浅抄或缩水）。"
           control={
             <div style={{ width: 190 }}>
               <Slider
@@ -196,9 +197,52 @@ export function ThresholdsPanel({ policy, onChangePolicy }: ThresholdsPanelProps
         />
 
         <SettingsRow
+          icon={ShieldExclamationIcon}
+          title="改写保真策略"
+          description="保真优先完整保留全部段落与细节；重构减脂仅锁核心事实，允许大删冗余空镜与废话。"
+          control={
+            <SegmentedControl
+              label="改写保真策略"
+              size="sm"
+              value={policy.fidelityMode ?? 'preserve'}
+              onChange={(v) => {
+                if (v === 'preserve' || v === 'reconstruct') {
+                  onChangePolicy({ ...policy, fidelityMode: v });
+                }
+              }}
+            >
+              <SegmentedControlItem value="preserve" label="保真优先" />
+              <SegmentedControlItem value="reconstruct" label="重构减脂" />
+            </SegmentedControl>
+          }
+        />
+
+        <SettingsRow
+          icon={ShieldExclamationIcon}
+          title="句级事实门禁"
+          description="滑窗精修择优时的句级杜撰拦截策略（推荐软拦截：拦截高置信杜撰且不误伤深改）。"
+          control={
+            <SegmentedControl
+              label="句级事实门禁"
+              size="sm"
+              value={policy.lora2GateMode ?? 'soft'}
+              onChange={(v) => {
+                if (v === 'soft' || v === 'hard' || v === 'audit_only') {
+                  onChangePolicy({ ...policy, lora2GateMode: v });
+                }
+              }}
+            >
+              <SegmentedControlItem value="soft" label="软拦截" />
+              <SegmentedControlItem value="hard" label="严拦截" />
+              <SegmentedControlItem value="audit_only" label="仅审计" />
+            </SegmentedControl>
+          }
+        />
+
+        <SettingsRow
           icon={ArrowPathIcon}
           title="重置为当前档位推荐参数"
-          description="将分块字数（750）、滑窗轮次（4 轮 × 4 选 1）、关闭预合段与阈值一键恢复到默认推荐值，保留当前处理模式与严格档位。"
+          description="将分块字数（650）、滑窗轮次（4 轮 × 4 选 1）、保真策略与关闭预合段一键恢复到默认推荐值，保留当前处理模式与严格档位。"
           control={
             <Button
               label="恢复推荐参数"

@@ -1,6 +1,7 @@
 import {
   alignScanResponse,
   attachScanToRevision,
+  classifyDraftCondition,
   computeRoutingRecommendation,
   getHeadRevision,
   type ScanReport,
@@ -48,6 +49,10 @@ export async function runScanAction(
       );
 
       const aligned = alignScanResponse(head.content, res.data);
+      const draftDiagnosis = classifyDraftCondition(head.content, {
+        segmentAiProb: aligned.summary.segmentAiProb,
+        windowMaxAiProb: aligned.summary.windowMaxAiProb,
+      });
       const routing = computeRoutingRecommendation({
         summary: aligned.summary,
         windows: aligned.windows,
@@ -55,6 +60,7 @@ export async function runScanAction(
         defectSummary: aligned.defectSummary,
         policy,
         attempt: options?.attempt ?? head.modeSnapshot?.attempt ?? 0,
+        draftDiagnosis,
       });
 
       const report: ScanReport = {

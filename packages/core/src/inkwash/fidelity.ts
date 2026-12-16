@@ -661,7 +661,7 @@ export function computeFidelityDiff(
     pushIssue(
       'model_fabricated',
       'hard',
-      `LoRA-2语义反转/杜撰预警（${modelFabIssues.length}处）：${modelFabIssues.slice(0, 5).map((i) => `${i.paragraph ? `[P${i.paragraph}]` : ''}「${i.sentence.slice(0, 36)}」`).join('、')}`,
+      `句级语义反转/杜撰预警（${modelFabIssues.length}处）：${modelFabIssues.slice(0, 5).map((i) => `${i.paragraph ? `[P${i.paragraph}]` : ''}「${i.sentence.slice(0, 36)}」`).join('、')}`,
       modelFabIssues[0]?.paragraph,
     );
   }
@@ -670,7 +670,7 @@ export function computeFidelityDiff(
     pushIssue(
       'model_altered',
       'warn',
-      `LoRA-2细节改动/遗漏提示（${modelAltIssues.length}处）：${modelAltIssues.slice(0, 4).map((i) => `${i.paragraph ? `[P${i.paragraph}]` : ''}「${i.sentence.slice(0, 32)}」`).join('、')}`,
+      `句级细节改动/遗漏提示（${modelAltIssues.length}处）：${modelAltIssues.slice(0, 4).map((i) => `${i.paragraph ? `[P${i.paragraph}]` : ''}「${i.sentence.slice(0, 32)}」`).join('、')}`,
       modelAltIssues[0]?.paragraph,
     );
   }

@@ -503,9 +503,9 @@ describe('paragraph selection and scope remapping across edits', () => {
         policy: defaultInkwashPolicy(),
       }),
     });
-    expect(feedback).toContain('观察哨兵(observe_only)');
+    expect(feedback).toContain('辅助观察哨兵(observe_only)');
     expect(feedback).toContain('假绿高危窗');
-    expect(feedback).toContain('[第1段] zq_v1=0.940 vs v2.2=0.020');
+    expect(feedback).toContain('[第1段] 辅助底线=0.940 / 主检测=0.020');
 
     const sysPrompt = buildAgentSystemPrompt({
       policy: defaultInkwashPolicy(),
@@ -516,6 +516,7 @@ describe('paragraph selection and scope remapping across edits', () => {
     });
     expect(sysPrompt).toContain('observe_only');
     expect(sysPrompt).toContain('假绿高危窗');
-    expect(sysPrompt).toContain('严禁把 `zq_v1` 当作刷分目标');
+    expect(sysPrompt).toContain('严禁把辅助底线哨兵当作刷分目标');
+    expect(sysPrompt).not.toMatch(/9B|4B|zq_v1|jev_v24|v2\.2|LoRA-2/);
   });
 });

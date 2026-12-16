@@ -296,7 +296,7 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
     expect(fid.scriptDialogueInjected?.after).toBe(2);
     expect(fid.modelFidelityIssues?.length).toBe(1);
     expect(fid.modelFidelityIssues?.[0]?.paragraph).toBe(1);
-    expect(fid.summaryLines.some((l) => l.includes('LoRA-2语义反转/杜撰预警'))).toBe(true);
+    expect(fid.summaryLines.some((l) => l.includes('句级语义反转/杜撰预警'))).toBe(true);
     expect(fid.summaryLines.some((l) => l.includes('Markdown粗体注入'))).toBe(true);
     expect(fid.summaryLines.some((l) => l.includes('剧本式对白注入'))).toBe(true);
 

@@ -1,6 +1,7 @@
 import {
   alignScanResponse,
   buildRewriteFeedbackNotes,
+  classifyDraftCondition,
   computeFidelityDiff,
   computeRoutingRecommendation,
   computeTextSimilarity,
@@ -96,6 +97,7 @@ export async function runRewriteAction(
       const lockedFacts = [
         ...new Set(knownEntities.map((e) => e.trim()).filter((e) => e.length >= 2 && e.length <= 16)),
       ].slice(0, 32);
+      const registerHint = classifyDraftCondition(targetText).coarseRegister.guidance;
       const jobState = await ctx.runWithWarmupRetry(
         () =>
           runAndPollInkwashRewriteJob(
@@ -112,6 +114,7 @@ export async function runRewriteAction(
               fidelity_mode: policy.fidelityMode ?? 'preserve',
               lora2_gate_mode: policy.lora2GateMode ?? 'soft',
               ...(lockedFacts.length ? { locked_facts: lockedFacts } : {}),
+              ...(registerHint ? { register_hint: registerHint } : {}),
               ...(options?.advisoryNotes?.trim()
                 ? { advisory_notes: options.advisoryNotes.trim().slice(0, 1200) }
                 : {}),

@@ -263,17 +263,17 @@ export function DiagnosticsDashboard({
         </div>
 
         {latestScan?.sentinelV25 && (latestScan.sentinelV25.zqV1 || latestScan.sentinelV25.jevV24) && (
-          <section className="inkwash-diag-card" aria-label="4B 观察哨兵">
+          <section className="inkwash-diag-card" aria-label="辅助观察哨兵">
             <div className="inkwash-diag-card-head">
               <div>
-                <Heading level={5}>4B 观察哨兵（仅预警，不驱动自动刷分）</Heading>
+                <Heading level={5}>辅助观察哨兵（仅预警，不驱动自动刷分）</Heading>
                 <Text type="supporting" color="secondary">
                   {latestScan.sentinelV25.zqV1
-                    ? `朱雀底线 zq_v1 绿率(<0.02/<0.50)：${(latestScan.sentinelV25.zqV1.passRateLt002 * 100).toFixed(1)}% / ${(latestScan.sentinelV25.zqV1.passRateLt050 * 100).toFixed(1)}%（峰值 ${latestScan.sentinelV25.zqV1.maxProb.toFixed(3)}）`
+                    ? `辅助底线哨兵绿率(<0.02/<0.50)：${(latestScan.sentinelV25.zqV1.passRateLt002 * 100).toFixed(1)}% / ${(latestScan.sentinelV25.zqV1.passRateLt050 * 100).toFixed(1)}%（峰值 ${latestScan.sentinelV25.zqV1.maxProb.toFixed(3)}）`
                     : ''}
                   {latestScan.sentinelV25.zqV1 && latestScan.sentinelV25.jevV24 ? ' · ' : ''}
                   {latestScan.sentinelV25.jevV24
-                    ? `上限哨兵 jev_v24(<0.50)：${(latestScan.sentinelV25.jevV24.passRateLt050 * 100).toFixed(1)}%（峰值 ${latestScan.sentinelV25.jevV24.maxProb.toFixed(3)}）`
+                    ? `辅助上限哨兵(<0.50)：${(latestScan.sentinelV25.jevV24.passRateLt050 * 100).toFixed(1)}%（峰值 ${latestScan.sentinelV25.jevV24.maxProb.toFixed(3)}）`
                     : ''}
                 </Text>
               </div>
@@ -298,7 +298,7 @@ export function DiagnosticsDashboard({
                           ? `第${fw.range.from}-${fw.range.to}段`
                           : `第${fw.range.from}段`
                         : `窗#${fw.index}`
-                    } · zq=${(fw.zqProb ?? 0).toFixed(2)} (v2.2=${fw.aiProb.toFixed(2)})`}
+                    } · 底线=${(fw.zqProb ?? 0).toFixed(2)} (主检=${fw.aiProb.toFixed(2)})`}
                   />
                 ))}
               </div>

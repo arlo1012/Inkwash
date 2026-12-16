@@ -57,22 +57,22 @@ export function formatScanFeedbackForAgent(report: ScanReport): string {
     const parts: string[] = [];
     if (s25.zqV1) {
       parts.push(
-        `朱雀底线 zq_v1 绿率(<0.02/<0.50) ${pct(s25.zqV1.passRateLt002)} / ${pct(s25.zqV1.passRateLt050)}（峰值 ${s25.zqV1.maxProb.toFixed(3)}）`,
+        `辅助底线哨兵绿率(<0.02/<0.50) ${pct(s25.zqV1.passRateLt002)} / ${pct(s25.zqV1.passRateLt050)}（峰值 ${s25.zqV1.maxProb.toFixed(3)}）`,
       );
     }
     if (s25.jevV24) {
       parts.push(
-        `上限哨兵 jev_v24(<0.50) ${pct(s25.jevV24.passRateLt050)}（峰值 ${s25.jevV24.maxProb.toFixed(3)}，仅 AI 头）`,
+        `辅助上限哨兵(<0.50) ${pct(s25.jevV24.passRateLt050)}（峰值 ${s25.jevV24.maxProb.toFixed(3)}）`,
       );
     }
-    lines.push(`- 观察哨兵(${s25.mode})：${parts.join('｜')}（仅参考预警，不驱动自动刷分）`);
+    lines.push(`- 辅助观察哨兵(${s25.mode})：${parts.join('｜')}（仅参考预警，不驱动自动刷分）`);
     if (s25.falseGreenWindows.length > 0) {
-      lines.push('【⚠️ 假绿高危窗（v2.2 放行但 zq_v1 ≥ 0.50，建议定点精修）】');
+      lines.push('【⚠️ 假绿高危窗（主检测放行但辅助底线 ≥ 0.50，建议定点核查）】');
       for (const fw of s25.falseGreenWindows.slice(0, 6)) {
         const loc = formatRangeTag(fw.range, `窗#${fw.index}`);
         const safePreview = sanitizePromptPreview(fw.preview, 120);
         lines.push(
-          `  · [${loc}] zq_v1=${(fw.zqProb ?? 0).toFixed(3)} vs v2.2=${fw.aiProb.toFixed(3)}：「${safePreview}」`,
+          `  · [${loc}] 辅助底线=${(fw.zqProb ?? 0).toFixed(3)} / 主检测=${fw.aiProb.toFixed(3)}：「${safePreview}」`,
         );
       }
     }
@@ -206,7 +206,7 @@ export function buildRewriteFeedbackNotes(params: {
     } else {
       for (const line of fidelityDiff.summaryLines) {
         if (
-          /引号结构破损|第一人称视角丢失|人称串位|新增粗口|方位极性翻转|肯定否定极性|段落粘连糊墙|专名\/人物消失|LoRA-2语义反转\/杜撰预警|Markdown粗体注入|剧本式对白注入/u.test(
+          /引号结构破损|第一人称视角丢失|人称串位|新增粗口|方位极性翻转|肯定否定极性|段落粘连糊墙|专名\/人物消失|(?:句级|LoRA-2)语义反转\/杜撰预警|Markdown粗体注入|剧本式对白注入/u.test(
             line,
           )
         ) {
