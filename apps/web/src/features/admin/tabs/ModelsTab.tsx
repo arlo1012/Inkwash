@@ -1,5 +1,11 @@
 import { useState } from 'react';
-import { PencilSquareIcon, PlusIcon, SignalIcon } from '@heroicons/react/24/outline';
+import { useNavigate } from 'react-router';
+import {
+  PencilSquareIcon,
+  PlusIcon,
+  ServerStackIcon,
+  SignalIcon,
+} from '@heroicons/react/24/outline';
 import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Button } from '@astryxdesign/core/Button';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
@@ -56,6 +62,7 @@ const HEALTH_LOCK_META: Record<
 };
 
 export function ModelsTab() {
+  const navigate = useNavigate();
   const showToast = useToast();
   const confirmDialog = useImperativeAlertDialog();
   const refreshToken = useAdminRefreshToken();
@@ -63,6 +70,7 @@ export function ModelsTab() {
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [showArchived, setShowArchived] = useState(false);
   const [testingModelId, setTestingModelId] = useState<string | null>(null);
   const [modelForm, setModelForm] = useState<ModelFormState | null>(null);
   const [savingModel, setSavingModel] = useState(false);
@@ -374,30 +382,64 @@ export function ModelsTab() {
     },
   ];
 
-  const pagedModels = paginateData(models, page, pageSize);
+  const archivedCount = models.filter((m) => !m.enabled && m.sortOrder >= 90).length;
+  const visibleModels = showArchived
+    ? models
+    : models.filter((m) => m.enabled || m.sortOrder < 90);
+  const pagedModels = paginateData(visibleModels, page, pageSize);
 
   return (
     <>
       <AdminTabHeader
         title="模型与调度"
-        description="配置多模型上游节点、鉴权密钥、并发限流、冷启动健康锁与 Token 扣费单价，保存即生效。"
+        description="配置网关可直接路由的上游推理节点、鉴权密钥、并发限流、冷启动健康锁与扣费单价，保存即生效。"
         action={
-          <Button
-            label="新增模型"
-            variant="primary"
-            size="sm"
-            icon={<Icon icon={PlusIcon} size="sm" />}
-            onClick={() => setModelForm(emptyModelForm())}
-          />
+          <HStack gap={2} vAlign="center">
+            {archivedCount > 0 && (
+              <Button
+                label={showArchived ? '隐藏历史归档' : `显示历史归档 (${archivedCount})`}
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setShowArchived((prev) => !prev);
+                  setPage(1);
+                }}
+              />
+            )}
+            <Button
+              label="新增模型"
+              variant="primary"
+              size="sm"
+              icon={<Icon icon={PlusIcon} size="sm" />}
+              onClick={() => setModelForm(emptyModelForm())}
+            />
+          </HStack>
         }
       />
 
+      <div className="inkwash-admin-status-strip">
+        <Text type="supporting" color="secondary">
+          需要脱离本地主机、临时借用 Colab A100 40GB 进行个人交互试写？Colab 实例仅监听回环、不接入公网网关路由，请在专属控制面一键启停。
+        </Text>
+        <Button
+          label="打开 Colab 算力控制台"
+          variant="secondary"
+          size="sm"
+          icon={<Icon icon={ServerStackIcon} size="sm" />}
+          onClick={() => void navigate('/admin/colab')}
+        />
+      </div>
+
       <DataTableFrame
-        footerSummary={`共 ${models.length.toLocaleString()} 个模型节点`}
+        footerSummary={
+          archivedCount > 0 && !showArchived
+            ? `当前展示 ${visibleModels.length} 个主力/备用节点（已折叠 ${archivedCount} 个历史归档）`
+            : `共 ${visibleModels.length.toLocaleString()} 个模型节点`
+        }
         pagination={{
           page,
           pageSize,
-          totalItems: models.length,
+          totalItems: visibleModels.length,
           pageSizeOptions: [10, 20, 50],
           onPageChange: setPage,
           onPageSizeChange: setPageSize,
