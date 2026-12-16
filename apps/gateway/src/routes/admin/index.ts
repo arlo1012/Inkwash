@@ -43,6 +43,7 @@ import {
 } from '../../security/middleware.js';
 import { encryptSecret } from '../../security/secret-box.js';
 import type { SensitiveWordCache } from '../../security/sensitive-words.js';
+import { registerAdminColabRoutes } from './colab.js';
 
 const PagedQuery = {
   limit: z.coerce.number().int().min(1).max(100).default(30),
@@ -394,4 +395,7 @@ export function registerAdminRoutes(
     const deleted = await repository.deleteEditTrace((req.params as { id: string }).id);
     return deleted ? { ok: true } : reply.code(404).send({ error: '改造记录不存在', code: 'NOT_FOUND' });
   });
+
+  // --- Colab Interactive Control Plane (host proxy, admin session only) ---
+  registerAdminColabRoutes(adminRoute);
 }

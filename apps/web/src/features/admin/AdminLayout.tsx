@@ -12,6 +12,7 @@ import {
   FunnelIcon,
   KeyIcon,
   MoonIcon,
+  ServerStackIcon,
   SunIcon,
   UsersIcon,
 } from '@heroicons/react/24/outline';
@@ -67,6 +68,7 @@ const ADMIN_NAV_ITEMS: ReadonlyArray<{
 }> = [
   { path: '/admin/overview', label: '概览统计', icon: ChartBarSquareIcon },
   { path: '/admin/models', label: '模型与调度', icon: CpuChipIcon },
+  { path: '/admin/colab', label: 'Colab 算力', icon: ServerStackIcon },
   { path: '/admin/users', label: '用户与积分', icon: UsersIcon },
   { path: '/admin/api-keys', label: 'API 密钥', icon: KeyIcon },
   { path: '/admin/logs', label: '调用日志', icon: DocumentTextIcon },

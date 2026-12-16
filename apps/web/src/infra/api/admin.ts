@@ -1,4 +1,5 @@
 import {
+  AdminColabStatusSchema,
   AdminModelConfigSchema,
   AdminModelHealthTestResultSchema,
   AdminOverviewSchema,
@@ -13,6 +14,9 @@ import {
   SensitiveWordPolicySchema,
   SensitiveWordStatsSchema,
   UserApiKeyItemSchema,
+  type AdminColabStartBody,
+  type AdminColabStatus,
+  type AdminColabStopBody,
   type AdminModelConfig,
   type AdminModelHealthTestResult,
   type AdminModelUpsert,
@@ -301,5 +305,29 @@ export function testAdminSensitiveWords(text: string): Promise<SensitiveWordChec
   return requestGateway('/api/admin/sensitive-words/test', SensitiveWordCheckResultSchema, {
     method: 'POST',
     body: { text },
+  });
+}
+
+export function fetchAdminColabStatus(refresh = false): Promise<AdminColabStatus> {
+  return requestGateway(
+    `/api/admin/colab/status${refresh ? '?refresh=1' : ''}`,
+    AdminColabStatusSchema,
+    { timeoutMs: 45_000 },
+  );
+}
+
+export function startAdminColab(payload: AdminColabStartBody): Promise<AdminColabStatus> {
+  return requestGateway('/api/admin/colab/start', AdminColabStatusSchema, {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 25_000,
+  });
+}
+
+export function stopAdminColab(payload: AdminColabStopBody = {}): Promise<AdminColabStatus> {
+  return requestGateway('/api/admin/colab/stop', AdminColabStatusSchema, {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 45_000,
   });
 }

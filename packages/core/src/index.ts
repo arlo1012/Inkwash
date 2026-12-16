@@ -6,6 +6,7 @@ export * from './schemas/agent.js';
 export * from './schemas/auth.js';
 export * from './schemas/annotations.js';
 export * from './schemas/traces.js';
+export * from './schemas/colab.js';
 
 export * from './inkwash/constants.js';
 export * from './inkwash/presets.js';

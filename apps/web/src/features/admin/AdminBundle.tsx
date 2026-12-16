@@ -4,6 +4,7 @@ import { AdminLayout } from './AdminLayout';
 
 const ApiKeysTab = lazy(() => import('./tabs/ApiKeysTab').then((m) => ({ default: m.ApiKeysTab })));
 const BillingTab = lazy(() => import('./tabs/BillingTab').then((m) => ({ default: m.BillingTab })));
+const ColabTab = lazy(() => import('./tabs/ColabTab').then((m) => ({ default: m.ColabTab })));
 const LogsTab = lazy(() => import('./tabs/LogsTab').then((m) => ({ default: m.LogsTab })));
 const ModelsTab = lazy(() => import('./tabs/ModelsTab').then((m) => ({ default: m.ModelsTab })));
 const OverviewTab = lazy(() => import('./tabs/OverviewTab').then((m) => ({ default: m.OverviewTab })));
@@ -26,6 +27,7 @@ export function AdminBundle() {
           <Route index element={<Navigate to="/admin/overview" replace />} />
           <Route path="overview" element={<OverviewTab />} />
           <Route path="models" element={<ModelsTab />} />
+          <Route path="colab" element={<ColabTab />} />
           <Route path="users" element={<UsersTab />} />
           <Route path="api-keys" element={<ApiKeysTab />} />
           <Route path="logs" element={<LogsTab />} />
