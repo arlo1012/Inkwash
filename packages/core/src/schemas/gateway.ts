@@ -34,6 +34,7 @@ export const GatewayRewriteJobRequestSchema = z.object({
   lora2_gate_mode: z.enum(['audit_only', 'soft', 'hard']).default('soft'),
   locked_facts: z.array(z.string().min(1).max(32)).max(32).optional(),
   register_hint: z.string().max(200).optional(),
+  advisory_notes: z.string().max(1200).optional(),
   surgical_second_pass: z.boolean().default(true),
   surgical_threshold: z.number().min(0.05).max(0.95).default(0.35),
   surgical_temperature: z.number().min(0).max(1.2).default(0.78),
@@ -72,6 +73,7 @@ export const GatewaySurgicalRequestSchema = z.object({
   prev_context: z.string().max(1000).default(''),
   next_context: z.string().max(1000).optional(),
   repair_notes: z.string().max(800).optional(),
+  advisory_notes: z.string().max(1200).optional(),
   source_reference: z.string().max(4000).optional(),
   temperature: z.number().min(0).max(1.2).default(0.78),
   top_p: z.number().min(0.1).max(1.0).default(0.92),
@@ -92,6 +94,7 @@ export const GatewaySurgicalBatchRequestSchema = z.object({
         prev_context: z.string().max(1000).default(''),
         next_context: z.string().max(1000).optional(),
         repair_notes: z.string().max(800).optional(),
+        advisory_notes: z.string().max(1200).optional(),
         source_reference: z.string().max(4000).optional(),
       }),
     )
@@ -160,6 +163,8 @@ export const GatewayHealthServiceMetaSchema = z.object({
   runName: z.string().optional(),
   rewriter: z.string().optional(),
   detector: z.string().optional(),
+  dpoAdapterMounted: z.boolean().optional(),
+  dpoAdapterName: z.string().optional(),
 });
 export type GatewayHealthServiceMeta = z.infer<typeof GatewayHealthServiceMetaSchema>;
 

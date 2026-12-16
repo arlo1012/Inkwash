@@ -131,6 +131,10 @@ export function registerV1Routes(
         ...(res.service?.runName ? { run_name: res.service.runName } : {}),
         ...(res.service?.rewriter ? { rewriter: res.service.rewriter } : {}),
         ...(res.service?.detector ? { detector: res.service.detector } : {}),
+        ...(res.service?.dpoAdapterMounted !== undefined
+          ? { dpo_adapter_mounted: res.service.dpoAdapterMounted }
+          : {}),
+        ...(res.service?.dpoAdapterName ? { dpo_adapter_name: res.service.dpoAdapterName } : {}),
       };
     } catch (err) {
       return handleEngineError(app, err, reply);

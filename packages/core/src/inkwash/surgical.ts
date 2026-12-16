@@ -13,6 +13,7 @@ export const SECTION_REWRITE_MIN_RECOMMENDED_CHARS = 380;
 
 export interface SurgicalSegmentInput extends ParagraphRange {
   repairNotes?: string;
+  advisoryNotes?: string;
   sourceReference?: string;
 }
 
@@ -20,6 +21,7 @@ export interface MergedSurgicalRange {
   from: number;
   to: number;
   repairNotes?: string;
+  advisoryNotes?: string;
   sourceReference?: string;
 }
 
@@ -33,12 +35,16 @@ export function mergeAdjacentSurgicalRanges(
   blocks: readonly ParagraphBlock[],
   maxChars = ADJACENT_AUTO_MERGE_MAX_CHARS,
 ): MergedSurgicalRange[] {
-  const metaByKey = new Map<string, { repairNotes?: string; sourceReference?: string }>();
+  const metaByKey = new Map<
+    string,
+    { repairNotes?: string; advisoryNotes?: string; sourceReference?: string }
+  >();
   for (const r of ranges) {
     const key = `${r.from}:${r.to ?? r.from}`;
     if (!metaByKey.has(key)) {
       metaByKey.set(key, {
         ...(r.repairNotes?.trim() ? { repairNotes: r.repairNotes.trim() } : {}),
+        ...(r.advisoryNotes?.trim() ? { advisoryNotes: r.advisoryNotes.trim() } : {}),
         ...(r.sourceReference?.trim() ? { sourceReference: r.sourceReference.trim() } : {}),
       });
     }
@@ -62,6 +68,11 @@ export function mergeAdjacentSurgicalRanges(
             ? `${prev.repairNotes}；${meta.repairNotes}`.slice(0, 800)
             : meta.repairNotes;
         }
+        if (meta?.advisoryNotes) {
+          prev.advisoryNotes = prev.advisoryNotes
+            ? `${prev.advisoryNotes}；${meta.advisoryNotes}`.slice(0, 1200)
+            : meta.advisoryNotes;
+        }
         if (bothHaveSourceRef && prev.sourceReference && meta?.sourceReference) {
           prev.sourceReference = `${prev.sourceReference}\n\n${meta.sourceReference}`.slice(
             0,
@@ -75,6 +86,7 @@ export function mergeAdjacentSurgicalRanges(
       from: range.from,
       to: range.to,
       ...(meta?.repairNotes ? { repairNotes: meta.repairNotes } : {}),
+      ...(meta?.advisoryNotes ? { advisoryNotes: meta.advisoryNotes } : {}),
       ...(meta?.sourceReference ? { sourceReference: meta.sourceReference } : {}),
     });
   }

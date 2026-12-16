@@ -3,6 +3,7 @@ import { GatewayApiError, waitForEngineReady } from '../../../../infra/api/gatew
 
 export interface EnginePatchSegment extends ParagraphRange {
   repairNotes?: string;
+  advisoryNotes?: string;
   sourceReference?: string;
 }
 

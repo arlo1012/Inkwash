@@ -529,6 +529,7 @@ export async function cmdPatch(
   const refFullText = sourceRefArg ? readInputText(sourceRefArg) : null;
   const refBlocks = refFullText !== null ? parseParagraphs(refFullText) : null;
   const repairNotesVal = (getStr(args, 'repair-notes') ?? '').trim().slice(0, 800);
+  const advisoryNotesVal = (getStr(args, 'advisory-notes') ?? '').trim().slice(0, 1200);
 
   const items: Array<Record<string, unknown> & { text: string }> = [];
   for (const r of ranges) {
@@ -575,6 +576,7 @@ export async function cmdPatch(
       ...(nextCtx ? { next_context: nextCtx } : {}),
       ...(srcRef ? { source_reference: srcRef } : {}),
       ...(repairNotesVal ? { repair_notes: repairNotesVal } : {}),
+      ...(advisoryNotesVal ? { advisory_notes: advisoryNotesVal } : {}),
     });
   }
 
@@ -810,6 +812,13 @@ export async function cmdRewrite(
   const fidelityModeArg = getStr(args, 'fidelity-mode') as FidelityMode | undefined;
   const lora2GateArg = getStr(args, 'lora2-gate-mode') as Lora2GateMode | undefined;
   const registerHintArg = getStr(args, 'register-hint');
+  const advisoryNotesArg = (getStr(args, 'advisory-notes') ?? '').trim().slice(0, 1200) || undefined;
+  const roundsRaw = getStr(args, 'rounds');
+  const parsedRounds = roundsRaw !== undefined ? Number.parseInt(roundsRaw, 10) : undefined;
+  const surgicalMaxRounds =
+    parsedRounds !== undefined && Number.isInteger(parsedRounds) && parsedRounds >= 1 && parsedRounds <= 5
+      ? parsedRounds
+      : undefined;
   const draftDiag = classifyDraftCondition(body);
   const resolvedFidelityMode: FidelityMode = fidelityModeArg ?? draftDiag.recommendedFidelityMode;
   const resolvedRegisterHint = registerHintArg ?? draftDiag.coarseRegister.guidance;
@@ -850,6 +859,8 @@ export async function cmdRewrite(
           fidelityMode: resolvedFidelityMode,
           lora2GateMode: lora2GateArg,
           registerHint: resolvedRegisterHint,
+          advisoryNotes: advisoryNotesArg,
+          surgicalMaxRounds,
         });
         results[idx] = { range: task.range, rewritten: String(rw.rewritten_text ?? '').trim(), rw };
       }
@@ -917,6 +928,8 @@ export async function cmdRewrite(
     fidelityMode: resolvedFidelityMode,
     lora2GateMode: lora2GateArg,
     registerHint: resolvedRegisterHint,
+    advisoryNotes: advisoryNotesArg,
+    surgicalMaxRounds,
   });
   const rewrittenSlice = String(rw.rewritten_text ?? '').trim();
   const degen = detectDegeneration(targetText, rewrittenSlice);

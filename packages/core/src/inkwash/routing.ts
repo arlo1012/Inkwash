@@ -314,7 +314,7 @@ export function computeRoutingRecommendation(params: {
       label: fallbackPrefix ? '兜底局部精修（可按需升级）' : '局部精修（可按需升级）',
       reason: `${fallbackPrefix}整段异味指数较低（${segProb}），仅在 ${formatParagraphRanges(hotParagraphRanges)} 检测到 ${hotWindows.length} 个 >=${skipWindowMax} 的孤立 265 字窗口。`,
       suggestedParagraphs: hotParagraphRanges,
-      nextStep: `对上述局部段落调用 run_inkwash_patch(segments=${JSON.stringify(hotParagraphRanges)}, aggressive=true, bestOf=${bestOf}) 并行精修（相邻红段自动合并、其余绿段逐字不动）；若单轮局部精修仍打不动顽固连续红区（>=400字），可升级调用 run_inkwash_rewrite(range={from, to}) 执行区段整洗或由用户按需触发整章精修，完成后补一次 scan_article 确认整体效果。`,
+      nextStep: `对上述局部段落调用 run_inkwash_patch(segments=${JSON.stringify(hotParagraphRanges)}, aggressive=true, bestOf=${bestOf}) 并行精修（相邻红段自动合并、其余绿段逐字不动）；若单轮局部精修触发 rejected_no_gain 或打不动顽固连续红区（>=400字），勿原地重试，请升级调用 run_inkwash_rewrite(range={from, to}) 执行区段整洗（若全章复扫仍大面积偏红可升级一次 surgicalMaxRounds=2 的二次整章精修），完成后补一次 scan_article 确认整体效果。`,
       metrics,
     };
   }

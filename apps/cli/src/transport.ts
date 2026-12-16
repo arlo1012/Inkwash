@@ -502,6 +502,8 @@ export class InkwashTransport {
       fidelityMode?: FidelityMode;
       lora2GateMode?: Lora2GateMode;
       registerHint?: string;
+      advisoryNotes?: string;
+      surgicalMaxRounds?: number;
     },
   ): Promise<RawRewriteResponse> {
     const timeoutSec = this.cfg.timeouts_sec?.rewrite ?? 480;
@@ -521,7 +523,7 @@ export class InkwashTransport {
       surgical_sliding_window: rwCfg?.surgical_sliding_window ?? true,
       surgical_threshold: levelCfg?.surgical_threshold ?? 0.35,
       surgical_temperature: levelCfg?.surgical_temperature ?? 0.78,
-      surgical_max_rounds: levelCfg?.surgical_max_rounds ?? 4,
+      surgical_max_rounds: options?.surgicalMaxRounds ?? levelCfg?.surgical_max_rounds ?? 4,
       surgical_best_of: levelCfg?.surgical_best_of ?? 4,
       surgical_max_blocks: rwCfg?.surgical_max_blocks ?? 16,
       max_elapsed_sec: rwCfg?.max_elapsed_sec ?? 300,
@@ -540,6 +542,10 @@ export class InkwashTransport {
     const cleanRegisterHint = options?.registerHint?.trim();
     if (cleanRegisterHint) {
       payload.register_hint = cleanRegisterHint;
+    }
+    const cleanAdvisoryNotes = options?.advisoryNotes?.trim().slice(0, 1200);
+    if (cleanAdvisoryNotes) {
+      payload.advisory_notes = cleanAdvisoryNotes;
     }
     if (options?.lockedFacts?.length) {
       const clean = [

@@ -94,6 +94,8 @@ export type ReplaceArticleArgs = z.infer<typeof ReplaceArticleArgsSchema>;
 export const RunInkwashRewriteArgsSchema = z.object({
   range: ParagraphRangeSchema.optional(),
   force: z.boolean().default(false),
+  surgicalMaxRounds: z.number().int().min(1).max(5).optional(),
+  advisoryNotes: z.string().max(1200).optional(),
   reason: z.string().max(200).optional(),
 });
 export type RunInkwashRewriteArgs = z.infer<typeof RunInkwashRewriteArgsSchema>;
@@ -101,6 +103,7 @@ export type RunInkwashRewriteArgs = z.infer<typeof RunInkwashRewriteArgsSchema>;
 export const RunInkwashPatchSegmentSchema = ParagraphRangeSchema.and(
   z.object({
     repairNotes: z.string().max(800).optional(),
+    advisoryNotes: z.string().max(1200).optional(),
     sourceReference: z.string().max(4000).optional(),
   }),
 );

@@ -48,6 +48,7 @@ export async function runSurgicalPatchAction(
     prev_context: string;
     next_context?: string;
     repair_notes?: string;
+    advisory_notes?: string;
     source_reference?: string;
   }> = [];
   let autoSourceRefCount = 0;
@@ -85,12 +86,14 @@ export async function runSurgicalPatchAction(
       autoSourceRefCount += 1;
     }
     const resolvedRepairNotes = range.repairNotes?.trim().slice(0, 800) || undefined;
+    const resolvedAdvisoryNotes = range.advisoryNotes?.trim().slice(0, 1200) || undefined;
     items.push({
       text: segText,
       prev_context: prevSlice,
       ...(nextSlice ? { next_context: nextSlice } : {}),
       ...(resolvedSourceRef ? { source_reference: resolvedSourceRef } : {}),
       ...(resolvedRepairNotes ? { repair_notes: resolvedRepairNotes } : {}),
+      ...(resolvedAdvisoryNotes ? { advisory_notes: resolvedAdvisoryNotes } : {}),
     });
   }
 

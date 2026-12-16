@@ -559,6 +559,20 @@ describe('lmev2 Inkwash routing, alignment, and fidelity parity', () => {
     expect(fullBatch.items[0]?.source_reference).toBe(baseText);
     expect(fullBatch.items[0]?.repair_notes).toBe('保留赵铭因果');
 
+    const withAdvisory = GatewaySurgicalRequestSchema.parse({
+      text: baseText,
+      advisory_notes: '保留原有冷硬口吻与关键数字',
+    });
+    expect(withAdvisory.advisory_notes).toContain('冷硬口吻');
+    expect(withAdvisory.repair_notes).toBeUndefined();
+
+    expect(() =>
+      GatewaySurgicalRequestSchema.parse({
+        text: baseText,
+        advisory_notes: 'a'.repeat(1201),
+      }),
+    ).toThrow();
+
     expect(() =>
       GatewaySurgicalRequestSchema.parse({
         text: baseText,

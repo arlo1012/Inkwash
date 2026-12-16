@@ -588,11 +588,19 @@ export class InkwashUpstreamClient {
       const val = serviceObj?.[key];
       return typeof val === 'string' && val.trim() ? val.trim().slice(0, 120) : undefined;
     };
+    const pickBool = (key: string): boolean | undefined => {
+      const val = serviceObj?.[key];
+      return typeof val === 'boolean' ? val : undefined;
+    };
     const serviceMeta = {
       ...(pickStr('version') ? { version: pickStr('version') } : {}),
       ...(pickStr('run_name') ? { runName: pickStr('run_name') } : {}),
       ...(pickStr('rewriter') ? { rewriter: pickStr('rewriter') } : {}),
       ...(pickStr('detector') ? { detector: pickStr('detector') } : {}),
+      ...(pickBool('dpo_adapter_mounted') !== undefined
+        ? { dpoAdapterMounted: pickBool('dpo_adapter_mounted') }
+        : {}),
+      ...(pickStr('dpo_adapter_name') ? { dpoAdapterName: pickStr('dpo_adapter_name') } : {}),
     };
     const isOk = serviceObj?.status === 'ok' || serviceObj?.ok === true;
     return {

@@ -69,6 +69,10 @@ export function createRunInkwashRewriteTool(
         docId: rt.docKey,
         ...(mappedRange ? { range: mappedRange } : {}),
         force: args.force,
+        ...(args.surgicalMaxRounds !== undefined
+          ? { surgicalMaxRounds: args.surgicalMaxRounds }
+          : {}),
+        ...(args.advisoryNotes?.trim() ? { advisoryNotes: args.advisoryNotes.trim() } : {}),
         linkedTurnId: rt.getCurrentTurnId() || undefined,
         signal: rt.signal,
       });
@@ -147,6 +151,7 @@ export function createRunInkwashPatchTool(
       return {
         ...range,
         ...(seg?.repairNotes ? { repairNotes: seg.repairNotes } : {}),
+        ...(seg?.advisoryNotes ? { advisoryNotes: seg.advisoryNotes } : {}),
         ...(seg?.sourceReference ? { sourceReference: seg.sourceReference } : {}),
       };
     });

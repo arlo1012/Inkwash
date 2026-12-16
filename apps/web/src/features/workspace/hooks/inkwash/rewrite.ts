@@ -29,6 +29,8 @@ export interface RewriteActionOptions {
   /** Optional contiguous paragraph range for Tier-2 section-level Pass1+Pass2 rewrite. */
   range?: ParagraphRange;
   force?: boolean;
+  surgicalMaxRounds?: number;
+  advisoryNotes?: string;
   linkedTurnId?: string;
   signal?: AbortSignal;
 }
@@ -110,10 +112,13 @@ export async function runRewriteAction(
               fidelity_mode: policy.fidelityMode ?? 'preserve',
               lora2_gate_mode: policy.lora2GateMode ?? 'soft',
               ...(lockedFacts.length ? { locked_facts: lockedFacts } : {}),
+              ...(options?.advisoryNotes?.trim()
+                ? { advisory_notes: options.advisoryNotes.trim().slice(0, 1200) }
+                : {}),
               surgical_second_pass: policy.surgicalSecondPass,
               surgical_threshold: policy.surgicalThreshold,
               surgical_temperature: policy.surgicalTemperature,
-              surgical_max_rounds: policy.surgicalMaxRounds,
+              surgical_max_rounds: options?.surgicalMaxRounds ?? policy.surgicalMaxRounds,
               surgical_best_of: policy.surgicalBestOf,
               surgical_max_blocks: policy.surgicalMaxBlocks,
               surgical_sliding_window: true,

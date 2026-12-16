@@ -47,7 +47,7 @@ export const INKWASH_TARGET_LEVELS: Readonly<Record<TargetLevel, TargetLevelPres
       label: '均衡（推荐）',
       shortLabel: '均衡',
       description:
-        '整段异味指数 < 0.15、265 字短窗过检率 >= 85% 且最高窗 < 0.35（适配 Inkwash 2.4 高保真滑窗，避免过度二次整洗）',
+        '整段异味指数 < 0.15、265 字短窗过检率 >= 85% 且最高窗 < 0.35（适配 Inkwash 2.5 高保真运行时 LoRA 与滑窗，避免过度二次整洗）',
       thresholds: {
         skipThresholdSegment: 0.15,
         skipThresholdWindowMax: 0.35,
