@@ -31,17 +31,17 @@ description: 中文小说去 AI 味诊断、局部精修与保真审计工具包
      - **专用改写引擎与外部助手分工边界**：专用改写引擎擅长整段/整章彻底打散 AI 味骨架，但**不按自然语言细粒度措辞指令逐条改写**——需要精准修改特定短语、L1 硬事实或“双绿但读感生硬”的局部句子时，由大模型助手直接用 `replace-snippets` / 局部改写完成，勿寄托于引擎 `repair-notes`。
      - **绿段退化自动预警与一键复原**：若复扫报出 `【⚠️ 绿段 AI 味严重退化告警】`，属误改/顺手润色时立刻运行 `revert-paras <cur> --from <base> --paras <段号>` 字节级复原，再改用 `replace-snippets` 最小修词；
      - **严禁把「事实仍然写错的改残稿」直接丢给 `patch` 指望去味引擎自行推翻错稿**（必须先由助手把输入段落事实改对再送洗味）；若 `replace-snippets --orig` 给出大段回贴高 AI 味原稿的软提醒，请顺势走上面「修对事实 → 定点洗味」通道；单章引擎补充精修/洗味闭环累计**最多 2 轮**即停机（`ink wash` 运行时硬熔断，且自动拦截相同正文指纹的重复抽奖），**严禁把全章或超过半数篇幅送进 `patch --lock-facts`**。
-     - **可选引擎事实/文风/保真参数（非强制）**：直调 `/v1/rewrite` 或 CLI `rewrite` 时，可按需透传 `locked_facts`（关键人名/金额/术语）、`register_hint`（题材语域）、`--fidelity-mode preserve|reconstruct`（默认 `preserve`；当原稿为重度 AI 注水坏稿且需大删/重构时切 `reconstruct`，只锁数字/专名/硬事实与带锚点核心段，放行空镜与废话删减）及 `--lora2-gate-mode soft|audit_only|hard`（默认 `soft`，Pass-2 择优时过滤 `p_fab>=0.80` 极端杜撰，实测 `fab=29` 历史最低）。不传时引擎依然完全独立可用。
-   - **重度 AI 坏稿 / JEV 漏绿识别（`heavy_ai_bloat` 与 `false_green_risk`）**：
+     - **可选引擎事实/文风/保真参数（非强制）**：直调 `/v1/rewrite` 或 CLI `rewrite` 时，可按需透传 `locked_facts`（关键人名/金额/术语）、`register_hint`（题材语域）、`--fidelity-mode preserve|reconstruct`（默认 `preserve`；当原稿为重度 AI 注水坏稿且需大删/重构时切 `reconstruct`，只锁数字/专名/硬事实与带锚点核心段，放行空镜与废话删减）及 `--lora2-gate-mode soft|audit_only|hard`（默认 `soft`，在二次择优阶段过滤高杜撰风险候选）。不传时引擎依然完全独立可用。
+   - **重度 AI 坏稿 / 主检漏绿识别（`heavy_ai_bloat` 与 `false_green_risk`）**：
      - `scan` 会同步输出零开销**物理指纹诊断**（`draft_diagnosis`：五感/镜头介词打卡、`的` 密度、书面 `将字句`、连续碎乒乓对白、句长节拍器、微停顿口癖、3 档粗语域 `restrained/everyday/light`）。
-     - 若物理指纹提示 `heavy_ai_bloat`（尤其是 `false_green_risk=true`：JEV 漏打了绿但物理指纹明显 AI 化），不要直接轻洗了事，也不必整章重写：先抽一份 **5–8 条硬事实账本**（人名/称谓/数字/地点/因果结局/关键台词立场），由主模型按「外科手术式导演改稿」精准动手——删五感空镜与冗余旁白、拆散乒乓对白、压公文腔（按作者需要选**精炼瘦身**或**保字数去水换实戏**），再送 9B 引擎以 `--fidelity-mode reconstruct` 洗去残留 AI 句法指纹，最后对照**硬事实账本**（而非废话原稿）完成 `audit`。
+     - 若物理指纹提示 `heavy_ai_bloat`（尤其是 `false_green_risk=true`：主检测判绿但物理指纹明显 AI 化），不要直接轻洗了事，也不必整章重写：先抽一份 **5–8 条硬事实账本**（人名/称谓/数字/地点/因果结局/关键台词立场），由主模型按「外科手术式导演改稿」精准动手——删五感空镜与冗余旁白、拆散乒乓对白、压公文腔（按作者需要选**精炼瘦身**或**保字数去水换实戏**），再送去味引擎以 `--fidelity-mode reconstruct` 洗去残留 AI 句法指纹，最后对照**硬事实账本**（而非废话原稿）完成 `audit`。
    - **辅助观察哨兵（`observe_only`）与 `【⚠️ 假绿高危窗】` 处置纪律**：
-     - 当推理节点开启辅助观察哨兵时，`scan` 会额外输出 `辅助观察哨兵(observe_only)` 摘要（辅助底线风险参考 + 辅助上限参考）及 `【⚠️ 假绿高危窗】`（主检测放行但辅助底线 ≥ 0.50，高发于去标题章节开篇、五感空镜铺垫与模板化叙述）。
-     - **严禁对着辅助底线哨兵刷分**：辅助哨兵仅为观察预警，**禁止为压低辅助底线分对同一区间反复循环调用 `patch` / `rewrite`**（反复对着离线代理盲刷会触发过拟合，反而拉低真实通过率并抬高杜撰）。
+     - 当服务端开启辅助观察哨兵时，`scan` 会额外输出 `辅助观察哨兵(observe_only)` 摘要（辅助底线风险参考 + 辅助上限参考）及 `【⚠️ 假绿高危窗】`（主检测放行但辅助底线风险偏高，高发于去标题章节开篇、五感空镜铺垫与模板化叙述）。
+     - **严禁对着辅助底线哨兵刷分**：辅助哨兵仅为观察预警，**禁止为压低辅助底线分对同一区间反复循环调用 `patch` / `rewrite`**（反复对着辅助观察信号盲刷会触发过拟合，反而拉低真实通过率并抬高杜撰风险）。
      - **标准两步处置**：① 主指标已 `targetMet=true` 且用户未要求深改时，直接收口并**在汇报里点出假绿高危段号交由用户拍板**；② 用户要求处理假绿窗时，先由**外置大模型在语义层做去装饰/换实戏改稿**（删五感套话、空镜铺垫、模板开篇与段尾升华），再视情况最多仅对刚改动的 **1–3 段** 跑 **1 次** `patch --paras <段号> --lock-facts` 消残余句法味，完成后直接汇报停机（详见 [references/ai_defects.md](references/ai_defects.md) 第四节）。
-   - **已实证长尾硬稿闭环经验（2026-12-20 4 章真朱雀 4/4 全绿沉淀）**：
-     - **禁止外置大模型无差别全章重写**（会引入新大模型指纹导致真朱雀回红）；必须保持已绿段落字节级不动，仅对红区动手。
-     - **面板框 / 高密数字短章（如 `【】` 系统通告密集章）**：先由小助手无损拆除 `【】` / `｜` 面板框并锁死全部 L1 硬事实（人名、数字、金额、施受关系），再送 9B 引擎以 `--fidelity-mode reconstruct` 洗散骨架（≤2 轮），最后仅用 `replace-snippets` 对照**最初原稿**补齐极少数硬伤与 FP8 次生语病。
+   - **长尾硬稿闭环经验**：
+     - **禁止外置大模型无差别全章重写**（容易引入新的大模型指纹导致复检回红）；必须保持已绿段落字节级不动，仅对红区动手。
+     - **面板框 / 高密数字短章（如 `【】` 系统通告密集章）**：先由助手无损拆除 `【】` / `｜` 面板框并锁死全部 L1 硬事实（人名、数字、金额、施受关系），再送去味引擎以 `--fidelity-mode reconstruct` 洗散骨架（≤2 轮），最后仅用 `replace-snippets` 对照**最初原稿**补齐极少数硬伤与次生语病。
      - **长章连续红区**：优先用 `rewrite --paras <from>-<to>` 集中重洗红区（保留外围绿段不动），剩余孤立红窗补 1 轮 `patch --paras` 即收口；核查时顺手排查跨句/跨段 `不是……。\n\n而是……` 抖机灵骨架与施受/性别代词反转。
 
 ---
@@ -50,7 +50,7 @@ description: 中文小说去 AI 味诊断、局部精修与保真审计工具包
 
 ```text
 单章正文
-  └─▶ 1. scan <chapter.txt>                 # 获取段号级 problem_spots、路由建议与 4B 观察哨兵/假绿高危窗
+  └─▶ 1. scan <chapter.txt>                 # 获取段号级 problem_spots、路由建议与辅助观察哨兵/假绿高危窗
         ├─ route == keep                   # 已达标（若有【⚠️假绿高危窗】须在汇报中点出段号交由用户决定，禁盲刷引擎）
         ├─ route == engine_direct          # [默认大面积去味] rewrite <file> --out rw.txt
         ├─ route == surgical_only          # [默认少量红窗] patch <file> --paras 3,7-9 --out rw.txt
@@ -64,7 +64,19 @@ description: 中文小说去 AI 味诊断、局部精修与保真审计工具包
 
 ---
 
-## 三、常用最小命令（无需长参数）
+## 三、首次配置与常用最小命令
+
+### 首次配置（需要 Node.js >= 20）
+
+复制 [config/config.example.json](config/config.example.json) 到 `~/.config/inkwash/config.json` 并填入服务端点与密钥，或直接导出环境变量：
+
+```bash
+export INKWASH_BASE_URL="https://<your-inkwash-service>.example.com"
+export INKWASH_API_KEY="<your-api-key>"
+node scripts/inkwash_cli.mjs config && node scripts/inkwash_cli.mjs health
+```
+
+### 常用最小命令（无需长参数）
 
 所有脚本命令默认从配置读取地址、密钥、模式和档位；独立零依赖脚本位于 `scripts/inkwash_cli.mjs`（由 `@inkwash/core` + `@inkwash/cli` 单一事实源打包，兼容 `python3 scripts/inkwash_cli.py` 转发）：
 
@@ -106,6 +118,6 @@ node scripts/inkwash_cli.mjs revert-paras chapter_edited.txt --from chapter_rw.t
 
 - 切模式：`--mode engine-auto | llm-first | llm-only`（或在配置文件设置 `"inkwash_mode"`）
 - 切档位：`--target balanced | all-green | relaxed | off`（或在配置文件设置 `"target_level"`）
-- 切保真策略（`rewrite`）：`--fidelity-mode preserve | reconstruct`（默认 `preserve`，坏稿大删/重构用 `reconstruct`）；`--lora2-gate-mode soft | audit_only | hard`（默认 `soft`，`p_fab>=0.80` 软过滤）
+- 切保真策略（`rewrite`）：`--fidelity-mode preserve | reconstruct`（默认 `preserve`，坏稿大删/重构用 `reconstruct`）；`--lora2-gate-mode soft | audit_only | hard`（默认 `soft`，过滤高杜撰风险候选）
 - 切通道：`--transport direct | gateway`（直接请求推理服务或 `/v1/*` 兼容接口，或走 `Inkwash` 网关 `/api/inkwash/*`；两种模式均支持通过 `INKWASH_API_KEY` / `api_key_file` 携带 `Authorization: Bearer <key>`，且遇到冷启动 `503 ENGINE_WARMING` 时会自动轮询健康状态并重试；可选设置 `INKWASH_MODEL_ID` 指定模型节点）
 - 机器消费：任何命令追加 `--json` 即可输出结构化 JSON。
