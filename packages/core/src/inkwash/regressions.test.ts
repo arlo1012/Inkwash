@@ -1,4 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { SHARED_CORE_DISCIPLINE } from '../agent/shared-discipline.js';
 import { alignScanResponse, alignSpanToParagraphs } from './alignment.js';
 import { evaluateRewriteEffectiveness } from './effectiveness.js';
 import { formatScanFeedbackForAgent } from './notes.js';
@@ -518,5 +522,20 @@ describe('paragraph selection and scope remapping across edits', () => {
     expect(sysPrompt).toContain('假绿高危窗');
     expect(sysPrompt).toContain('严禁把辅助底线哨兵当作刷分目标');
     expect(sysPrompt).not.toMatch(/9B|4B|zq_v1|jev_v24|v2\.2|LoRA-2/);
+  });
+
+  it('keeps skills/inkwash/SKILL.md synced with SHARED_CORE_DISCIPLINE without drift', () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const skillPath = path.resolve(here, '../../../../skills/inkwash/SKILL.md');
+    const raw = fs.readFileSync(skillPath, 'utf8');
+    const begin = '<!-- BEGIN:SHARED_CORE_DISCIPLINE -->';
+    const end = '<!-- END:SHARED_CORE_DISCIPLINE -->';
+    const s = raw.indexOf(begin);
+    const e = raw.indexOf(end);
+    expect(s).toBeGreaterThan(-1);
+    expect(e).toBeGreaterThan(s);
+    const syncedBlock = raw.slice(s + begin.length, e).trim();
+    expect(syncedBlock).toBe(SHARED_CORE_DISCIPLINE.trim());
+    expect(syncedBlock).not.toMatch(/9B|4B|zq_v1|jev_v24|v2\.2|LoRA-2/);
   });
 });

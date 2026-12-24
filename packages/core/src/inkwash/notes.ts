@@ -165,7 +165,7 @@ export function buildRewriteFeedbackNotes(params: {
     ];
     if (warnings.length) lines.push(`原因与预警：${warnings.join('；')}`);
     lines.push(
-      '建议：请勿用相同参数盲目重跑；可先对结构注水段减脂，或改用局部精修 / 区段整洗（run_inkwash_rewrite(range=...)）定向突破，也可由作者直接对比采用候选版本。',
+      '建议：请勿用相同参数盲目重跑，直接向作者汇报实况并由其决定是否采用候选版本或另行处理。',
     );
     return lines.join('\n');
   }
@@ -234,12 +234,12 @@ export function buildRewriteFeedbackNotes(params: {
     lines.push(`残余高异味窗口（>=${residualThreshold}）：${spots}。`);
     if (suggestedPatchSegments.length) {
       lines.push(
-        `建议局部补刀段落：${formatParagraphRanges(suggestedPatchSegments)}（可调用 run_inkwash_patch 只改红段、不动绿段）。`,
+        `残余高异味段落：${formatParagraphRanges(suggestedPatchSegments)}（优先核清事实后，按需最多补 1 轮 run_inkwash_patch 或交由作者决定）。`,
       );
     }
   }
   lines.push(
-    '请仅对照上述带 [P?] 坐标的告警核查 L1 客观硬伤（数字/时间/金额、专名称谓、核心道具、肯定否定极性、人称/说话人归属、关键剧情因果缺失或杜撰、括号配对）与引擎偶发次生机翻/语病/台词严重失真；注意：引擎洗淡原稿的 L3 装饰形容词/微动作套话（如眼皮都没眨、复合气味、长定语）属于正向去味，严禁用 replace_snippets 填回原稿！如需查改前原稿请用 get_article_state(source="pre_engine", queries=[...]) 按需检索，无需通读全文；只要事实与语病无误严禁润色绿段；极小硬伤或次生语病优先用 replace_snippets 原地替换即收工（支持跨段自动对齐）；若遇缺失整句/因果颠倒等中大硬伤，先由助手放开把这 1–3 段事实修对，再仅对这 1–3 段调用 1 次 run_inkwash_patch（自动附带 source_reference 锁死事实）洗回全绿；若遇顽固连续红区（>=400字），可升级调用 run_inkwash_rewrite(range={from, to}) 执行区段整洗（绿段逐字不动）。如整段异味已 < 0.10 且过检率 >= 85%，个别孤立高分短窗无需死磕。',
+    '下一步：优先对照上方 [P?] 坐标核查并最小修复 L1 硬事实与明显病句（严禁回贴原稿 L3 装饰废料、默认不主动润色文风）；若仍剩零星红窗或引擎推不动，直接停手向作者汇报。',
   );
   return lines.join('\n');
 }

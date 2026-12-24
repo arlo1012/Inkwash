@@ -314,7 +314,7 @@ export function computeRoutingRecommendation(params: {
       label: fallbackPrefix ? '兜底局部精修（可按需升级）' : '局部精修（可按需升级）',
       reason: `${fallbackPrefix}整段异味指数较低（${segProb}），仅在 ${formatParagraphRanges(hotParagraphRanges)} 检测到 ${hotWindows.length} 个 >=${skipWindowMax} 的孤立 265 字窗口。`,
       suggestedParagraphs: hotParagraphRanges,
-      nextStep: `对上述局部段落调用 run_inkwash_patch(segments=${JSON.stringify(hotParagraphRanges)}, aggressive=true, bestOf=${bestOf}) 并行精修（相邻红段自动合并、其余绿段逐字不动）；若单轮局部精修触发 rejected_no_gain 或打不动顽固连续红区（>=400字），勿原地重试，请升级调用 run_inkwash_rewrite(range={from, to}) 执行区段整洗（若全章复扫仍大面积偏红可升级一次 surgicalMaxRounds=2 的二次整章精修），完成后补一次 scan_article 确认整体效果。`,
+      nextStep: `若刚完成整章精修，请优先对照原稿核查并修复 L1 硬事实与明显病句；确需补洗上述局部红区时，最多调用 1 轮 run_inkwash_patch(segments=${JSON.stringify(hotParagraphRanges)}, aggressive=true, bestOf=${bestOf}) 并行精修（相邻红段自动合并、其余绿段逐字不动）；若触发 rejected_no_gain 或仍剩顽固红窗，勿原地重试、勿擅自二次整章叠洗、亦勿用助手自改替代洗味，直接汇报顽固段号交由作者决定。`,
       metrics,
     };
   }
@@ -343,7 +343,7 @@ export function computeRoutingRecommendation(params: {
         : `整段异味指数 ${segProb}、265 字短窗最高 ${winMax}，建议直接由精修引擎执行整章优化与滑窗补刀。`
     }`,
     nextStep:
-      '调用 run_inkwash_rewrite(force=true) 执行整章精修，完成后对照保真差分雷达核对硬伤并复检确认达标。',
+      '调用 run_inkwash_rewrite(force=true) 执行整章精修；完成后第一顺位对照保真差分雷达与原稿核查并最小修复 L1 硬事实与明显病句，不主动润色文风，若仍剩零星红窗或引擎推不动直接向作者汇报，勿擅自叠洗。',
     metrics,
   };
 }

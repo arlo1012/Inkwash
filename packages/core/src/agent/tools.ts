@@ -39,7 +39,7 @@ const TOOL_CATALOG: ReadonlyArray<{
   {
     name: 'replace_snippets',
     description:
-      '在指定段落内执行精确子串替换（oldText -> newText），其余字符与段落字节级原样保留；最适合改数字、时间、专名、极性、称谓等局部硬伤修复。',
+      '在指定段落内执行精确子串替换（oldText -> newText），其余字符与段落字节级原样保留；用于修复数字、时间、专名、极性、称谓、漏句与明显病句等局部硬伤，默认不主动用于文风润色或替引擎整句降 AI 味。',
     schema: ReplaceSnippetsArgsSchema,
   },
   {
