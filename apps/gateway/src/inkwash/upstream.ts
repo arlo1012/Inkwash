@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lookup as defaultDnsLookup } from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import { isIP } from 'node:net';
 import { TtlCache } from '../state-store.js';
 import { performance } from 'node:perf_hooks';
@@ -28,6 +30,103 @@ import type { QueueOptions, SerialTaskQueue } from './task-queue.js';
 
 export const MAX_UPSTREAM_RESPONSE_BYTES = 8 * 1024 * 1024;
 const MAX_SAME_ORIGIN_303_HOPS = 8;
+/** Node.js undici global fetch enforces a fixed 300s headersTimeout; use native http/https above this threshold. */
+const LONG_TIMEOUT_THRESHOLD_MS = 240_000;
+
+function shouldBypassEnvProxy(url: URL): boolean {
+  const proxyEnv =
+    url.protocol === 'https:'
+      ? process.env.HTTPS_PROXY || process.env.https_proxy || ''
+      : process.env.HTTP_PROXY || process.env.http_proxy || '';
+  if (!proxyEnv.trim()) return true;
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === 'host.docker.internal') {
+    return true;
+  }
+  const noProxy = (process.env.NO_PROXY || process.env.no_proxy || '').trim();
+  if (!noProxy) return false;
+  for (const rawEntry of noProxy.split(',')) {
+    const entry = rawEntry.trim().toLowerCase().replace(/:\d+$/, '');
+    if (!entry) continue;
+    if (entry === '*') return true;
+    const bare = entry.startsWith('.') ? entry.slice(1) : entry;
+    if (host === bare || host.endsWith(`.${bare}`)) return true;
+  }
+  return false;
+}
+
+function nodeDirectFetchNoHeadersTimeout(
+  urlStr: string,
+  init: {
+    method: 'GET' | 'POST';
+    headers: Record<string, string>;
+    body?: string;
+    signal: AbortSignal;
+  },
+): Promise<Response> {
+  return new Promise<Response>((resolve, reject) => {
+    const parsed = new URL(urlStr);
+    const mod = parsed.protocol === 'https:' ? https : http;
+    const headers: Record<string, string | number> = { ...init.headers };
+    if (init.body !== undefined) {
+      headers['Content-Length'] = Buffer.byteLength(init.body, 'utf8');
+    }
+
+    const req = mod.request(
+      parsed,
+      {
+        method: init.method,
+        headers,
+        signal: init.signal,
+      },
+      (res) => {
+        const status = res.statusCode ?? 502;
+        const respHeaders = new Headers();
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (Array.isArray(v)) {
+            for (const item of v) respHeaders.append(k, item);
+          } else if (v !== undefined) {
+            respHeaders.set(k, v);
+          }
+        }
+
+        if (status < 200 || status >= 300) {
+          res.resume();
+          resolve(new Response(null, { status, headers: respHeaders }));
+          return;
+        }
+
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on('data', (chunk: Buffer | string) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buf.byteLength;
+          if (total > MAX_UPSTREAM_RESPONSE_BYTES) {
+            req.destroy(new ResponseTooLargeError());
+            return;
+          }
+          chunks.push(buf);
+        });
+        res.on('end', () => {
+          resolve(new Response(Buffer.concat(chunks), { status, headers: respHeaders }));
+        });
+        res.on('error', (err) => {
+          reject(init.signal.aborted ? (init.signal.reason ?? err) : err);
+        });
+      },
+    );
+
+    req.setTimeout(0);
+    req.on('error', (err) => {
+      reject(init.signal.aborted ? (init.signal.reason ?? err) : err);
+    });
+
+    if (init.body !== undefined) {
+      req.write(init.body);
+    }
+    req.end();
+  });
+}
 
 export const RawSurgicalResponseSchema = z.object({
   rewritten_text: z.string(),
@@ -413,14 +512,25 @@ export class InkwashUpstreamClient {
           : { ...baseHeaders };
 
       let hops = 0;
+      const useDirectLongHttp =
+        this.fetchImpl === globalThis.fetch &&
+        options.timeoutMs > LONG_TIMEOUT_THRESHOLD_MS &&
+        shouldBypassEnvProxy(baseUrl);
       while (true) {
-        res = await this.fetchImpl(currentUrl, {
-          method: currentMethod,
-          headers: currentHeaders,
-          ...(currentBody !== undefined ? { body: currentBody } : {}),
-          redirect: 'manual',
-          signal: combinedSignal,
-        });
+        res = useDirectLongHttp
+          ? await nodeDirectFetchNoHeadersTimeout(currentUrl, {
+              method: currentMethod,
+              headers: currentHeaders,
+              ...(currentBody !== undefined ? { body: currentBody } : {}),
+              signal: combinedSignal,
+            })
+          : await this.fetchImpl(currentUrl, {
+              method: currentMethod,
+              headers: currentHeaders,
+              ...(currentBody !== undefined ? { body: currentBody } : {}),
+              redirect: 'manual',
+              signal: combinedSignal,
+            });
 
         // Long-running serverless upstreams may emit a same-origin HTTP 303 See Other keepalive
         // redirect while inference continues. Follow strictly same-origin 303 hops while blocking

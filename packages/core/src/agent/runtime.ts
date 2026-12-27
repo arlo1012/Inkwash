@@ -828,9 +828,11 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
           turn.linkedRevisionIds.push(outcome.createdRevisionId);
         }
         if (toolName === 'run_inkwash_rewrite' && pendingRewriteKey) {
-          executedRewriteKeys.add(pendingRewriteKey);
-          if (isUnscopedFullRewrite && (outcome.ok || outcome.createdRevisionId)) {
-            fullChapterRewriteCount += 1;
+          if (outcome.ok || outcome.createdRevisionId) {
+            executedRewriteKeys.add(pendingRewriteKey);
+            if (isUnscopedFullRewrite) {
+              fullChapterRewriteCount += 1;
+            }
           }
         }
         if (toolName === 'patch_paragraphs' && currentMode === 'engine-auto') {

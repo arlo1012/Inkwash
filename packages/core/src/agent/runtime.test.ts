@@ -1312,4 +1312,62 @@ describe('Agent baseline refresh and approval defaults', () => {
     expect(llmFirstTurn.toolCalls.every((t) => t.status === 'succeeded')).toBe(true);
     expect(llmFirstExec.patch_paragraphs).toHaveBeenCalledTimes(3);
   });
+
+  it('allows retrying run_inkwash_rewrite on the same text when the previous attempt failed without creating a revision', async () => {
+    const rewriteToolCall = (id: string) =>
+      makeChatSse([
+        `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"${id}","type":"function","function":{"name":"run_inkwash_rewrite","arguments":"{\\"force\\":true}"}}]}}]}\n\n`,
+        'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+        'data: [DONE]\n\n',
+      ]);
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(rewriteToolCall('call_rw_fail'))
+        .mockResolvedValueOnce(rewriteToolCall('call_rw_ok'))
+        .mockResolvedValueOnce(
+          makeChatSse([
+            'data: {"choices":[{"delta":{"content":"重试整章精修成功。"}}]}\n\n',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+            'data: [DONE]\n\n',
+          ]),
+        ),
+    );
+    const proj = createWorkspaceProject({
+      title: '失败重试不拦截',
+      initialContent: '原始第一段正文内容。',
+      policy: defaultInkwashPolicy('balanced', 'engine-auto'),
+    });
+    const exec = successfulExecutor();
+    exec.run_inkwash_rewrite = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        summary: '整章精修失败',
+        contentForModel: '服务暂时不可用，请稍后重试',
+        error: '服务暂时不可用，请稍后重试',
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        summary: '整章精修完成',
+        contentForModel: '整章精修完成',
+        createdRevisionId: 'rev_retry_ok',
+      });
+
+    const turn = await runAgentTurn({
+      profile: testProfile(),
+      getProject: () => proj,
+      history: [],
+      userMessage: '执行整章精修',
+      executionMode: 'auto',
+      executor: exec,
+      onTurnUpdate: () => undefined,
+    });
+
+    expect(exec.run_inkwash_rewrite).toHaveBeenCalledTimes(2);
+    expect(turn.toolCalls[0]?.status).toBe('failed');
+    expect(turn.toolCalls[1]?.status).toBe('succeeded');
+    expect(turn.toolCalls[1]?.summary).not.toContain('重复相同区间改写已拦截');
+  });
 });
