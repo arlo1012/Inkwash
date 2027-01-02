@@ -627,4 +627,142 @@ describe('provider completion and parameter guards', () => {
     expect(body.reasoning_effort).toBe('none');
     expect(body.metadata).toEqual({ call_source: 'inkwash' });
   });
+
+  it('applies standard prompt-caching markers and parses cached usage across Anthropic, OpenAI Responses/Chat, and Gemini', async () => {
+    // 1. Anthropic: system + last tool + last user/tool_result cache_control + cached usage
+    const anthropicSpy = vi.fn().mockResolvedValue(
+      sseEvents([
+        {
+          type: 'message_start',
+          message: {
+            usage: {
+              input_tokens: 120,
+              cache_read_input_tokens: 4096,
+              cache_creation_input_tokens: 512,
+            },
+          },
+        },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'OK' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 12 } },
+        { type: 'message_stop' },
+      ]),
+    );
+    vi.stubGlobal('fetch', anthropicSpy);
+    const antEvents = await collect(
+      streamLlmCompletion({
+        profile: createProfileFromPreset('anthropic', 'ant'),
+        messages: [
+          { role: 'system', content: 'STATIC_SYSTEM' },
+          { role: 'user', content: 'hello' },
+        ],
+        tools: [
+          { name: 't1', description: 'd1', parameters: { type: 'object' } },
+          { name: 't2', description: 'd2', parameters: { type: 'object' } },
+        ],
+      }),
+    );
+    const antBody = requestBody(anthropicSpy.mock.calls[0]);
+    expect(antBody.system).toEqual([
+      { type: 'text', text: 'STATIC_SYSTEM', cache_control: { type: 'ephemeral' } },
+    ]);
+    expect((antBody.tools as Array<Record<string, unknown>>)[0]?.cache_control).toBeUndefined();
+    expect((antBody.tools as Array<Record<string, unknown>>)[1]?.cache_control).toEqual({
+      type: 'ephemeral',
+    });
+    expect(antBody.messages).toEqual([
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'hello', cache_control: { type: 'ephemeral' } }],
+      },
+    ]);
+    expect(antEvents.find((e) => e.type === 'usage')).toEqual({
+      type: 'usage',
+      usage: {
+        inputTokens: 120,
+        outputTokens: 12,
+        cachedInputTokens: 4096,
+        cacheCreationInputTokens: 512,
+      },
+    });
+
+    // 2. OpenAI Responses: prompt_cache_key + input_tokens_details.cached_tokens
+    const respSpy = vi.fn().mockResolvedValue(
+      sseEvents([
+        {
+          type: 'response.completed',
+          response: {
+            status: 'completed',
+            usage: {
+              input_tokens: 5000,
+              output_tokens: 80,
+              input_tokens_details: { cached_tokens: 4096 },
+            },
+          },
+        },
+      ]),
+    );
+    vi.stubGlobal('fetch', respSpy);
+    const respEvents = await collect(
+      streamLlmCompletion({
+        profile: createProfileFromPreset('openai', 'oai'),
+        messages: [{ role: 'user', content: 'hi' }],
+        promptCacheKey: 'inkwash:proj_1',
+      }),
+    );
+    expect(requestBody(respSpy.mock.calls[0]).prompt_cache_key).toBe('inkwash:proj_1');
+    expect(respEvents.find((e) => e.type === 'usage')).toEqual({
+      type: 'usage',
+      usage: { inputTokens: 5000, outputTokens: 80, cachedInputTokens: 4096 },
+    });
+
+    // 3. OpenAI Chat: prompt_cache_key omitted for third-party DeepSeek, parses prompt_cache_hit_tokens
+    const dsSpy = vi.fn().mockResolvedValue(
+      sseEvents([
+        {
+          choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 3000, completion_tokens: 20, prompt_cache_hit_tokens: 2816 },
+        },
+      ]),
+    );
+    vi.stubGlobal('fetch', dsSpy);
+    const dsEvents = await collect(
+      streamLlmCompletion({
+        profile: createProfileFromPreset('deepseek', 'ds'),
+        messages: [{ role: 'user', content: 'hi' }],
+        promptCacheKey: 'inkwash:proj_1',
+      }),
+    );
+    expect(requestBody(dsSpy.mock.calls[0]).prompt_cache_key).toBeUndefined();
+    expect(dsEvents.find((e) => e.type === 'usage')).toEqual({
+      type: 'usage',
+      usage: { inputTokens: 3000, outputTokens: 20, cachedInputTokens: 2816 },
+    });
+
+    // 4. Google Gemini: parses cachedContentTokenCount
+    const gemSpy = vi.fn().mockResolvedValue(
+      sseEvents([
+        {
+          candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }],
+          usageMetadata: {
+            promptTokenCount: 4000,
+            candidatesTokenCount: 30,
+            cachedContentTokenCount: 3072,
+          },
+        },
+      ]),
+    );
+    vi.stubGlobal('fetch', gemSpy);
+    const gemEvents = await collect(
+      streamLlmCompletion({
+        profile: createProfileFromPreset('google-gemini', 'gem'),
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+    );
+    expect(gemEvents.find((e) => e.type === 'usage')).toEqual({
+      type: 'usage',
+      usage: { inputTokens: 4000, outputTokens: 30, cachedInputTokens: 3072 },
+    });
+  });
 });

@@ -77,12 +77,52 @@ function toAnthropicPayload(messages: LlmMessage[]): {
   };
 }
 
+const EPHEMERAL_CACHE_CONTROL = { type: 'ephemeral' } as const;
+
+function applyAnthropicUserCacheBreakpoint(
+  messages: Array<{ role: 'user' | 'assistant'; content: unknown }>,
+): Array<{ role: 'user' | 'assistant'; content: unknown }> {
+  // Claude Code standard: place a sliding ephemeral cache breakpoint on the latest user/tool_result
+  // message without mutating assistant blocks (preserves signed thinking & append-only prefix).
+  let targetIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role === 'user') {
+      targetIdx = i;
+      break;
+    }
+  }
+  if (targetIdx < 0) return messages;
+
+  const target = messages[targetIdx]!;
+  if (typeof target.content === 'string') {
+    if (!target.content) return messages;
+    const next = [...messages];
+    next[targetIdx] = {
+      ...target,
+      content: [{ type: 'text', text: target.content, cache_control: EPHEMERAL_CACHE_CONTROL }],
+    };
+    return next;
+  }
+  if (Array.isArray(target.content) && target.content.length > 0) {
+    const blocks = [...(target.content as Array<Record<string, unknown>>)];
+    const lastBlock = blocks[blocks.length - 1];
+    if (lastBlock && typeof lastBlock === 'object') {
+      blocks[blocks.length - 1] = { ...lastBlock, cache_control: EPHEMERAL_CACHE_CONTROL };
+      const next = [...messages];
+      next[targetIdx] = { ...target, content: blocks };
+      return next;
+    }
+  }
+  return messages;
+}
+
 function toAnthropicTools(tools?: LlmToolSpec[]): Array<Record<string, unknown>> | undefined {
   if (!tools?.length) return undefined;
-  return tools.map((t) => ({
+  return tools.map((t, idx) => ({
     name: t.name,
     description: t.description,
     input_schema: t.parameters,
+    ...(idx === tools.length - 1 ? { cache_control: EPHEMERAL_CACHE_CONTROL } : {}),
   }));
 }
 
@@ -90,7 +130,14 @@ interface AnthropicEventPayload {
   type?: string;
   index?: number;
   error?: { message?: string };
-  message?: { usage?: { input_tokens?: number; output_tokens?: number } };
+  message?: {
+    usage?: {
+      input_tokens?: number;
+      output_tokens?: number;
+      cache_read_input_tokens?: number;
+      cache_creation_input_tokens?: number;
+    };
+  };
   content_block?: Record<string, unknown> & { type?: string; id?: string; name?: string };
   delta?: {
     type?: string;
@@ -128,7 +175,8 @@ export async function* streamAnthropicMessages(
   }
   applyCustomHeaders(headers, profile);
 
-  const { system, messages: formattedMessages } = toAnthropicPayload(messages);
+  const { system, messages: rawFormattedMessages } = toAnthropicPayload(messages);
+  const formattedMessages = applyAnthropicUserCacheBreakpoint(rawFormattedMessages);
   const body: Record<string, unknown> = {
     model: profile.model,
     messages: formattedMessages,
@@ -136,7 +184,7 @@ export async function* streamAnthropicMessages(
     stream: true,
   };
   if (system) {
-    body.system = system;
+    body.system = [{ type: 'text', text: system, cache_control: EPHEMERAL_CACHE_CONTROL }];
   }
   const thinkingBudget = profile.parameters.thinkingBudget ?? 0;
   if (thinkingBudget >= 1024) {
@@ -174,6 +222,8 @@ export async function* streamAnthropicMessages(
   const toolJson = new Map<number, string>();
   let inputTokens: number | undefined;
   let outputTokens: number | undefined;
+  let cachedInputTokens: number | undefined;
+  let cacheCreationInputTokens: number | undefined;
   let finishReason: string | undefined;
   let completed = false;
 
@@ -194,6 +244,8 @@ export async function* streamAnthropicMessages(
     if (evType === 'message_start') {
       inputTokens = payload.message?.usage?.input_tokens;
       outputTokens = payload.message?.usage?.output_tokens;
+      cachedInputTokens = payload.message?.usage?.cache_read_input_tokens;
+      cacheCreationInputTokens = payload.message?.usage?.cache_creation_input_tokens;
     } else if (evType === 'content_block_start' && payload.content_block) {
       const index = payload.index ?? 0;
       if (blocks.has(index)) throw new ProviderError('Claude 内容块索引重复', 'INVALID_RESPONSE');
@@ -297,8 +349,21 @@ export async function* streamAnthropicMessages(
       };
     }
   }
-  if (inputTokens !== undefined || outputTokens !== undefined) {
-    yield { type: 'usage', usage: { inputTokens, outputTokens } };
+  if (
+    inputTokens !== undefined ||
+    outputTokens !== undefined ||
+    cachedInputTokens !== undefined ||
+    cacheCreationInputTokens !== undefined
+  ) {
+    yield {
+      type: 'usage',
+      usage: {
+        inputTokens,
+        outputTokens,
+        ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+        ...(cacheCreationInputTokens !== undefined ? { cacheCreationInputTokens } : {}),
+      },
+    };
   }
   yield { type: 'done', finishReason };
 }

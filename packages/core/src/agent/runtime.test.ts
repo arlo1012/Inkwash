@@ -854,7 +854,7 @@ describe('Agent baseline refresh and approval defaults', () => {
     }
   });
 
-  it('keeps systemPrompt static across steps, injects ephemeral workspace_state, and folds stale pre-rewrite reads on paragraph-count change', async () => {
+  it('keeps strict append-only KV-cache prefix across steps, emits workspace_state only when changed, and never mutates prior messages under normal budget', async () => {
     const seenRequests: Array<{
       messages: Array<{ role: string; content?: string }>;
     }> = [];
@@ -868,6 +868,12 @@ describe('Agent baseline refresh and approval defaults', () => {
         recordBody(init);
         return Promise.resolve(
           toolResponse([{ name: 'get_article_state', args: { fromParagraph: 1, toParagraph: 3 } }]),
+        );
+      })
+      .mockImplementationOnce((_url: string, init?: RequestInit) => {
+        recordBody(init);
+        return Promise.resolve(
+          toolResponse([{ name: 'get_article_state', args: { fromParagraph: 2, toParagraph: 3 } }]),
         );
       })
       .mockImplementationOnce((_url: string, init?: RequestInit) => {
@@ -887,7 +893,7 @@ describe('Agent baseline refresh and approval defaults', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     let project = createWorkspaceProject({
-      title: '上下文折叠测试',
+      title: '严格追加前缀测试',
       initialContent: '旧版第一段正文。\n\n旧版第二段正文。\n\n旧版第三段正文。',
       policy: defaultInkwashPolicy('balanced', 'engine-auto'),
     });
@@ -897,8 +903,8 @@ describe('Agent baseline refresh and approval defaults', () => {
       summary: '读取第 1-3 段',
       contentForModel:
         '当前版本摘要（共 3 段）\n' +
-        `[P1] 旧版第一段正文。${'这里是用于触发上下文折叠阈值的冗长旧版正文内容。'.repeat(5)}\n\n` +
-        `[P2] 旧版第二段正文。${'这里是用于触发上下文折叠阈值的冗长旧版正文内容。'.repeat(5)}\n\n` +
+        `[P1] 旧版第一段正文。${'这里是正文内容。'.repeat(5)}\n\n` +
+        `[P2] 旧版第二段正文。${'这里是正文内容。'.repeat(5)}\n\n` +
         '[P3] 旧版第三段正文。',
     });
     executor.run_inkwash_rewrite = vi.fn().mockImplementation(() => {
@@ -926,25 +932,29 @@ describe('Agent baseline refresh and approval defaults', () => {
       onTurnUpdate: () => undefined,
     });
 
-    expect(seenRequests).toHaveLength(3);
-    // System prompt is byte-identical across all 3 steps (KV cache friendly)
-    const sys0 = seenRequests[0]!.messages[0]!.content;
-    const sys1 = seenRequests[1]!.messages[0]!.content;
-    const sys2 = seenRequests[2]!.messages[0]!.content;
-    expect(sys0).toBe(sys1);
-    expect(sys1).toBe(sys2);
-    expect(sys0).not.toContain('旧版第一段正文');
+    expect(seenRequests).toHaveLength(4);
+    // Strict append-only prefix invariant: every prior message in step k is 100% byte-identical in step k+1
+    for (let k = 0; k < seenRequests.length - 1; k += 1) {
+      const prev = seenRequests[k]!.messages;
+      const next = seenRequests[k + 1]!.messages;
+      expect(next.length).toBeGreaterThan(prev.length);
+      expect(next.slice(0, prev.length)).toEqual(prev);
+    }
 
-    // Trailing message on step 3 carries ephemeral <workspace_state> with updated paragraph count (2)
-    const step3Msgs = seenRequests[2]!.messages;
-    const trailingContent = step3Msgs[step3Msgs.length - 1]!.content ?? '';
-    expect(trailingContent).toContain('<workspace_state>');
-    expect(trailingContent).toContain('共 2 段');
+    // Step 0 carries initial <workspace_state> permanently on user message
+    expect(seenRequests[0]!.messages[1]!.content).toContain('<workspace_state>');
+    expect(seenRequests[0]!.messages[1]!.content).toContain('共 3 段');
 
-    // Step 1's stale get_article_state tool result is folded after paragraph count changed 3 -> 2
-    const firstToolMsg = step3Msgs.find((m) => m.role === 'tool');
-    expect(firstToolMsg?.content).toContain('[已折叠：');
-    expect(firstToolMsg?.content).not.toContain('旧版第一段正文');
+    // Step 1 & Step 2 were pure reads (revision unchanged) -> no redundant <workspace_state> appended
+    const step1Last = seenRequests[1]!.messages[seenRequests[1]!.messages.length - 1]!.content ?? '';
+    const step2Last = seenRequests[2]!.messages[seenRequests[2]!.messages.length - 1]!.content ?? '';
+    expect(step1Last).not.toContain('<workspace_state>');
+    expect(step2Last).not.toContain('<workspace_state>');
+
+    // Step 3 follows run_inkwash_rewrite (revision changed 3 -> 2) -> updated <workspace_state> appended once
+    const step3Last = seenRequests[3]!.messages[seenRequests[3]!.messages.length - 1]!.content ?? '';
+    expect(step3Last).toContain('<workspace_state>');
+    expect(step3Last).toContain('共 2 段');
   });
 
   it('allows scoped section run_inkwash_rewrite({ range }) and caps full-chapter rewrites to 1 per turn', async () => {
@@ -1111,7 +1121,7 @@ describe('Agent baseline refresh and approval defaults', () => {
     expect(executor.replace_snippets).toHaveBeenCalledTimes(1);
   });
 
-  it('folds older get_article_state (incl. pre_engine & flat paragraph count) and older scan_article payloads to stop token snowballs', async () => {
+  it('never folds parallel reads in normal budget, deduplicates exact repeated reads on unchanged revision, and runs one-shot batch compaction only above high-water mark', async () => {
     const seenRequests: Array<{
       messages: Array<{ role: string; content?: string }>;
     }> = [];
@@ -1122,30 +1132,41 @@ describe('Agent baseline refresh and approval defaults', () => {
 
     const fetchMock = vi
       .fn()
-      .mockImplementationOnce((_url: string, init?: RequestInit) => {
-        recordBody(init);
-        return Promise.resolve(toolResponse([{ name: 'scan_article', args: { attempt: 0 } }]));
-      })
+      // Step 0: 4 parallel get_article_state calls (would have self-folded read#1 under old limit=3)
       .mockImplementationOnce((_url: string, init?: RequestInit) => {
         recordBody(init);
         return Promise.resolve(
           toolResponse([
             { name: 'get_article_state', args: { fromParagraph: 1, toParagraph: 2 } },
-            {
-              name: 'get_article_state',
-              args: { source: 'pre_engine', queries: ['旧物'] },
-            },
+            { name: 'get_article_state', args: { source: 'pre_engine', queries: ['旧物'] } },
             { name: 'get_article_state', args: { fromParagraph: 1, toParagraph: 1 } },
             { name: 'get_article_state', args: { fromParagraph: 2, toParagraph: 2 } },
+          ]),
+        );
+      })
+      // Step 1: tries to re-read exact same range {fromParagraph:1, toParagraph:2} -> deduplicated!
+      // Plus a new scan_article that pushes total chars over custom highWaterChars on Step 2.
+      .mockImplementationOnce((_url: string, init?: RequestInit) => {
+        recordBody(init);
+        return Promise.resolve(
+          toolResponse([
+            { name: 'get_article_state', args: { fromParagraph: 1, toParagraph: 2 } },
             { name: 'scan_article', args: { attempt: 1 } },
           ]),
+        );
+      })
+      // Step 2: after high-water batch compaction cleared read#1, re-reading {fromParagraph:1, toParagraph:2} works again!
+      .mockImplementationOnce((_url: string, init?: RequestInit) => {
+        recordBody(init);
+        return Promise.resolve(
+          toolResponse([{ name: 'get_article_state', args: { fromParagraph: 1, toParagraph: 2 } }]),
         );
       })
       .mockImplementationOnce((_url: string, init?: RequestInit) => {
         recordBody(init);
         return Promise.resolve(
           makeChatSse([
-            'data: {"choices":[{"delta":{"content":"检查完成。"}}]}\n\n',
+            'data: {"choices":[{"delta":{"content":"核对与压缩验证完成。"}}]}\n\n',
             'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
             'data: [DONE]\n\n',
           ]),
@@ -1154,7 +1175,7 @@ describe('Agent baseline refresh and approval defaults', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const project = createWorkspaceProject({
-      title: '平段数折叠测试',
+      title: '高水位压缩与去重测试',
       initialContent: '第一段正文。\n\n第二段正文。',
       policy: defaultInkwashPolicy('balanced', 'engine-auto'),
     });
@@ -1165,43 +1186,55 @@ describe('Agent baseline refresh and approval defaults', () => {
       return Promise.resolve({
         ok: true,
         summary: `读取批次#${readCall}`,
-        contentForModel: `READ_PAYLOAD_${readCall}: ` + '正文片段内容填充。'.repeat(40),
+        contentForModel: `READ_PAYLOAD_${readCall}: ` + '正文片段内容填充。'.repeat(60),
       });
     });
-    let scanCall = 0;
-    executor.scan_article = vi.fn().mockImplementation(() => {
-      scanCall += 1;
-      return Promise.resolve({
-        ok: true,
-        summary: `体检#${scanCall}`,
-        contentForModel: `SCAN_PAYLOAD_${scanCall}: ` + '体检窗口详细明细。'.repeat(40),
-      });
+    executor.scan_article = vi.fn().mockResolvedValue({
+      ok: true,
+      summary: '体检#1',
+      contentForModel: 'SCAN_PAYLOAD_1: ' + '体检窗口详细明细。'.repeat(120),
     });
 
     await runAgentTurn({
       profile: testProfile(),
       getProject: () => project,
       history: [],
-      userMessage: '多次体检并读取',
+      userMessage: '并行读取并测试高水位压缩',
       executionMode: 'auto',
+      // Step 0 total (~3k chars) stays under 3,500 -> all 4 parallel reads arrive intact on Step 1!
+      // Adding scan_article (~1.1k chars) pushes Step 2 over 3,500 -> one-shot batch compaction fires
+      // ONLY on strictly older Step 0 reads, never touching Step 1's freshly returned scan_article!
+      contextCompaction: { highWaterChars: 3_500, lowWaterChars: 2_200 },
       executor,
       onTurnUpdate: () => undefined,
     });
 
-    expect(seenRequests).toHaveLength(3);
-    const step3ToolMsgs = seenRequests[2]!.messages.filter((m) => m.role === 'tool');
-    // 6 tool results total: scan#1, read#1, read#2(pre_engine), read#3, read#4, scan#2
-    expect(step3ToolMsgs).toHaveLength(6);
-    // scan#1 folded, scan#2 kept
-    expect(step3ToolMsgs[0]!.content).toContain('[已折叠：历史体检回执');
-    expect(step3ToolMsgs[0]!.content).not.toContain('SCAN_PAYLOAD_1');
-    expect(step3ToolMsgs[5]!.content).toContain('SCAN_PAYLOAD_2');
-    // read#1 folded (older than latest 3 reads even though paragraphCount stayed 2), read#2..4 kept
-    expect(step3ToolMsgs[1]!.content).toContain('[已折叠：历史读取');
-    expect(step3ToolMsgs[1]!.content).not.toContain('READ_PAYLOAD_1');
-    expect(step3ToolMsgs[2]!.content).toContain('READ_PAYLOAD_2');
-    expect(step3ToolMsgs[3]!.content).toContain('READ_PAYLOAD_3');
-    expect(step3ToolMsgs[4]!.content).toContain('READ_PAYLOAD_4');
+    expect(seenRequests).toHaveLength(4);
+
+    // On Step 1: ALL 4 parallel reads from Step 0 are 100% unfolded (model actually gets to see all 4!)
+    const step1Tools = seenRequests[1]!.messages.filter((m) => m.role === 'tool');
+    expect(step1Tools).toHaveLength(4);
+    expect(step1Tools[0]!.content).toContain('READ_PAYLOAD_1');
+    expect(step1Tools[1]!.content).toContain('READ_PAYLOAD_2');
+    expect(step1Tools[2]!.content).toContain('READ_PAYLOAD_3');
+    expect(step1Tools[3]!.content).toContain('READ_PAYLOAD_4');
+
+    // On Step 2:
+    // - Exact duplicate read in Step 1 was short-circuited (didn't call executor)
+    // - High-water batch compaction compacted older Step 0 reads, NEVER touching Step 1's fresh scan_article
+    const step2Tools = seenRequests[2]!.messages.filter((m) => m.role === 'tool');
+    expect(step2Tools[0]!.content).toContain('[已压缩：历史读取');
+    expect(step2Tools[4]!.content).toContain('已在上方历史记录中完整呈现');
+    expect(step2Tools[5]!.content).toContain('SCAN_PAYLOAD_1');
+
+    // On Step 3: re-reading {fromParagraph:1, toParagraph:2} AFTER it was compacted actually calls executor again!
+    expect(executor.get_article_state).toHaveBeenCalledTimes(5);
+    const step3Tools = seenRequests[3]!.messages.filter((m) => m.role === 'tool');
+    expect(step3Tools[6]!.content).toContain('READ_PAYLOAD_5');
+    // And after Step 2 compacted, Step 3 resumed strict append-only prefix of Step 2!
+    expect(seenRequests[3]!.messages.slice(0, seenRequests[2]!.messages.length)).toEqual(
+      seenRequests[2]!.messages,
+    );
   });
 
   it('triggers engine-auto self-fix anti-spin guard on 3rd self-fix while still allowing verify-fix and llm-first', async () => {

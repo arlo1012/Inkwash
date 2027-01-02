@@ -30,6 +30,8 @@ export interface LlmToolSpec {
 export interface LlmUsage {
   inputTokens?: number;
   outputTokens?: number;
+  cachedInputTokens?: number;
+  cacheCreationInputTokens?: number;
 }
 
 export type LlmStreamEvent =
@@ -44,6 +46,8 @@ export interface LlmStreamRequest {
   profile: ProviderProfile;
   messages: LlmMessage[];
   tools?: LlmToolSpec[];
+  /** Stable session-scoped prompt cache routing key (e.g. OpenAI Responses prompt_cache_key). */
+  promptCacheKey?: string;
   signal?: AbortSignal;
 }
 

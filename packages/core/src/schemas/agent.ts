@@ -164,6 +164,8 @@ export const ChatTurnSchema = z.object({
     .object({
       inputTokens: z.number().int().optional(),
       outputTokens: z.number().int().optional(),
+      cachedInputTokens: z.number().int().optional(),
+      cacheCreationInputTokens: z.number().int().optional(),
     })
     .optional(),
   error: z.string().optional(),

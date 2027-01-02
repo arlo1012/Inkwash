@@ -74,8 +74,8 @@ export function buildAgentSystemPrompt(params: {
   /**
    * When false (default in multi-step runtime), the system prompt is 100% byte-identical
    * across chapters, policy toggles, and entity lists to maximize KV/prompt cache hits;
-   * dynamic policy, knownEntities, revision counts, and latestScan are injected ephemerally
-   * at the tail of each step via `buildAgentDynamicStateMessage`.
+   * dynamic policy, knownEntities, revision counts, and latestScan are appended in-place
+   * ONLY on step 0 or when workspace state actually changes (strict append-only prefix).
    * When true (legacy single-shot callers), dynamic fields are appended AFTER the static
    * discipline prefix so the static prefix still hits prompt cache.
    */

@@ -134,6 +134,7 @@ interface GeminiStreamChunk {
   usageMetadata?: {
     promptTokenCount?: number;
     candidatesTokenCount?: number;
+    cachedContentTokenCount?: number;
   };
 }
 
@@ -229,11 +230,13 @@ export async function* streamGoogleGemini(req: LlmStreamRequest): AsyncGenerator
     }
 
     if (chunk.usageMetadata) {
+      const cachedInputTokens = chunk.usageMetadata.cachedContentTokenCount;
       yield {
         type: 'usage',
         usage: {
           inputTokens: chunk.usageMetadata.promptTokenCount,
           outputTokens: chunk.usageMetadata.candidatesTokenCount,
+          ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
         },
       };
     }

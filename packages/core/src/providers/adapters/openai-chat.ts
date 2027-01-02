@@ -77,6 +77,10 @@ interface OpenAiChatStreamChunk {
   usage?: {
     prompt_tokens?: number;
     completion_tokens?: number;
+    prompt_cache_hit_tokens?: number;
+    prompt_tokens_details?: {
+      cached_tokens?: number;
+    };
   };
 }
 
@@ -122,6 +126,13 @@ export async function* streamOpenAiChat(req: LlmStreamRequest): AsyncGenerator<L
     stream_options: { include_usage: true },
     ...openAiParameters(profile, 'chat'),
   };
+  if (
+    req.promptCacheKey &&
+    body.prompt_cache_key === undefined &&
+    (profile.presetId === 'openai' || /^https:\/\/api\.openai\.com(\/|$)/i.test(baseUrl))
+  ) {
+    body.prompt_cache_key = req.promptCacheKey;
+  }
   if (profile.parameters.reasoningEffort !== undefined) {
     body.reasoning_effort = profile.parameters.reasoningEffort;
   }
@@ -165,11 +176,14 @@ export async function* streamOpenAiChat(req: LlmStreamRequest): AsyncGenerator<L
     }
 
     if (parsed.usage) {
+      const cachedInputTokens =
+        parsed.usage.prompt_tokens_details?.cached_tokens ?? parsed.usage.prompt_cache_hit_tokens;
       yield {
         type: 'usage',
         usage: {
           inputTokens: parsed.usage.prompt_tokens,
           outputTokens: parsed.usage.completion_tokens,
+          ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
         },
       };
     }

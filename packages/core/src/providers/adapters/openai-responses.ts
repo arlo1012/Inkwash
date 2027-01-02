@@ -101,6 +101,9 @@ interface ResponsesEventPayload {
     usage?: {
       input_tokens?: number;
       output_tokens?: number;
+      input_tokens_details?: {
+        cached_tokens?: number;
+      };
     };
   };
 }
@@ -130,6 +133,9 @@ export async function* streamOpenAiResponses(
     stream: true,
     ...openAiParameters(profile, 'responses'),
   };
+  if (req.promptCacheKey && body.prompt_cache_key === undefined) {
+    body.prompt_cache_key = req.promptCacheKey;
+  }
   if (instructions) {
     body.instructions = instructions;
   }
@@ -215,14 +221,17 @@ export async function* streamOpenAiResponses(
         throw new ProviderError('Responses 返回非完成状态', 'INVALID_RESPONSE');
       }
       completed = true;
-      if (payload.response?.usage)
+      if (payload.response?.usage) {
+        const cachedInputTokens = payload.response.usage.input_tokens_details?.cached_tokens;
         yield {
           type: 'usage',
           usage: {
             inputTokens: payload.response.usage.input_tokens,
             outputTokens: payload.response.usage.output_tokens,
+            ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
           },
         };
+      }
       break;
     }
   }

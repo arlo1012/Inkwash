@@ -89,6 +89,20 @@ export interface ApprovalDecision {
   switchToAuto?: boolean;
 }
 
+export interface ContextCompactionOptions {
+  /**
+   * High-water character budget for loop messages. One-shot batch compaction only runs
+   * when the append-only loop crosses this threshold (Codex / Claude / Gemini pattern).
+   * Defaults to 80_000 chars (~50k–60k tokens).
+   */
+  highWaterChars?: number;
+  /**
+   * Target character budget after one-shot batch compaction (hysteresis band so the
+   * rebuilt KV cache amortizes over many subsequent append-only steps). Defaults to 45_000.
+   */
+  lowWaterChars?: number;
+}
+
 export interface AgentRunOptions {
   profile: ProviderProfile;
   getProject: () => WorkspaceProject;
@@ -99,6 +113,8 @@ export interface AgentRunOptions {
   scope?: AgentToolContext['scope'];
   /** Upper bound on model steps for this turn; 0 or omitted lets the model run until it stops calling tools. */
   maxLoopSteps?: number;
+  /** Optional override for high-water one-shot context compaction thresholds. */
+  contextCompaction?: ContextCompactionOptions;
   executor: AgentToolExecutor;
   signal?: AbortSignal;
   onTurnUpdate: (turn: ChatTurn) => void;
@@ -268,70 +284,154 @@ function scopeRejection(
   return null;
 }
 
-interface ToolFoldMeta {
+interface CompactableToolMeta {
   tool: 'get_article_state' | 'scan_article';
   source?: 'current' | 'pre_engine';
+  revisionId: string;
   paragraphCount: number;
   summary: string;
+  readKey?: string;
 }
 
-const MAX_UNFOLDED_ARTICLE_READS = 3;
-const MAX_UNFOLDED_SCANS = 1;
+const DEFAULT_COMPACTION_HIGH_WATER_CHARS = 80_000;
+const DEFAULT_COMPACTION_LOW_WATER_CHARS = 45_000;
+const COMPACTABLE_MIN_CHARS = 240;
+const CONSECUTIVE_READ_ONLY_REMINDER_THRESHOLD = 8;
 const MAX_ENGINE_AUTO_SELF_FIX_CALLS = 2;
 
-function buildOutboundLoopMessages(
-  loopMessages: readonly LlmMessage[],
-  foldMetaByIndex: ReadonlyMap<number, ToolFoldMeta>,
-  currentParagraphCount: number,
-  dynamicStateBlock: string,
-): LlmMessage[] {
-  const readIndices: number[] = [];
-  const scanIndices: number[] = [];
-  for (const [idx, meta] of foldMetaByIndex.entries()) {
-    if (meta.tool === 'get_article_state') readIndices.push(idx);
-    else if (meta.tool === 'scan_article') scanIndices.push(idx);
-  }
-  readIndices.sort((a, b) => a - b);
-  scanIndices.sort((a, b) => a - b);
-  const keptReadIndices = new Set(readIndices.slice(-MAX_UNFOLDED_ARTICLE_READS));
-  const keptScanIndices = new Set(scanIndices.slice(-MAX_UNFOLDED_SCANS));
+const READ_ONLY_TOOLS = new Set<AgentToolName>(['get_article_state', 'scan_article']);
 
-  const outbound = loopMessages.map((msg, idx) => {
-    const meta = foldMetaByIndex.get(idx);
-    if (!meta || msg.role !== 'tool' || msg.content.length <= 240) {
-      return msg;
+function measureMessageChars(msg: LlmMessage): number {
+  let total = msg.content.length;
+  if (msg.toolCalls?.length) {
+    for (const tc of msg.toolCalls) {
+      total += tc.name.length + tc.argumentsJson.length + 32;
     }
-    if (meta.tool === 'get_article_state') {
-      if (meta.source !== 'pre_engine' && meta.paragraphCount !== currentParagraphCount) {
-        return {
-          ...msg,
-          content: `[已折叠：旧版本（共 ${meta.paragraphCount} 段）的 ${meta.summary}；当前正文已变为 ${currentParagraphCount} 段，旧段号已作废。如需按需核对改前原稿，请调用 get_article_state(source="pre_engine", queries=[...])。]`,
-        };
-      }
-      if (!keptReadIndices.has(idx)) {
-        return {
-          ...msg,
-          content: `[已折叠：历史读取（${meta.summary}）；为避免上下文膨胀已省略正文，如需复查请按需调用 get_article_state。]`,
-        };
-      }
-    } else if (meta.tool === 'scan_article' && !keptScanIndices.has(idx)) {
-      return {
-        ...msg,
-        content: `[已折叠：历史体检回执（${meta.summary}）；请以最新一次体检结果和 workspace_state 为准。]`,
-      };
-    }
-    return msg;
-  });
-
-  if (outbound.length > 0 && dynamicStateBlock) {
-    const lastIdx = outbound.length - 1;
-    const lastMsg = outbound[lastIdx]!;
-    outbound[lastIdx] = {
-      ...lastMsg,
-      content: lastMsg.content ? `${lastMsg.content}\n\n${dynamicStateBlock}` : dynamicStateBlock,
-    };
   }
-  return outbound;
+  return total;
+}
+
+function measureLoopChars(messages: readonly LlmMessage[]): number {
+  let total = 0;
+  for (const msg of messages) {
+    total += measureMessageChars(msg);
+  }
+  return total;
+}
+
+function canonicalArticleReadKey(
+  revisionId: string,
+  args: ReturnType<typeof GetArticleStateArgsSchema.parse>,
+): string {
+  const normalized = {
+    source: args.source,
+    fromParagraph: args.fromParagraph ?? null,
+    toParagraph: args.toParagraph ?? null,
+    paragraphs: args.paragraphs
+      ? [...new Set(args.paragraphs)].sort((a, b) => a - b)
+      : null,
+    queries: args.queries
+      ? [...new Set(args.queries.map((q) => q.trim()))].sort()
+      : null,
+    contextParagraphs: args.contextParagraphs ?? null,
+  };
+  return `${revisionId}:${JSON.stringify(normalized)}`;
+}
+
+/**
+ * Standard Codex / Claude / Gemini high-water one-shot batch compaction:
+ * - Never runs during normal single-chapter work (preserves strict append-only KV cache prefix).
+ * - Only fires once total loop chars cross `highWaterChars`, compacting strictly older
+ *   (`idx < protectedFromIdx`) read/scan tool payloads in priority order down to `lowWaterChars`.
+ * - Never compacts freshly appended tool results from the step that just finished.
+ */
+function compactLoopMessagesAtHighWater(params: {
+  loopMessages: LlmMessage[];
+  compactableMetaByIndex: Map<number, CompactableToolMeta>;
+  unfoldedReadIndexByKey: Map<string, number>;
+  currentHeadId: string;
+  currentParagraphCount: number;
+  protectedFromIdx: number;
+  highWaterChars: number;
+  lowWaterChars: number;
+  lastStateMessageIdx: number | null;
+}): { compactedCount: number; invalidatedLastState: boolean } {
+  const {
+    loopMessages,
+    compactableMetaByIndex,
+    unfoldedReadIndexByKey,
+    currentHeadId,
+    currentParagraphCount,
+    protectedFromIdx,
+    highWaterChars,
+    lowWaterChars,
+    lastStateMessageIdx,
+  } = params;
+
+  let totalChars = measureLoopChars(loopMessages);
+  if (totalChars <= highWaterChars) {
+    return { compactedCount: 0, invalidatedLastState: false };
+  }
+
+  const staleReads: number[] = [];
+  const allScans: number[] = [];
+  const otherReads: number[] = [];
+
+  for (const [idx, meta] of compactableMetaByIndex.entries()) {
+    if (idx >= protectedFromIdx) continue;
+    const msg = loopMessages[idx];
+    if (!msg || msg.role !== 'tool' || msg.content.length <= COMPACTABLE_MIN_CHARS) continue;
+    if (meta.tool === 'scan_article') {
+      allScans.push(idx);
+    } else if (meta.source !== 'pre_engine' && meta.revisionId !== currentHeadId) {
+      staleReads.push(idx);
+    } else {
+      otherReads.push(idx);
+    }
+  }
+
+  staleReads.sort((a, b) => a - b);
+  allScans.sort((a, b) => a - b);
+  otherReads.sort((a, b) => a - b);
+
+  // Keep the newest unfolded scan if it is the only scan in history.
+  const compactableScans = allScans.length > 1 ? allScans.slice(0, -1) : allScans;
+  const candidateOrder = [...staleReads, ...compactableScans, ...otherReads];
+
+  let compactedCount = 0;
+  let invalidatedLastState = false;
+
+  for (const idx of candidateOrder) {
+    if (totalChars <= lowWaterChars) break;
+    const meta = compactableMetaByIndex.get(idx);
+    const msg = loopMessages[idx];
+    if (!meta || !msg || msg.role !== 'tool') continue;
+
+    let replacement: string;
+    if (meta.tool === 'scan_article') {
+      replacement = `[已压缩：历史体检回执（${meta.summary}）；上下文超限已触发高水位批量压缩，请以最新体检结果和 workspace_state 为准。]`;
+    } else if (meta.source !== 'pre_engine' && meta.revisionId !== currentHeadId) {
+      replacement = `[已压缩：旧版本（${meta.revisionId}，共 ${meta.paragraphCount} 段）的 ${meta.summary}；当前正文已更新为 ${currentHeadId}（共 ${currentParagraphCount} 段），如需复查请按需调用 get_article_state。]`;
+    } else {
+      replacement = `[已压缩：历史读取（${meta.summary}）；上下文超限已触发高水位批量压缩，如需复查请按需调用 get_article_state。]`;
+    }
+
+    const saved = msg.content.length - replacement.length;
+    if (saved <= 0) continue;
+
+    loopMessages[idx] = { ...msg, content: replacement };
+    totalChars -= saved;
+    compactedCount += 1;
+    compactableMetaByIndex.delete(idx);
+    if (meta.readKey && unfoldedReadIndexByKey.get(meta.readKey) === idx) {
+      unfoldedReadIndexByKey.delete(meta.readKey);
+    }
+    if (lastStateMessageIdx === idx) {
+      invalidatedLastState = true;
+    }
+  }
+
+  return { compactedCount, invalidatedLastState };
 }
 
 function fingerprintText(text: string): string {
@@ -419,13 +519,33 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
     ...historyToLlmMessages(history),
     { role: 'user', content: userMessage },
   ];
-  const foldMetaByIndex = new Map<number, ToolFoldMeta>();
+  const compactableMetaByIndex = new Map<number, CompactableToolMeta>();
+  const unfoldedReadIndexByKey = new Map<string, number>();
+  const highWaterChars = Math.max(
+    1_000,
+    options.contextCompaction?.highWaterChars ?? DEFAULT_COMPACTION_HIGH_WATER_CHARS,
+  );
+  const lowWaterChars = Math.max(
+    500,
+    Math.min(
+      highWaterChars - 200,
+      options.contextCompaction?.lowWaterChars ?? DEFAULT_COMPACTION_LOW_WATER_CHARS,
+    ),
+  );
+  let lastEmittedStateFingerprint: string | null = null;
+  let lastStateMessageIdx: number | null = null;
+  let protectedFromIdx = loopMessages.length - 1;
+  let consecutiveReadOnlySteps = 0;
   let fullChapterRewriteCount = 0;
   let engineAutoSelfFixCount = 0;
   const executedRewriteKeys = new Set<string>();
 
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
+  let totalCachedInputTokens = 0;
+  let totalCacheCreationInputTokens = 0;
+  let sawCachedInputTokens = false;
+  let sawCacheCreationInputTokens = false;
 
   for (let step = 0; step < maxSteps; step += 1) {
     if (signal?.aborted) {
@@ -450,6 +570,27 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
         ? formatParagraphRanges(mergeParagraphNumbers(scope.allowedParagraphs))
         : '（无剩余选区段落）'
       : null;
+
+    // One-shot high-water batch compaction (only fires when context actually crosses highWaterChars,
+    // strictly prior to the current step's freshly appended results).
+    const compaction = compactLoopMessagesAtHighWater({
+      loopMessages,
+      compactableMetaByIndex,
+      unfoldedReadIndexByKey,
+      currentHeadId: head.id,
+      currentParagraphCount: head.paragraphCount,
+      protectedFromIdx,
+      highWaterChars,
+      lowWaterChars,
+      lastStateMessageIdx,
+    });
+    if (compaction.invalidatedLastState) {
+      lastEmittedStateFingerprint = null;
+      lastStateMessageIdx = null;
+    }
+
+    // Diff-gated, append-only workspace state: attach permanently onto the brand-new trailing
+    // message (never yet sent to the LLM) ONLY on step 0 or when workspace state actually changed.
     const dynamicStateBlock = buildAgentDynamicStateMessage({
       headRevision: head,
       latestScan: head.scanReport,
@@ -457,12 +598,22 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
       policy: project.policy,
       knownEntities: project.knownEntities,
     });
-    const outboundMessages = buildOutboundLoopMessages(
-      loopMessages,
-      foldMetaByIndex,
-      head.paragraphCount,
-      dynamicStateBlock,
-    );
+    const stateFingerprint = fingerprintText(dynamicStateBlock);
+    if (
+      loopMessages.length > 0 &&
+      dynamicStateBlock &&
+      stateFingerprint !== lastEmittedStateFingerprint
+    ) {
+      const lastIdx = loopMessages.length - 1;
+      const lastMsg = loopMessages[lastIdx]!;
+      loopMessages[lastIdx] = {
+        ...lastMsg,
+        content: lastMsg.content ? `${lastMsg.content}\n\n${dynamicStateBlock}` : dynamicStateBlock,
+      };
+      lastEmittedStateFingerprint = stateFingerprint;
+      lastStateMessageIdx = lastIdx;
+    }
+
     const tools = getAgentToolSpecs(project.policy.inkwashMode);
 
     let stepText = '';
@@ -484,8 +635,9 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
 
     for await (const ev of streamLlmCompletion({
       profile,
-      messages: [{ role: 'system', content: systemPrompt }, ...outboundMessages],
+      messages: [{ role: 'system', content: systemPrompt }, ...loopMessages],
       tools,
+      promptCacheKey: `inkwash:${project.id}`,
       signal,
     })) {
       if (ev.type === 'text_delta') {
@@ -550,13 +702,32 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
     if (stepUsage) {
       totalInputTokens += stepUsage.inputTokens ?? 0;
       totalOutputTokens += stepUsage.outputTokens ?? 0;
-      turn.usage = { inputTokens: totalInputTokens, outputTokens: totalOutputTokens };
+      if (stepUsage.cachedInputTokens !== undefined) {
+        sawCachedInputTokens = true;
+        totalCachedInputTokens += stepUsage.cachedInputTokens;
+      }
+      if (stepUsage.cacheCreationInputTokens !== undefined) {
+        sawCacheCreationInputTokens = true;
+        totalCacheCreationInputTokens += stepUsage.cacheCreationInputTokens;
+      }
+      turn.usage = {
+        inputTokens: totalInputTokens,
+        outputTokens: totalOutputTokens,
+        ...(sawCachedInputTokens ? { cachedInputTokens: totalCachedInputTokens } : {}),
+        ...(sawCacheCreationInputTokens
+          ? { cacheCreationInputTokens: totalCacheCreationInputTokens }
+          : {}),
+      };
       emit();
     }
 
     if (stepToolCalls.length === 0) {
       break;
     }
+
+    // Everything pushed from this point belongs to the current step and is protected from
+    // being compacted before the model gets to see it on the next step.
+    protectedFromIdx = loopMessages.length;
 
     loopMessages.push({
       role: 'assistant',
@@ -565,6 +736,8 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
       toolCalls: stepToolCalls,
       ...(providerContent ? { providerContent } : {}),
     });
+
+    let stepAllReadOnly = true;
 
     for (const rawCall of stepToolCalls) {
       if (signal?.aborted) {
@@ -585,6 +758,9 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
       }
 
       const toolName = parsedName.data;
+      if (!READ_ONLY_TOOLS.has(toolName)) {
+        stepAllReadOnly = false;
+      }
       const record: ToolCallRecord = {
         id: rawCall.id,
         name: toolName,
@@ -759,6 +935,30 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
         return turn;
       }
 
+      // Exact duplicate-read short-circuit: since history is append-only and unfolded, avoid
+      // re-dumping identical get_article_state text on the same unchanged revision.
+      let articleReadKey: string | null = null;
+      if (toolName === 'get_article_state') {
+        const readArgs = validatedArgs as ReturnType<typeof GetArticleStateArgsSchema.parse>;
+        articleReadKey = canonicalArticleReadKey(liveHeadBeforeTool.id, readArgs);
+        if (unfoldedReadIndexByKey.has(articleReadKey)) {
+          const msg = `该范围/检索的正文已在上方历史记录中完整呈现（当前版本 ${liveHeadBeforeTool.id} 未变化且未被压缩），请直接依据上方已读正文执行修改或收口汇报，勿重复调用 get_article_state。`;
+          record.status = 'succeeded';
+          record.completedAt = Date.now();
+          record.durationMs = 0;
+          record.summary = '复用上下文已读正文（版本未变）';
+          record.resultJson = msg;
+          emit();
+          loopMessages.push({
+            role: 'tool',
+            toolCallId: rawCall.id,
+            toolName,
+            content: msg,
+          });
+          continue;
+        }
+      }
+
       record.status = 'running';
       record.startedAt = Date.now();
       emit();
@@ -852,15 +1052,21 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
         });
         if (toolName === 'get_article_state' && outcome.ok) {
           const readArgs = validatedArgs as ReturnType<typeof GetArticleStateArgsSchema.parse>;
-          foldMetaByIndex.set(pushedIdx, {
+          compactableMetaByIndex.set(pushedIdx, {
             tool: 'get_article_state',
             source: readArgs.source,
+            revisionId: liveHeadBeforeTool.id,
             paragraphCount: liveHeadBeforeTool.paragraphCount,
             summary: outcome.summary,
+            ...(articleReadKey ? { readKey: articleReadKey } : {}),
           });
+          if (articleReadKey) {
+            unfoldedReadIndexByKey.set(articleReadKey, pushedIdx);
+          }
         } else if (toolName === 'scan_article' && outcome.ok) {
-          foldMetaByIndex.set(pushedIdx, {
+          compactableMetaByIndex.set(pushedIdx, {
             tool: 'scan_article',
+            revisionId: liveHeadBeforeTool.id,
             paragraphCount: liveHeadBeforeTool.paragraphCount,
             summary: outcome.summary,
           });
@@ -880,6 +1086,24 @@ export async function runAgentTurn(options: AgentRunOptions): Promise<ChatTurn> 
           content: `工具执行失败：${msg}`,
         });
       }
+    }
+
+    if (stepAllReadOnly) {
+      consecutiveReadOnlySteps += 1;
+      if (
+        consecutiveReadOnlySteps >= CONSECUTIVE_READ_ONLY_REMINDER_THRESHOLD &&
+        loopMessages.length > 0
+      ) {
+        const lastIdx = loopMessages.length - 1;
+        const lastMsg = loopMessages[lastIdx]!;
+        const notice = `<loop_notice>已连续 ${consecutiveReadOnlySteps} 步仅执行读取/检测而未进行任何修改或收口。已读段落均完整保留在上方历史中，请立即执行必要的修改（replace_snippets / patch_paragraphs / run_inkwash_patch）或直接向作者收口汇报，切勿继续空转读取。</loop_notice>`;
+        loopMessages[lastIdx] = {
+          ...lastMsg,
+          content: lastMsg.content ? `${lastMsg.content}\n\n${notice}` : notice,
+        };
+      }
+    } else {
+      consecutiveReadOnlySteps = 0;
     }
 
     if (step === maxSteps - 1) {
