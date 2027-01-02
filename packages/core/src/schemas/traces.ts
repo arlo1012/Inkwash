@@ -92,6 +92,8 @@ export const TraceChatTurnEntrySchema = z.object({
   linkedRevisionIds: z.array(z.string().max(80)).max(60).default([]),
   inputTokens: z.number().int().min(0).optional(),
   outputTokens: z.number().int().min(0).optional(),
+  cachedInputTokens: z.number().int().min(0).optional(),
+  cacheCreationInputTokens: z.number().int().min(0).optional(),
   error: z.string().max(600).optional(),
   createdAt: z.string(),
 });
@@ -107,6 +109,8 @@ export const EditTraceStatsSchema = z.object({
   totalToolDurationMs: z.number().int().min(0).default(0),
   totalInputTokens: z.number().int().min(0).default(0),
   totalOutputTokens: z.number().int().min(0).default(0),
+  totalCachedInputTokens: z.number().int().min(0).default(0),
+  totalCacheCreationInputTokens: z.number().int().min(0).default(0),
   actorCounts: z.record(z.string(), z.number().int().min(0)).default({}),
   toolCounts: z.record(z.string(), z.number().int().min(0)).default({}),
   initialChars: z.number().int().min(0).default(0),

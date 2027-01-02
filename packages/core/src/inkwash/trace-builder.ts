@@ -83,6 +83,13 @@ function sanitizeChatTurn(turn: ChatTurn): TraceChatTurnEntry {
     ...(typeof turn.usage?.outputTokens === 'number' && turn.usage.outputTokens >= 0
       ? { outputTokens: turn.usage.outputTokens }
       : {}),
+    ...(typeof turn.usage?.cachedInputTokens === 'number' && turn.usage.cachedInputTokens >= 0
+      ? { cachedInputTokens: turn.usage.cachedInputTokens }
+      : {}),
+    ...(typeof turn.usage?.cacheCreationInputTokens === 'number' &&
+    turn.usage.cacheCreationInputTokens >= 0
+      ? { cacheCreationInputTokens: turn.usage.cacheCreationInputTokens }
+      : {}),
     ...(turn.error ? { error: trimText(turn.error, 600) } : {}),
     createdAt: turn.createdAt,
   };
@@ -152,9 +159,13 @@ export function buildEditTracePayload(params: BuildEditTraceParams): EditTraceCr
   let totalToolDurationMs = 0;
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
+  let totalCachedInputTokens = 0;
+  let totalCacheCreationInputTokens = 0;
   for (const turn of includedTurns) {
     totalInputTokens += turn.inputTokens ?? 0;
     totalOutputTokens += turn.outputTokens ?? 0;
+    totalCachedInputTokens += turn.cachedInputTokens ?? 0;
+    totalCacheCreationInputTokens += turn.cacheCreationInputTokens ?? 0;
     for (const tc of turn.toolCalls) {
       toolCallCount += 1;
       toolCounts[tc.name] = (toolCounts[tc.name] ?? 0) + 1;
@@ -208,6 +219,8 @@ export function buildEditTracePayload(params: BuildEditTraceParams): EditTraceCr
       totalToolDurationMs,
       totalInputTokens,
       totalOutputTokens,
+      totalCachedInputTokens,
+      totalCacheCreationInputTokens,
       actorCounts,
       toolCounts,
       initialChars: firstMain?.charCount ?? 0,

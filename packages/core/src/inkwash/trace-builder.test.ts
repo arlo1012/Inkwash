@@ -174,7 +174,12 @@ describe('buildEditTracePayload', () => {
         },
       ],
       linkedRevisionIds: [head.id],
-      usage: { inputTokens: 1500, outputTokens: 420 },
+      usage: {
+        inputTokens: 1500,
+        outputTokens: 420,
+        cachedInputTokens: 1200,
+        cacheCreationInputTokens: 200,
+      },
       createdAt: '2026-12-04T08:15:05.000Z',
     },
   ];
@@ -200,6 +205,10 @@ describe('buildEditTracePayload', () => {
     expect(parsed.stats.totalToolDurationMs).toBe(3500);
     expect(parsed.stats.totalInputTokens).toBe(1500);
     expect(parsed.stats.totalOutputTokens).toBe(420);
+    expect(parsed.stats.totalCachedInputTokens).toBe(1200);
+    expect(parsed.stats.totalCacheCreationInputTokens).toBe(200);
+    expect(parsed.chatTurns[1]?.cachedInputTokens).toBe(1200);
+    expect(parsed.chatTurns[1]?.cacheCreationInputTokens).toBe(200);
     expect(parsed.stats.durationSec).toBe(905);
     expect(parsed.stats.initialSegAi).toBe(0.89);
     expect(parsed.stats.finalSegAi).toBe(0.24);
